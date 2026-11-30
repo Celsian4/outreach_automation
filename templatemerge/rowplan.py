@@ -18,8 +18,8 @@ from .merge import (
     find_unclosed,
     section_markers_left,
 )
-from .model import RESERVED, Batch, Problem, Row, RowPlan, TemplateInfo
-from .overrides import OverrideError, apply_list
+from .model import RESERVED, Batch, Problem, RecipientEdit, Row, RowPlan, TemplateInfo
+from .overrides import OverrideError, apply_list, split_list
 from .workbook import _resolve
 
 _ILLEGAL_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -211,8 +211,16 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
     if warning:
         warnings.append(Problem(warning.level, warning.message, row.number))
 
+    edits: dict[str, RecipientEdit] = {}
+    for kind, final in (("to", to), ("cc", cc), ("bcc", bcc)):
+        text = cell(kind).strip()
+        if text.startswith("+"):
+            edits[kind] = RecipientEdit("add", split_list(text[1:]))
+        elif text:
+            edits[kind] = RecipientEdit("replace", list(final))
+
     attachments_cell = cell("attachments").strip()
     drop_template = bool(attachments_cell) and not attachments_cell.startswith("+")
     plan = RowPlan(row.number, info.path, to, cc, bcc, subject, html, attachments, file_name,
-                   drop_template_attachments=drop_template)
+                   drop_template_attachments=drop_template, recipient_edits=edits)
     return plan, warnings

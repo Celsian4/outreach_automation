@@ -245,3 +245,16 @@ def test_row_attachment_override_decides_template_attachments(folder):
     assert plan(folder, row(attachments="+ extra.pdf"))[0].drop_template_attachments is False
     assert plan(folder, row(attachments="extra.pdf"))[0].drop_template_attachments is True
     assert plan(folder, row(attachments="(none)"))[0].drop_template_attachments is True
+
+
+def test_recipient_edits_only_for_overridden_columns(folder):
+    from templatemerge.model import RecipientEdit
+
+    p, _ = plan(folder, row(cc="+ boss@us.com", bcc="(none)"))
+    assert p.recipient_edits == {
+        "to": RecipientEdit("replace", ["j@x.com"]),
+        "cc": RecipientEdit("add", ["boss@us.com"]),
+        "bcc": RecipientEdit("replace", []),
+    }
+    p, _ = plan(folder, row(to=""), make_info(to=["default@x.com"]))
+    assert p.recipient_edits == {}

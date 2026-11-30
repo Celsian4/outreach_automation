@@ -14,11 +14,14 @@ from pathlib import Path
 from typing import Any
 
 from .model import RowPlan, TemplateInfo
-from .overrides import split_list
 
 #: MAPI property tags read through ``Attachment.PropertyAccessor``.
 CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"  # PR_ATTACH_CONTENT_ID
 HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x7FFE000B"  # PR_ATTACHMENT_HIDDEN
+SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001E"  # PR_SMTP_ADDRESS
+
+#: Recipient.Type values (olTo, olCC, olBCC).
+RECIPIENT_TYPES = {"to": 1, "cc": 2, "bcc": 3}
 
 OL_DISCARD = 1
 OL_FORMAT_HTML = 2
@@ -55,6 +58,54 @@ def _regular_attachments(item: Any) -> list[tuple[int, str]]:
     return out
 
 
+def _smtp_address(recipient: Any) -> str:
+    """The recipient's email address.
+
+    ``Recipient.Name`` is only a display name and Exchange users have an X.500
+    ``Address``, so try the SMTP property and the Exchange user before falling back.
+    """
+    address = getattr(recipient, "Address", "") or ""
+    if "@" in address:
+        return address
+    smtp = _prop(recipient, SMTP_ADDRESS)
+    if smtp:
+        return str(smtp)
+    try:
+        user = recipient.AddressEntry.GetExchangeUser()
+        if user is not None and user.PrimarySmtpAddress:
+            return str(user.PrimarySmtpAddress)
+    except Exception:  # noqa: BLE001 - not an Exchange entry
+        pass
+    return address or recipient.Name
+
+
+def _recipients_of(item: Any, kind: str) -> list[str]:
+    wanted = RECIPIENT_TYPES[kind]
+    out = []
+    for i in range(1, item.Recipients.Count + 1):
+        recipient = item.Recipients.Item(i)
+        if recipient.Type == wanted:
+            out.append(_smtp_address(recipient))
+    return out
+
+
+def _apply_recipient_edits(item: Any, plan: RowPlan) -> None:
+    """Change only the recipient lines the row overrides; leave the rest resolved."""
+    if not plan.recipient_edits:
+        return
+    for kind, edit in plan.recipient_edits.items():
+        wanted = RECIPIENT_TYPES[kind]
+        if edit.mode == "replace":
+            for i in range(item.Recipients.Count, 0, -1):
+                recipient = item.Recipients.Item(i)
+                if recipient.Type == wanted:
+                    recipient.Delete()
+        for address in edit.addresses:
+            recipient = item.Recipients.Add(address)
+            recipient.Type = wanted
+    item.Recipients.ResolveAll()  # unresolved plain addresses still send fine
+
+
 class ClassicOutlook:
     """The real Outlook adapter (see ``build.OutlookAdapter``)."""
 
@@ -89,9 +140,9 @@ class ClassicOutlook:
                 subject=item.Subject or "",
                 html=item.HTMLBody or "",
                 is_html=item.BodyFormat == OL_FORMAT_HTML,
-                to=split_list(item.To or ""),
-                cc=split_list(item.CC or ""),
-                bcc=split_list(item.BCC or ""),
+                to=_recipients_of(item, "to"),
+                cc=_recipients_of(item, "cc"),
+                bcc=_recipients_of(item, "bcc"),
                 attachment_names=[name for _, name in _regular_attachments(item)],
             )
         finally:
@@ -106,9 +157,7 @@ class ClassicOutlook:
                 for index, name in reversed(regular):  # delete from the end so indexes stay valid
                     item.Attachments.Item(index).Delete()
                 removed = [name for _, name in regular]
-            item.To = "; ".join(plan.to)
-            item.CC = "; ".join(plan.cc)
-            item.BCC = "; ".join(plan.bcc)
+            _apply_recipient_edits(item, plan)
             item.Subject = plan.subject
             item.HTMLBody = plan.html
             for attachment in plan.attachments:

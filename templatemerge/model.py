@@ -84,6 +84,18 @@ class TemplateInfo:
 
 
 @dataclass(frozen=True)
+class RecipientEdit:
+    """How a row changes one recipient line (To, CC or BCC) of its template.
+
+    ``add`` adds ``addresses`` to the template's recipients; ``replace`` removes the
+    template's recipients of that kind and uses ``addresses`` (possibly none).
+    """
+
+    mode: Literal["add", "replace"]
+    addresses: list[str]
+
+
+@dataclass(frozen=True)
 class RowPlan:
     """Everything needed to write one email file."""
 
@@ -99,6 +111,9 @@ class RowPlan:
     #: True when the row's Attachments cell replaces or removes the standard set,
     #: so the template's own attachments must go too.
     drop_template_attachments: bool = False
+    #: Recipient lines the row changes, keyed "to"/"cc"/"bcc". A missing key means
+    #: the template's recipients are left exactly as they are (fully resolved).
+    recipient_edits: dict[str, RecipientEdit] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
