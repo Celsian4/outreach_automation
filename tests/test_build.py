@@ -193,3 +193,21 @@ def test_notes_column_with_text_still_builds(setup):
     wb, fake = make(headers=("To", "FirstName", "Notes"), rows=[["a@x.com", "Ann", "met at expo"]])
     r = run_build(wb, fake, now=NOW)
     assert len(r.built) == 1 and not r.has_errors
+
+
+def test_kept_template_attachments_are_reported(setup):
+    tmp_path, make = setup
+    info = TemplateInfo(tmp_path / "t.oft", "Hello {FirstName}", HTML, True, attachment_names=["Proposal v1.pdf"])
+    wb, fake = make(templates={tmp_path / "t.oft": info})
+    r = run_check(wb, fake)
+    warnings = [p.message for p in r.problems if p.level == "warning"]
+    assert len(warnings) == 1 and "Proposal v1.pdf" in warnings[0] and "t.oft" in warnings[0]
+
+
+def test_row_replacing_attachments_drops_template_ones(setup):
+    _, make = setup
+    wb, fake = make(headers=("To", "FirstName", "Attachments"),
+                    rows=[["a@x.com", "Ann", "(none)"], ["b@x.com", "Bob", None]])
+    run_build(wb, fake, now=NOW)
+    drops = {call[0].file_name: call[3] for call in fake.calls}
+    assert drops == {"a@x.com": True, "b@x.com": False}

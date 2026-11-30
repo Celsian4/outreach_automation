@@ -238,3 +238,10 @@ def test_text_for_a_section_of_another_template_skips_row(folder):
     info = make_info(html="<p>Hi {FirstName}</p>", subject="S {Company}")
     p, probs = plan_row(make_batch(folder), row(intro="Tailored"), info, taken=set(), batch_sections={"intro"})
     assert p is None and "intro" in errors(probs)[0].casefold()
+
+
+def test_row_attachment_override_decides_template_attachments(folder):
+    assert plan(folder, row())[0].drop_template_attachments is False
+    assert plan(folder, row(attachments="+ extra.pdf"))[0].drop_template_attachments is False
+    assert plan(folder, row(attachments="extra.pdf"))[0].drop_template_attachments is True
+    assert plan(folder, row(attachments="(none)"))[0].drop_template_attachments is True

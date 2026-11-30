@@ -96,6 +96,9 @@ class RowPlan:
     html: str
     attachments: list[Path]
     file_name: str
+    #: True when the row's Attachments cell replaces or removes the standard set,
+    #: so the template's own attachments must go too.
+    drop_template_attachments: bool = False
 
 
 @dataclass(frozen=True)

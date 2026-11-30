@@ -211,5 +211,8 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
     if warning:
         warnings.append(Problem(warning.level, warning.message, row.number))
 
-    plan = RowPlan(row.number, info.path, to, cc, bcc, subject, html, attachments, file_name)
+    attachments_cell = cell("attachments").strip()
+    drop_template = bool(attachments_cell) and not attachments_cell.startswith("+")
+    plan = RowPlan(row.number, info.path, to, cc, bcc, subject, html, attachments, file_name,
+                   drop_template_attachments=drop_template)
     return plan, warnings

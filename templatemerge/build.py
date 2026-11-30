@@ -139,6 +139,14 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
         return prepared
 
     report.problems.extend(unused_columns(batch.headers, list(infos.values())))
+    if batch.settings.template_attachments == "keep":
+        for info in infos.values():
+            if info.attachment_names:
+                report.problems.append(Problem(
+                    "warning",
+                    f"{info.path.name} has its own attachment(s) {', '.join(info.attachment_names)}; every "
+                    "email built from it includes them (set Template attachments to drop, or give a row "
+                    "an Attachments value without +, to leave them out)."))
     batch_sections: set[str] = set()
     for info in infos.values():
         batch_sections |= find_sections(info.html)
@@ -186,13 +194,14 @@ def run_build(workbook: Path, adapter: OutlookAdapter, now: datetime | None = No
     for plan in prepared.plans:
         out_path = folder / f"{plan.file_name}.{fmt}"
         try:
-            names = adapter.build(plan, out_path, fmt, drop)
+            names = adapter.build(plan, out_path, fmt, drop or plan.drop_template_attachments)
         except Exception as exc:  # noqa: BLE001 - one bad email shouldn't stop the rest
             report.problems.append(Problem("error", f"Couldn't save {out_path.name}: {exc}", plan.row))
             continue
         report.built.append(out_path)
-        bucket = removed.setdefault(plan.template, [])
-        bucket.extend(n for n in names if n not in bucket)
+        if drop:  # rows that replace their attachments asked for this; no warning needed
+            bucket = removed.setdefault(plan.template, [])
+            bucket.extend(n for n in names if n not in bucket)
 
     for template, names in removed.items():
         if names:
