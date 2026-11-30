@@ -117,3 +117,21 @@ def test_section_markers_left():
     from templatemerge.merge import section_markers_left
 
     assert section_markers_left("<p>[Intro] [/intro] [Other]</p>", {"intro"}) == ["[Intro]", "[/intro]"]
+
+
+def test_paragraph_replace_keeps_the_standard_text_font():
+    html = (
+        "<p class=MsoNormal><span style='font-family:Arial'>[Intro]</span></p>"
+        "<p class=MsoNormal><span style='font-size:10.0pt;font-family:\"Arial\"'><b>Std.</b></span></p>"
+        "<p class=MsoNormal><span style='font-family:Arial'>[/Intro]</span></p>"
+    )
+    out = apply_sections(html, {"intro": "One\n\nTwo"})
+    assert out == (
+        "<p class=MsoNormal><span style='font-size:10.0pt;font-family:\"Arial\"'><b>One</b></span></p>"
+        "<p class=MsoNormal><span style='font-size:10.0pt;font-family:\"Arial\"'><b>Two</b></span></p>"
+    )
+
+
+def test_paragraph_replace_without_standard_uses_marker_line_font():
+    html = "<p class=A><span style='color:red'>[X]</span></p><p class=B>[/X]</p>"
+    assert apply_sections(html, {"x": "new"}) == "<p class=A><span style='color:red'>new</span></p>"

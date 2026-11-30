@@ -262,13 +262,32 @@ def find_unclosed(html: str) -> set[str]:
     return _parse_sections(html)[3]
 
 
-def _first_block_between(html: str, start: int, end: int) -> tuple[str, str] | None:
-    """Opening tag text and tag name of the first block element in ``html[start:end]``."""
+_INLINE_WRAPPER = re.compile(r"\s*<(span|b|i|u|strong|em|font)\b[^>]*>", re.IGNORECASE)
+
+
+def _leading_wrappers(html: str, pos: int) -> tuple[str, str]:
+    """Inline tags (span, b, font...) that open a paragraph before its first text.
+
+    Returns ``(opening tags, matching closing tags)`` so replacement text can be
+    wrapped the same way and keep the paragraph's font.
+    """
+    opened: list[tuple[str, str]] = []
+    while True:
+        m = _INLINE_WRAPPER.match(html, pos)
+        if not m:
+            break
+        opened.append((m.group(0).strip(), m.group(1).lower()))
+        pos = m.end()
+    return "".join(t for t, _ in opened), "".join(f"</{name}>" for _, name in reversed(opened))
+
+
+def _first_block_between(html: str, start: int, end: int) -> tuple[str, str, int] | None:
+    """Opening tag text, tag name and end offset of the first block element in ``html[start:end]``."""
     for tag, closing, name in _block_tags(html, start):
         if tag.start() >= end:
             return None
         if not closing:
-            return tag.group(0), name
+            return tag.group(0), name, tag.end()
     return None
 
 
@@ -313,9 +332,11 @@ def apply_sections(html: str, cells: dict[str, str]) -> str:
             out = out[: sb.open_start] + out[eb.close_end :]
         else:
             model = _first_block_between(out, sb.close_end, eb.open_start)
-            open_tag, tag = model if model else (out[sb.open_start : sb.open_end], sb.tag)
+            open_tag, tag, inner_start = model if model else (out[sb.open_start : sb.open_end], sb.tag, sb.open_end)
+            wrap_open, wrap_close = _leading_wrappers(out, inner_start)
             new = "".join(
-                f"{open_tag}{_protect_brackets(inner)}</{tag}>" for inner in cell_to_paragraphs(cell)
+                f"{open_tag}{wrap_open}{_protect_brackets(inner)}{wrap_close}</{tag}>"
+                for inner in cell_to_paragraphs(cell)
             )
             out = out[: sb.open_start] + new + out[eb.close_end :]
     return out
