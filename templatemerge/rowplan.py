@@ -17,6 +17,7 @@ from .merge import (
     find_sections,
     find_unclosed,
     section_markers_left,
+    suspicious_markers,
 )
 from .model import RESERVED, Batch, Problem, RecipientEdit, Row, RowPlan, TemplateInfo
 from .overrides import OverrideError, apply_list, split_list
@@ -49,6 +50,11 @@ def template_problems(info: TemplateInfo, headers: list[str]) -> list[Problem]:
     except TemplateSyntaxError as exc:
         return [Problem("error", f"{name}: {exc}")]
 
+    for token in suspicious_markers(info.subject, is_html=False) + suspicious_markers(info.html, is_html=True):
+        problems.append(Problem(
+            "error", f"{name} contains {token}, which looks like a field or section marker but isn't one. "
+                     "Fields are written {Name}, section ends [/Name]; for literal braces type {{ and }}."))
+
     fields = _template_fields(info)
     header_set = set(headers)
     for key, written in fields.items():
@@ -63,10 +69,14 @@ def template_problems(info: TemplateInfo, headers: list[str]) -> list[Problem]:
         problems.append(Problem(
             "error", f"{name} has a [{_RESERVED_DISPLAY[key]}] section, but {_RESERVED_DISPLAY[key]} "
                      "is a reserved column; give the section another name."))
-    for key in sorted(find_unclosed(info.html) & (header_set - RESERVED)):
+    for key in sorted(find_unclosed(info.html)):
         written = section_markers_left(info.html, {key})[0][1:-1]
-        problems.append(Problem(
-            "error", f"{name} has [{written}] with no matching [/{written}] to end the section."))
+        if key in header_set - RESERVED:
+            problems.append(Problem(
+                "error", f"{name} has [{written}] with no matching [/{written}] to end the section."))
+        else:
+            problems.append(Problem(
+                "warning", f"{name} has [{written}] with no [/{written}], so it is left in the email as text."))
     return problems
 
 
@@ -198,6 +208,12 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
 
     html = fill_fields(html, values, is_html=True)
     subject = " ".join(fill_fields(subject_source, values, is_html=False).split())
+
+    near_misses = suspicious_markers(subject_source, is_html=False) + suspicious_markers(html, is_html=True)
+    if near_misses:
+        return None, [Problem(
+            "error", f"{', '.join(near_misses)} looks like a field or section marker but isn't one.",
+            row.number)]
 
     # A subject with literal {{braces}} legitimately keeps braces after filling.
     has_literals = "{{" in subject_source or "}}" in subject_source

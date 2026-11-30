@@ -23,7 +23,18 @@ TAG_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 
-_FIELD_TOKEN = re.compile(r"\{\{|\}\}|\{([A-Za-z0-9_]+)\}")
+_GAP = r"(?:\s|&nbsp;)"
+_FIELD_TOKEN = re.compile(
+    r"\{\{|\}\}|\{" + _GAP + r"*([A-Za-z0-9_]+(?:" + _GAP + r"+[A-Za-z0-9_]+)*)" + _GAP + r"*\}"
+)
+_SUSPECT_FIELD = re.compile(r"(?<!\{)\{(?!\{)[^{}\n]{1,40}(?<!\})\}(?!\})")
+_SUSPECT_CLOSER = re.compile(r"\[" + _GAP + r"*[/\\][^\[\]\n]{0,40}\]")
+_VALID_CLOSER = re.compile(r"\[/[A-Za-z0-9_]+\]")
+
+
+def _key(name: str) -> str:
+    """Normalised field name; ``{First Name}`` and ``{FirstName}`` are the same field."""
+    return normalise_name(name.replace("&nbsp;", " "))
 
 
 class TemplateSyntaxError(ValueError):
@@ -85,7 +96,7 @@ def _escape_value(value: str) -> str:
 def find_fields(text: str, *, is_html: bool) -> set[str]:
     """Normalised names of every ``{Field}`` in a subject or HTML body."""
     visible = visible_text(text)[0] if is_html else text
-    return {normalise_name(m.group(1)) for m in _FIELD_TOKEN.finditer(visible) if m.group(1)}
+    return {_key(m.group(1)) for m in _FIELD_TOKEN.finditer(visible) if m.group(1)}
 
 
 def fill_fields(text: str, values: dict[str, str], *, is_html: bool) -> str:
@@ -108,7 +119,7 @@ def fill_fields(text: str, values: dict[str, str], *, is_html: bool) -> str:
         elif token == "}}":
             new = "&#125;" if is_html else "}"
         else:
-            key = normalise_name(match.group(1))
+            key = _key(match.group(1))
             if key not in values:
                 continue
             new = _escape_value(values[key]) if is_html else values[key]
@@ -348,7 +359,7 @@ def field_spellings(text: str, *, is_html: bool) -> dict[str, str]:
     out: dict[str, str] = {}
     for m in _FIELD_TOKEN.finditer(visible):
         if m.group(1):
-            out.setdefault(normalise_name(m.group(1)), m.group(0))
+            out.setdefault(_key(m.group(1)), m.group(0))
     return out
 
 
@@ -356,3 +367,20 @@ def section_markers_left(html: str, names: set[str]) -> list[str]:
     """Any ``[Name]`` / ``[/Name]`` still visible for the given section names."""
     visible = visible_text(html)[0]
     return [m.group(0) for m in _MARKER.finditer(visible) if normalise_name(m.group(2)) in names]
+
+
+def suspicious_markers(text: str, *, is_html: bool) -> list[str]:
+    """Text that looks like a field or section marker but isn't valid, in order.
+
+    For example ``{First-Name}``, ``[\\Intro]`` or ``[/ Intro]``: left alone, they
+    would reach the reader as-is.
+    """
+    visible = visible_text(text)[0] if is_html else text
+    found: list[tuple[int, str]] = []
+    for m in _SUSPECT_FIELD.finditer(visible):
+        if not _FIELD_TOKEN.fullmatch(m.group(0)):
+            found.append((m.start(), m.group(0)))
+    for m in _SUSPECT_CLOSER.finditer(visible):
+        if not _VALID_CLOSER.fullmatch(m.group(0)):
+            found.append((m.start(), m.group(0)))
+    return [token for _, token in sorted(found)]

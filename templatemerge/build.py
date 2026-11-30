@@ -134,7 +134,10 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
             stop(f"Couldn't open {path.name} in Outlook: {exc}")
             continue
         for problem in template_problems(infos[path], batch.headers):
-            stop(problem.message)
+            if problem.level == "error":
+                stop(problem.message)
+            else:
+                report.problems.append(problem)
     if report.stopped:
         return prepared
 

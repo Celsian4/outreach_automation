@@ -72,3 +72,17 @@ def test_field_spellings():
 
     assert field_spellings("<p>{<span>FirstName</span>} {firstname} {Co}</p>", is_html=True) == {
         "firstname": "{FirstName}", "co": "{Co}"}
+
+
+def test_field_names_may_contain_spaces():
+    assert find_fields("<p>{First Name} {<span>First</span>&nbsp;Name}</p>", is_html=True) == {"firstname"}
+    assert fill_fields("<p>{ First Name }</p>", V, is_html=True) == "<p>Jane</p>"
+
+
+def test_suspicious_markers():
+    from templatemerge.merge import suspicious_markers
+
+    html = "<p>{First-Name} {{literal}} {FirstName} [\\Intro] [/ Intro] [/Intro] [Intro] {a}</p>"
+    assert suspicious_markers(html, is_html=True) == ["{First-Name}", "[\\Intro]", "[/ Intro]"]
+    assert suspicious_markers("Hi {First.Name}", is_html=False) == ["{First.Name}"]
+    assert suspicious_markers("<style>p {margin:0}</style><p>ok</p>", is_html=True) == []

@@ -163,8 +163,9 @@ def test_unclosed_marker_matching_a_column():
     assert any("[/Intro]" in p.message for p in probs)
 
 
-def test_unclosed_marker_not_matching_a_column_is_fine():
-    assert template_problems(make_info(html="<p>Note [1] {FirstName}</p>"), HEADERS) == []
+def test_unclosed_marker_not_matching_a_column_only_warns():
+    probs = template_problems(make_info(html="<p>Note [1] {FirstName}</p>"), HEADERS)
+    assert [p.level for p in probs] == ["warning"]
 
 
 def test_section_with_reserved_name():
@@ -258,3 +259,19 @@ def test_recipient_edits_only_for_overridden_columns(folder):
     }
     p, _ = plan(folder, row(to=""), make_info(to=["default@x.com"]))
     assert p.recipient_edits == {}
+
+
+def test_near_miss_markers_stop_the_batch():
+    probs = template_problems(make_info(html="<p>Hi {First-Name}</p><p>[Intro]x[\\Intro]</p>"), HEADERS)
+    msgs = [p.message for p in probs if p.level == "error"]
+    assert any("{First-Name}" in m for m in msgs) and any("[\\Intro]" in m for m in msgs)
+
+
+def test_unclosed_bracket_text_gets_a_warning():
+    probs = template_problems(make_info(html="<p>Hi {FirstName} [sic]</p>"), HEADERS)
+    assert [p.level for p in probs] == ["warning"] and "[sic]" in probs[0].message
+
+
+def test_near_miss_in_override_text_skips_row(folder):
+    p, probs = plan(folder, row(intro="Hi {Nick-Name}"))
+    assert p is None and "{Nick-Name}" in errors(probs)[0]
