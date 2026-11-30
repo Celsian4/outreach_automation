@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from dataclasses import dataclass
 from typing import Iterable
 
 from .model import normalise_name
@@ -119,3 +120,195 @@ def fill_fields(text: str, values: dict[str, str], *, is_html: bool) -> str:
             out = out[:start] + new + out[end:]
         return out
     return replace_spans(text, index, spans)
+
+
+# --------------------------------------------------------------------------
+# Sections: [Name] ... [/Name]
+# --------------------------------------------------------------------------
+
+_MARKER = re.compile(r"\[(/?)([A-Za-z0-9_]+)\]")
+_BLOCK_TAG = re.compile(r"<(/?)(p|div|li|h[1-6]|td|blockquote)\b[^>]*>", re.IGNORECASE)
+_BLANK_IN_LINE = re.compile(r"&nbsp;|&#160;|\s")
+
+
+@dataclass(frozen=True)
+class _Marker:
+    start: int  # visible-text offsets
+    end: int
+    closing: bool
+    name: str  # normalised
+    text: str  # as written, e.g. "[Intro]"
+
+
+@dataclass(frozen=True)
+class _Block:
+    open_start: int  # HTML offsets
+    open_end: int
+    close_start: int
+    close_end: int
+    tag: str  # lower-case tag name
+
+
+@dataclass(frozen=True)
+class _Pair:
+    name: str
+    opener: _Marker
+    closer: _Marker
+    paragraph_form: bool
+    start_block: _Block | None
+    end_block: _Block | None
+
+
+def _block_tags(html: str, pos: int = 0):
+    """Yield ``(match, is_closing, tag_name)`` for block-level tags from ``pos``."""
+    for tag in TAG_RE.finditer(html, pos):
+        m = _BLOCK_TAG.fullmatch(tag.group(0))
+        if m:
+            yield tag, bool(m.group(1)), m.group(2).lower()
+
+
+def _enclosing_block(html: str, hpos: int) -> _Block | None:
+    """The innermost p/div/li/... element containing HTML offset ``hpos``."""
+    stack: list[tuple[str, int, int]] = []
+    for tag, closing, name in _block_tags(html):
+        if tag.start() >= hpos:
+            break
+        if not closing:
+            stack.append((name, tag.start(), tag.end()))
+            continue
+        for i in range(len(stack) - 1, -1, -1):
+            if stack[i][0] == name:
+                del stack[i:]
+                break
+    if not stack:
+        return None
+    name, open_start, open_end = stack[-1]
+    depth = 0
+    for tag, closing, tag_name in _block_tags(html, hpos):
+        if tag_name != name:
+            continue
+        if not closing:
+            depth += 1
+        elif depth == 0:
+            return _Block(open_start, open_end, tag.start(), tag.end(), name)
+        else:
+            depth -= 1
+    return None
+
+
+def _alone_in_block(html: str, block: _Block, marker: _Marker) -> bool:
+    inner = visible_text(html[block.open_end : block.close_start])[0]
+    return _BLANK_IN_LINE.sub("", inner) == marker.text
+
+
+def _parse_sections(html: str) -> tuple[str, list[int], list[_Pair], set[str]]:
+    """Find section pairs. Returns visible text, its index, pairs (in order) and
+    the names of openers that have no closer (treated as plain text)."""
+    visible, index = visible_text(html)
+    open_by_name: dict[str, list[_Marker]] = {}
+    raw_pairs: list[tuple[_Marker, _Marker]] = []
+    for m in _MARKER.finditer(visible):
+        marker = _Marker(m.start(), m.end(), bool(m.group(1)), normalise_name(m.group(2)), m.group(0))
+        if not marker.closing:
+            open_by_name.setdefault(marker.name, []).append(marker)
+            continue
+        openers = open_by_name.get(marker.name)
+        if not openers:
+            raise TemplateSyntaxError(
+                f"{marker.text} has no matching [{m.group(2)}] before it."
+            )
+        raw_pairs.append((openers.pop(), marker))
+
+    unclosed = {name for name, openers in open_by_name.items() if openers}
+    raw_pairs.sort(key=lambda p: p[0].start)
+
+    pairs: list[_Pair] = []
+    previous: tuple[_Marker, _Marker] | None = None
+    for opener, closer in raw_pairs:
+        if previous and opener.start < previous[1].end:
+            raise TemplateSyntaxError(
+                f"{opener.text} is inside {previous[0].text}; sections can't be nested."
+            )
+        previous = (opener, closer)
+
+        start_block = _enclosing_block(html, index[opener.start])
+        end_block = _enclosing_block(html, index[closer.start])
+        same_block = start_block == end_block
+        if same_block:
+            paragraph_form = False
+        elif (
+            start_block is not None
+            and end_block is not None
+            and _alone_in_block(html, start_block, opener)
+            and _alone_in_block(html, end_block, closer)
+        ):
+            paragraph_form = True
+        else:
+            raise TemplateSyntaxError(
+                f"{opener.text} must either share a paragraph with {closer.text} "
+                "or both must sit on their own lines."
+            )
+        pairs.append(_Pair(opener.name, opener, closer, paragraph_form, start_block, end_block))
+    return visible, index, pairs, unclosed
+
+
+def find_sections(html: str) -> set[str]:
+    """Normalised names of every complete section. Raises ``TemplateSyntaxError``."""
+    return {pair.name for pair in _parse_sections(html)[2]}
+
+
+def find_unclosed(html: str) -> set[str]:
+    """Names written like ``[Name]`` that have no ``[/Name]`` (left as plain text)."""
+    return _parse_sections(html)[3]
+
+
+def _first_block_between(html: str, start: int, end: int) -> tuple[str, str] | None:
+    """Opening tag text and tag name of the first block element in ``html[start:end]``."""
+    for tag, closing, name in _block_tags(html, start):
+        if tag.start() >= end:
+            return None
+        if not closing:
+            return tag.group(0), name
+    return None
+
+
+def apply_sections(html: str, cells: dict[str, str]) -> str:
+    """Fill every section from ``cells`` (normalised name -> raw cell text).
+
+    Blank keeps the standard text, ``(none)`` removes the section, any other
+    text replaces it. Markers are always removed.
+    """
+    from .celltext import cell_to_inline_html, cell_to_paragraphs
+    from .overrides import section_action
+
+    _, index, pairs, _ = _parse_sections(html)
+    out = html
+    for pair in reversed(pairs):
+        cell = cells.get(pair.name, "")
+        action = section_action(cell)
+        if not pair.paragraph_form:
+            if action == "keep":
+                spans = [
+                    (pair.opener.start, pair.opener.end, ""),
+                    (pair.closer.start, pair.closer.end, ""),
+                ]
+            elif action == "remove":
+                spans = [(pair.opener.start, pair.closer.end, "")]
+            else:
+                spans = [(pair.opener.start, pair.closer.end, cell_to_inline_html(cell))]
+            out = replace_spans(out, index, spans)
+            continue
+
+        sb, eb = pair.start_block, pair.end_block
+        assert sb is not None and eb is not None
+        if action == "keep":
+            out = out[: eb.open_start] + out[eb.close_end :]
+            out = out[: sb.open_start] + out[sb.close_end :]
+        elif action == "remove":
+            out = out[: sb.open_start] + out[eb.close_end :]
+        else:
+            model = _first_block_between(out, sb.close_end, eb.open_start)
+            open_tag, tag = model if model else (out[sb.open_start : sb.open_end], sb.tag)
+            new = "".join(f"{open_tag}{inner}</{tag}>" for inner in cell_to_paragraphs(cell))
+            out = out[: sb.open_start] + new + out[eb.close_end :]
+    return out
