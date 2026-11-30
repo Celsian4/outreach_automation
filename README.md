@@ -76,8 +76,13 @@ Attached is our proposal for the spring program...
 * Replaced by the Recipients column of the same name. Case and spaces in the
   header are ignored (`First Name` matches `{FirstName}`).
 * Work in the subject and body, and inside text typed into section cells.
-* Names use letters, digits and underscores. For a literal brace type `{{` or `}}`.
+* Names use letters, digits, underscores and spaces (`{First Name}` and
+  `{FirstName}` are the same field). For a literal brace type `{{` or `}}`.
+* Fields also work inside a link's address (`https://site.com/?id={ID}`); the
+  value is web-encoded there.
 * The reserved columns can be used as fields too, e.g. `{To}`.
+* Anything that looks like a broken marker — `{First-Name}`, `[\Intro]`,
+  `[/ Intro]` — stops the build, so it can never reach a reader.
 
 **Sections — `[Name]` … `[/Name]`**
 
@@ -89,7 +94,8 @@ Attached is our proposal for the spring program...
   paragraphs styled like the first standard paragraph. A blank line in the cell
   starts a new paragraph.
 * A section may appear more than once; every copy gets the same text.
-* Text in brackets with no closing marker, like `[1]` or `[sic]`, is left alone.
+* Text in brackets with no closing marker, like `[1]` or `[sic]`, is left alone
+  (with a warning, in case you forgot the `[/Name]`).
 
 **Text typed in cells** comes out in the surrounding font and can use
 `**bold**`, `*italic*` and `[link text](https://address)` (`http`, `https` and
@@ -107,7 +113,7 @@ Attached is our proposal for the spring program...
 | Output folder | `Output` | Each build goes into a new dated subfolder here |
 | Output format | `oft` | `oft` or `msg` |
 | File name | `{LastName} - {Company}` | Pattern for each file name; fields allowed. Default `{To}` |
-| Template attachments | `keep` | `keep` (default) adds the template's own attachments to every email; `drop` removes them |
+| Template attachments | `keep` | `keep` (default) adds the template's own attachments to every email (the report names them); `drop` removes them |
 | Blank fields | `skip row` | `skip row` (default) doesn't build a row with an empty field; `allow` fills it with nothing |
 
 Paths can be relative to the workbook's folder, so the whole setup can move as
@@ -134,7 +140,7 @@ One row per email. Fully blank rows are skipped.
 | --- | --- | --- |
 | To | Template's To | Required: a row whose To ends up empty isn't built |
 | CC, BCC | Template's CC and BCC | Addresses separated by `;` |
-| Attachments | Files on the Attachments tab | File paths separated by `;` |
+| Attachments | Files on the Attachments tab | File paths separated by `;`. Text without `+`, or `(none)`, also leaves out the template's own attachments |
 | Subject | Template's subject | Fields allowed |
 | Template | Template in Settings | A different .oft/.msg for this row |
 | A `[Section]` name | The section's standard text | Fields and cell formatting allowed |
@@ -149,9 +155,14 @@ the Attachments tab is missing, a template isn't in HTML format, uses a
 `{Field}` with no column, or has broken section markers.
 
 **A single row is skipped** (and listed in the report) if its To is empty, a
-field it uses is blank (with *Blank fields = skip row*), a file in its
-Attachments cell is missing, or it has text in a column its template doesn't
-use (that text would otherwise be lost). Every other row is still built.
+field it uses is blank (with *Blank fields = skip row*), a cell shows an Excel
+error such as `#N/A`, a file in its Attachments cell is missing, or it has
+tailored text for a section its template doesn't have (that text would
+otherwise be lost). Every other row is still built. Columns no template uses
+(notes, for example) just get one warning.
+
+Recipients from the template stay exactly as you picked them in Outlook; only
+the To, CC or BCC lines a row overrides are changed.
 
 Exit codes: `0` all good, `1` errors (see the report), `2` couldn't run at all.
 

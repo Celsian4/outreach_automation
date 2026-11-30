@@ -4,7 +4,9 @@ Run these on the PC with classic Outlook. Each step says what you should see.
 
 1. **Install:** in this folder, `python -m pip install -e ".[dev]"`.
 2. **Make a test template** in classic Outlook: a body like the one below, your
-   signature with its logo, and your team address in CC. Save it as
+   signature with its logo, a colleague picked from the address book in CC,
+   a non-default font (e.g. Arial 10) for the whole body, and a link whose
+   address ends in `?ref={FirstName}`. Save it as
    `C:\Mail\Test\Templates\Standard.oft` (*File > Save As > Outlook Template*).
 
    ```
@@ -27,8 +29,11 @@ Run these on the PC with classic Outlook. Each step says what you should see.
    Expected: a dated folder with 2 `.oft` files and `report.txt` with no errors;
    nothing new in Outlook's Drafts folder.
 6. **Open each .oft in classic Outlook.** Expected: logo shows inline (not as an
-   attachment); row 2 has the tailored intro, both CCs and the PDF; row 3 has the
-   standard intro and no PDF.
+   attachment); the CC colleague is underlined/resolved with no "check names"
+   prompt; row 2 has the tailored intro in the same font as the rest, both CCs
+   and the PDF; row 3 has the standard intro and no PDF; the link ends in
+   `?ref=` plus the first name. Also check that a non-ASCII subject (e.g. "Café")
+   survives in the `.oft`.
 7. **Repeat with `Output format` = `msg`** and build again. Expected: a second folder, `.msg` files.
 8. **Sender check:** your boss opens one `.oft` and one `.msg` from the shared
    folder and sends each to you. Expected: both arrive **from your boss's
