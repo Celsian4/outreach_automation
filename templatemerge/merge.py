@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from urllib.parse import quote
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -80,6 +81,54 @@ def replace_spans(html: str, index: list[int], spans: Iterable[tuple[int, int, s
     return out
 
 
+_ATTRIBUTE = re.compile(r"""([A-Za-z_:][\w:.-]*)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""")
+_ATTRIBUTE_FIELD = re.compile(r"\{([A-Za-z0-9_]+)\}|%7b([A-Za-z0-9_]+)%7d", re.IGNORECASE)
+_URL_ATTRIBUTES = {"href", "src", "action", "background"}
+
+
+def _plain_tags(html: str):
+    """Ordinary tags (not comments, <style> or <script> blocks)."""
+    for m in TAG_RE.finditer(html):
+        if m.group(1) is None and not m.group(0).startswith("<!"):
+            yield m
+
+
+def _attribute_fields(html: str) -> dict[str, str]:
+    """Fields written inside tag attributes, e.g. a link ``href``: name -> as written."""
+    out: dict[str, str] = {}
+    for tag in _plain_tags(html):
+        for attr in _ATTRIBUTE.finditer(tag.group(0)):
+            for m in _ATTRIBUTE_FIELD.finditer(attr.group(3)):
+                out.setdefault(normalise_name(m.group(1) or m.group(2)), "{" + (m.group(1) or m.group(2)) + "}")
+    return out
+
+
+def _fill_attributes(html: str, values: dict[str, str]) -> str:
+    """Fill fields inside attributes; link addresses get URL-encoded values."""
+
+    def fill_attr(attr: re.Match[str]) -> str:
+        name, eq, raw = attr.group(1), attr.group(2), attr.group(3)
+        is_url = name.lower() in _URL_ATTRIBUTES
+
+        def fill(m: re.Match[str]) -> str:
+            key = normalise_name(m.group(1) or m.group(2))
+            if key not in values:
+                return m.group(0)
+            value = quote(values[key], safe="") if is_url else values[key]
+            return html_lib.escape(value, quote=True)
+
+        return name + eq + _ATTRIBUTE_FIELD.sub(fill, raw)
+
+    out, pos, parts = html, 0, []
+    for tag in _plain_tags(html):
+        if "{" in tag.group(0) or "%7" in tag.group(0).lower():
+            parts.append(out[pos:tag.start()])
+            parts.append(_ATTRIBUTE.sub(fill_attr, tag.group(0)))
+            pos = tag.end()
+    parts.append(out[pos:])
+    return "".join(parts)
+
+
 def _escape_value(value: str) -> str:
     """Escape a field value for HTML so it can never be read as markup or a marker."""
     escaped = html_lib.escape(value, quote=False)
@@ -96,7 +145,10 @@ def _escape_value(value: str) -> str:
 def find_fields(text: str, *, is_html: bool) -> set[str]:
     """Normalised names of every ``{Field}`` in a subject or HTML body."""
     visible = visible_text(text)[0] if is_html else text
-    return {_key(m.group(1)) for m in _FIELD_TOKEN.finditer(visible) if m.group(1)}
+    found = {_key(m.group(1)) for m in _FIELD_TOKEN.finditer(visible) if m.group(1)}
+    if is_html:
+        found |= _attribute_fields(text).keys()
+    return found
 
 
 def fill_fields(text: str, values: dict[str, str], *, is_html: bool) -> str:
@@ -130,7 +182,7 @@ def fill_fields(text: str, values: dict[str, str], *, is_html: bool) -> str:
         for start, end, new in reversed(spans):
             out = out[:start] + new + out[end:]
         return out
-    return replace_spans(text, index, spans)
+    return _fill_attributes(replace_spans(text, index, spans), values)
 
 
 # --------------------------------------------------------------------------
@@ -360,6 +412,9 @@ def field_spellings(text: str, *, is_html: bool) -> dict[str, str]:
     for m in _FIELD_TOKEN.finditer(visible):
         if m.group(1):
             out.setdefault(_key(m.group(1)), m.group(0))
+    if is_html:
+        for key, written in _attribute_fields(text).items():
+            out.setdefault(key, written)
     return out
 
 

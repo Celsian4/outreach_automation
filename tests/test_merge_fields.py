@@ -86,3 +86,16 @@ def test_suspicious_markers():
     assert suspicious_markers(html, is_html=True) == ["{First-Name}", "[\\Intro]", "[/ Intro]"]
     assert suspicious_markers("Hi {First.Name}", is_html=False) == ["{First.Name}"]
     assert suspicious_markers("<style>p {margin:0}</style><p>ok</p>", is_html=True) == []
+
+
+def test_fields_in_link_addresses_and_attributes():
+    html = '<p><a href="https://x.com/?id={ID}&amp;n=%7bFirstName%7d" title="For {FirstName}">link</a></p>'
+    values = {"id": "A B&C", "firstname": 'Jo "J"'}
+    assert find_fields(html, is_html=True) == {"id", "firstname"}
+    assert fill_fields(html, values, is_html=True) == (
+        '<p><a href="https://x.com/?id=A%20B%26C&amp;n=Jo%20%22J%22" title="For Jo &quot;J&quot;">link</a></p>'
+    )
+
+
+def test_attribute_fields_ignore_style_blocks():
+    assert find_fields("<style>a[href^='{x}'] {color:red}</style><p>x</p>", is_html=True) == set()
