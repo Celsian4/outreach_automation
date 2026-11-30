@@ -221,3 +221,8 @@ def test_duplicate_names_across_rows_warn(folder):
 def test_leftover_markers():
     assert leftover_markers("Subject", "<p>{X} and [Intro]</p>", {"intro"}) == ["{X}", "[Intro]"]
     assert leftover_markers("Subject", "<p>&#123;X&#125;</p>", {"intro"}) == []
+
+
+def test_empty_to_reported_once_even_when_used_in_file_name(folder):
+    p, probs = plan(folder, row(to=""), make_info())
+    assert p is None and len(errors(probs)) == 1

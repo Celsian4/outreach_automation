@@ -178,7 +178,10 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str]) -> 
     missing = [written for key, written in used.items() if key not in values]
     if missing:
         errors.append(f"{', '.join(missing)} has no matching column on the Recipients tab.")
-    blank = [written for key, written in used.items() if key in values and not values[key].strip()]
+    blank = [
+        written for key, written in used.items()
+        if key in values and not values[key].strip() and not (key == "to" and not to)  # already reported
+    ]
     if blank and batch.settings.blank_fields == "skip row":
         errors.append(f"Blank value for {', '.join(blank)} (set Blank fields to allow to build it anyway).")
 
