@@ -65,3 +65,10 @@ def test_visible_text_maps_back_to_html():
     text, index = visible_text(html)
     assert text == "ab"
     assert [html[i] for i in index] == ["a", "b"]
+
+
+def test_field_spellings():
+    from templatemerge.merge import field_spellings
+
+    assert field_spellings("<p>{<span>FirstName</span>} {firstname} {Co}</p>", is_html=True) == {
+        "firstname": "{FirstName}", "co": "{Co}"}

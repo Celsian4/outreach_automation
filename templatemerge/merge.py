@@ -272,6 +272,11 @@ def _first_block_between(html: str, start: int, end: int) -> tuple[str, str] | N
     return None
 
 
+def _protect_brackets(fragment: str) -> str:
+    """Inserted text can't contain section markers: encode square brackets."""
+    return fragment.replace("[", "&#91;").replace("]", "&#93;")
+
+
 def apply_sections(html: str, cells: dict[str, str]) -> str:
     """Fill every section from ``cells`` (normalised name -> raw cell text).
 
@@ -295,7 +300,7 @@ def apply_sections(html: str, cells: dict[str, str]) -> str:
             elif action == "remove":
                 spans = [(pair.opener.start, pair.closer.end, "")]
             else:
-                spans = [(pair.opener.start, pair.closer.end, cell_to_inline_html(cell))]
+                spans = [(pair.opener.start, pair.closer.end, _protect_brackets(cell_to_inline_html(cell)))]
             out = replace_spans(out, index, spans)
             continue
 
@@ -309,6 +314,24 @@ def apply_sections(html: str, cells: dict[str, str]) -> str:
         else:
             model = _first_block_between(out, sb.close_end, eb.open_start)
             open_tag, tag = model if model else (out[sb.open_start : sb.open_end], sb.tag)
-            new = "".join(f"{open_tag}{inner}</{tag}>" for inner in cell_to_paragraphs(cell))
+            new = "".join(
+                f"{open_tag}{_protect_brackets(inner)}</{tag}>" for inner in cell_to_paragraphs(cell)
+            )
             out = out[: sb.open_start] + new + out[eb.close_end :]
     return out
+
+
+def field_spellings(text: str, *, is_html: bool) -> dict[str, str]:
+    """Map each field's normalised name to how it is first written, e.g. ``{FirstName}``."""
+    visible = visible_text(text)[0] if is_html else text
+    out: dict[str, str] = {}
+    for m in _FIELD_TOKEN.finditer(visible):
+        if m.group(1):
+            out.setdefault(normalise_name(m.group(1)), m.group(0))
+    return out
+
+
+def section_markers_left(html: str, names: set[str]) -> list[str]:
+    """Any ``[Name]`` / ``[/Name]`` still visible for the given section names."""
+    visible = visible_text(html)[0]
+    return [m.group(0) for m in _MARKER.finditer(visible) if normalise_name(m.group(2)) in names]

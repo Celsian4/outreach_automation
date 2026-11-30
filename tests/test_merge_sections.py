@@ -106,3 +106,14 @@ def test_mixed_form_is_an_error():
 
 def test_override_text_keeps_field_markers_for_later_fill():
     assert apply_sections("<p>[A]x[/A]</p>", {"a": "Hi {FirstName}"}) == "<p>Hi {FirstName}</p>"
+
+
+def test_override_brackets_are_encoded():
+    assert apply_sections("<p>[A]x[/A]</p>", {"a": "see [A] and [1]"}) == "<p>see &#91;A&#93; and &#91;1&#93;</p>"
+    assert apply_sections("<p>[A]</p><p>x</p><p>[/A]</p>", {"a": "[B]"}) == "<p>&#91;B&#93;</p>"
+
+
+def test_section_markers_left():
+    from templatemerge.merge import section_markers_left
+
+    assert section_markers_left("<p>[Intro] [/intro] [Other]</p>", {"intro"}) == ["[Intro]", "[/intro]"]
