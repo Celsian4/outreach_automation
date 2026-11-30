@@ -120,8 +120,13 @@ def leftover_markers(subject: str, html: str, sections: set[str]) -> list[str]:
     return left
 
 
-def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str]) -> tuple[RowPlan | None, list[Problem]]:
-    """Work out one email. Returns ``(None, problems)`` if the row can't be built."""
+def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
+             batch_sections: set[str] = frozenset()) -> tuple[RowPlan | None, list[Problem]]:
+    """Work out one email. Returns ``(None, problems)`` if the row can't be built.
+
+    ``batch_sections`` holds the section names of every template in the batch: text
+    in one of those columns that this row's template can't use would be lost.
+    """
     errors: list[str] = []
     warnings: list[Problem] = []
     v = row.values
@@ -166,13 +171,14 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str]) -> 
         for key, written in field_spellings(source, is_html=is_html).items():
             used.setdefault(key, written)
 
-    # Text in a column this template doesn't use would be silently lost.
+    # Tailored text for a section this row's template doesn't have would be lost.
+    # (Other unused columns, like notes, only get the batch-level warning.)
     template_names = sections | _template_fields(info).keys() | used.keys()
     for key in batch.headers:
-        if key not in RESERVED and key not in template_names and cell(key):
+        if key in batch_sections and key not in template_names and cell(key).strip():
             errors.append(
-                f'Column "{key}" has text, but {info.path.name} has no {{{key}}} field or '
-                f"[{key}] section, so it would be lost.")
+                f'Column "{key}" has tailored text, but {info.path.name} has no [{key}] section, '
+                "so it would be lost.")
 
     values = dict(v)
     values.update({"to": "; ".join(to), "cc": "; ".join(cc), "bcc": "; ".join(bcc)})

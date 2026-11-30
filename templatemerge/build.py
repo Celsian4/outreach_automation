@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
+from .merge import find_sections
 from .model import Batch, Problem, RowPlan, TemplateInfo
 from .rowplan import plan_row, template_problems, unused_columns
 from .workbook import WorkbookError, _resolve, read_workbook
@@ -138,10 +139,14 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
         return prepared
 
     report.problems.extend(unused_columns(batch.headers, list(infos.values())))
+    batch_sections: set[str] = set()
+    for info in infos.values():
+        batch_sections |= find_sections(info.html)
 
     taken: set[str] = set()
     for row in batch.rows:
-        plan, problems = plan_row(batch, row, infos[template_for_row[row.number]], taken=taken)
+        plan, problems = plan_row(batch, row, infos[template_for_row[row.number]], taken=taken,
+                                  batch_sections=batch_sections)
         report.problems.extend(problems)
         if plan is not None:
             prepared.plans.append(plan)

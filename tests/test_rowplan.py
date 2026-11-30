@@ -128,13 +128,6 @@ def test_blank_field_inside_override_text_counts(folder):
     assert p is None and "Company" in errors(probs)[0]
 
 
-def test_text_for_column_the_template_does_not_use(folder):
-    info = make_info(html="<p>Hi {FirstName}</p>", subject="S {Company}")
-    p, probs = plan(folder, row(intro="Tailored"), info)
-    assert p is None
-    assert "intro" in errors(probs)[0].casefold()
-
-
 def test_override_uses_field_with_no_column(folder):
     p, probs = plan(folder, row(intro="Hi {Nickname}"))
     assert p is None and "Nickname" in errors(probs)[0]
@@ -233,3 +226,15 @@ def test_excel_error_cell_skips_row(folder):
     r = Row(r.number, r.values | {"firstname": "#N/A"}, {"firstname": "#N/A"})
     p, probs = plan(folder, r)
     assert p is None and "#N/A" in errors(probs)[0] and "firstname" in errors(probs)[0].casefold()
+
+
+def test_bookkeeping_column_with_text_does_not_skip_row(folder):
+    info = make_info(html="<p>Hi {FirstName}</p>", subject="S {Company}")
+    p, probs = plan(folder, row(intro="just a note"), info)
+    assert p is not None and errors(probs) == []
+
+
+def test_text_for_a_section_of_another_template_skips_row(folder):
+    info = make_info(html="<p>Hi {FirstName}</p>", subject="S {Company}")
+    p, probs = plan_row(make_batch(folder), row(intro="Tailored"), info, taken=set(), batch_sections={"intro"})
+    assert p is None and "intro" in errors(probs)[0].casefold()

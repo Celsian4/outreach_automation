@@ -186,3 +186,10 @@ def test_report_text_layout():
     assert lines[1].startswith("Built 1 of 2 emails into ")
     assert "Errors:" in lines and "  Row 4: E" in lines
     assert "Warnings:" in lines and "  W" in lines
+
+
+def test_notes_column_with_text_still_builds(setup):
+    _, make = setup
+    wb, fake = make(headers=("To", "FirstName", "Notes"), rows=[["a@x.com", "Ann", "met at expo"]])
+    r = run_build(wb, fake, now=NOW)
+    assert len(r.built) == 1 and not r.has_errors
