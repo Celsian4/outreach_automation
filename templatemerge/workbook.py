@@ -117,7 +117,12 @@ def _format_number(value: float, number_format: str) -> str:
         return f"{number:{comma}.{decimals}f}" + ("%" if percent else "")
     if float(value).is_integer():
         return str(int(value))
-    return str(value)
+    return f"{value:.15g}"  # Excel's General shows at most 15 significant digits
+
+
+def is_error(cell: Any) -> bool:
+    """True for a cell showing an Excel error such as #N/A or #REF!."""
+    return getattr(cell, "data_type", None) == "e"
 
 
 def cell_text(cell: Any) -> str:
@@ -174,6 +179,8 @@ def _read_settings(ws: Any, folder: Path) -> Settings:
         value = cell_text(row[1]) if len(row) > 1 else ""
         if not name:
             continue
+        if len(row) > 1 and is_error(row[1]):
+            raise WorkbookError(f'Setting "{name}" shows the Excel error {value}.')
         key = normalise_name(name)
         if key not in _SETTING_NAMES:
             raise WorkbookError(f'Unknown setting "{name}" on the Settings tab.')
@@ -199,6 +206,8 @@ def _read_attachments(ws: Any, folder: Path) -> list[Path]:
     files = []
     for row in ws.iter_rows(min_row=2):
         if len(row) > col:
+            if is_error(row[col]):
+                raise WorkbookError(f"The Attachments tab shows the Excel error {cell_text(row[col])}.")
             text = cell_text(row[col])
             if text:
                 files.append(_resolve(folder, text))
@@ -236,8 +245,9 @@ def _read_recipients(ws: Any) -> tuple[list[str], list[Row]]:
     result: list[Row] = []
     for excel_row, row in enumerate(rows[1:], start=2):
         values = {key: (cell_text(row[i]) if i < len(row) else "") for key, i in zip(headers, columns)}
+        cell_errors = {key: cell_text(row[i]) for key, i in zip(headers, columns) if i < len(row) and is_error(row[i])}
         if any(values.values()):
-            result.append(Row(excel_row, values))
+            result.append(Row(excel_row, values, cell_errors))
     return headers, result
 
 
@@ -294,10 +304,14 @@ def write_starter(path: Path) -> None:
     bat = path.parent / "Build.bat"
     if bat.exists():
         bat = path.parent / f"Build {path.stem}.bat"
+    # cmd.exe reads batch files in the console code page: switch it to UTF-8 so
+    # non-ASCII workbook names survive, and double any % so it isn't expanded.
+    name = path.name.replace("%", "%%")
     lines = [
         "@echo off",
+        "chcp 65001 >nul",
         'cd /d "%~dp0"',
-        f'python -m templatemerge build "{path.name}"',
+        f'python -m templatemerge build "{name}"',
         "pause",
     ]
     bat.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")

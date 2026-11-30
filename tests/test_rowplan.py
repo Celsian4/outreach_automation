@@ -226,3 +226,10 @@ def test_leftover_markers():
 def test_empty_to_reported_once_even_when_used_in_file_name(folder):
     p, probs = plan(folder, row(to=""), make_info())
     assert p is None and len(errors(probs)) == 1
+
+
+def test_excel_error_cell_skips_row(folder):
+    r = row()
+    r = Row(r.number, r.values | {"firstname": "#N/A"}, {"firstname": "#N/A"})
+    p, probs = plan(folder, r)
+    assert p is None and "#N/A" in errors(probs)[0] and "firstname" in errors(probs)[0].casefold()

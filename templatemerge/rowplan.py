@@ -125,6 +125,8 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str]) -> 
     errors: list[str] = []
     warnings: list[Problem] = []
     v = row.values
+    for key, shown in row.cell_errors.items():
+        errors.append(f'Column "{key}" shows the Excel error {shown}; fix the formula or the cell.')
     folder = batch.workbook.parent
 
     def cell(key: str) -> str:

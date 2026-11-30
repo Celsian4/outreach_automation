@@ -52,6 +52,8 @@ class Row:
 
     number: int
     values: dict[str, str]
+    #: Columns whose cell shows an Excel error such as #N/A (normalised header -> error text).
+    cell_errors: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

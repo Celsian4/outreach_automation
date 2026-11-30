@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+import openpyxl
+
 from templatemerge.workbook import WorkbookError, cell_text, read_workbook, write_starter
 
 from tests.helpers import BASE_SETTINGS, make_wb
@@ -128,7 +130,7 @@ def test_starter_round_trips(tmp_path):
     assert b.rows == [] and b.attachments == []
     assert b.headers == ["to", "cc", "bcc", "subject", "attachments", "template", "firstname"]
     bat = (tmp_path / "Build.bat").read_text().splitlines()
-    assert bat[2] == 'python -m templatemerge build "Merge.xlsx"'
+    assert 'python -m templatemerge build "Merge.xlsx"' in bat
 
 
 def test_starter_refuses_to_overwrite(tmp_path):
@@ -136,3 +138,38 @@ def test_starter_refuses_to_overwrite(tmp_path):
     p.write_text("existing")
     with pytest.raises(WorkbookError, match="already exists"):
         write_starter(p)
+
+
+def test_general_numbers_have_no_float_noise():
+    assert cell_text(FakeCell(0.1 + 0.2)) == "0.3"
+    assert cell_text(FakeCell(1 / 3)) == "0.333333333333333"
+
+
+def test_excel_error_cells_are_reported(tmp_path):
+    p = make_wb(tmp_path, headers=["To", "Name"], rows=[["a@x.com", "#N/A"]])
+    wb = openpyxl.load_workbook(p)
+    wb["Recipients"]["B2"].data_type = "e"
+    wb.save(p)
+    b = read_workbook(p)
+    assert b.rows[0].cell_errors == {"name": "#N/A"}
+
+
+def test_build_bat_handles_non_ascii_and_percent(tmp_path):
+    p = tmp_path / "Café 100%.xlsx"
+    write_starter(p)
+    raw = (tmp_path / "Build.bat").read_bytes().decode("utf-8")
+    lines = raw.splitlines()
+    assert "chcp 65001 >nul" in lines
+    assert 'python -m templatemerge build "Café 100%%.xlsx"' in lines
+
+
+def test_excel_error_in_settings_is_a_workbook_error(tmp_path):
+    p = make_wb(tmp_path, settings=BASE_SETTINGS | {"File name": "#REF!"})
+    wb = openpyxl.load_workbook(p)
+    ws = wb["Settings"]
+    for row in ws.iter_rows(min_row=2):
+        if row[0].value == "File name":
+            row[1].data_type = "e"
+    wb.save(p)
+    with pytest.raises(WorkbookError, match="#REF!"):
+        read_workbook(p)
