@@ -187,3 +187,34 @@ def test_start_does_not_stick_on_running_if_submit_fails(batch):
         mgr.start(batch, wb, "build")
     assert mgr.status(batch).state == "failed"
     (batch / "status.json").unlink(missing_ok=True)
+
+
+def test_reports_show_no_server_paths(batch):
+    wb, mgr = setup(batch, files=("a.pdf",), rows=(("a@x.com", "Ann"),))
+    s = run(mgr, batch, wb, "check")
+    assert str(batch) not in s.report_text
+    assert "Attachment on the Attachments tab not found: a.pdf (upload it on the batch page)" in s.report_text
+    (batch / "files" / "a.pdf").write_text("pdf")
+    s = run(mgr, batch, wb)
+    assert str(batch) not in s.report_text
+    assert f"Built 1 of 1 emails into {s.zip_name}" in s.report_text
+    with zipfile.ZipFile(batch / "zips" / s.zip_name) as zf:
+        text = zf.read("report.txt").decode()
+    assert str(batch) not in text and text == s.report_text
+
+
+def test_ambiguous_report_shows_no_server_paths(batch):
+    wb, mgr = setup(batch, template="x/t.oft", extra=("y/t.oft",))
+    (batch / "files" / "t.oft").write_text("plain")  # forces the .incoming-ambiguous fallback
+    s = run(mgr, batch, wb, "check")
+    assert str(batch) not in s.report_text and ".incoming-" not in s.report_text
+
+
+def test_crash_report_shows_no_server_paths(batch):
+    wb, _ = setup(batch)
+
+    def broken():
+        raise RuntimeError(f"can't open {batch / 'files' / 't.oft'}")
+
+    s = run(RunManager(adapter_factory=broken), batch, wb, "check")
+    assert s.state == "failed" and str(batch) not in s.report_text and "t.oft" in s.report_text

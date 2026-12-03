@@ -16,7 +16,7 @@ from templatemerge.build import Report, run_build, run_check
 from templatemerge.model import Problem
 from templatemerge.msgfile import FileAdapter
 
-from .batches import FILES, UploadResolver
+from .batches import _AMBIGUOUS, _NO_NAME, FILES, UploadResolver
 
 OUTPUT_FOLDER_NOTE = "Output folder is ignored on the website; download the zip instead."
 OFT_WARNING = (".oft files made on the website haven't been checked in Outlook yet; "
@@ -86,6 +86,21 @@ def _adjust(report: Report, resolve: UploadResolver, mode: str) -> None:
             report.problems.append(Problem("warning", OFT_WARNING))
 
 
+def _scrub(text: str, key: Path, folder: Path | None, zip_name: str | None) -> str:
+    """Take the server's folders out of a report: uploads by their own names, the build
+    folder by the zip's name."""
+    files = key / FILES
+    pairs = []
+    if folder is not None:
+        pairs.append((str(folder), zip_name or "the zip"))
+    pairs += [(str(files / _AMBIGUOUS) + os.sep, ""), (str(files / _NO_NAME), "(no file name)"),
+              (str(files) + os.sep, ""), (str(files), "the uploads"),
+              (str(key / "builds"), "the zip"), (str(key) + os.sep, ""), (str(key), "the batch")]
+    for old, new in pairs:
+        text = text.replace(old, new)
+    return text
+
+
 def _unique(folder: Path, stem: str) -> Path:
     path, n = folder / f"{stem}.zip", 2
     while path.exists():
@@ -140,7 +155,8 @@ class RunManager:
         try:
             self._set(key, self._work(key, workbook, mode))
         except Exception as exc:  # noqa: BLE001 - show any crash on the batch page
-            self._set(key, RunStatus("failed", report_text=f"The run failed: {exc}\n"))
+            text = _scrub(f"The run failed: {exc}\n", key, None, None)
+            self._set(key, RunStatus("failed", report_text=text))
 
     def _work(self, key: Path, workbook: Path, mode: str) -> RunStatus:
         adapter = self._factory()
@@ -156,13 +172,15 @@ class RunManager:
             report = run_build(workbook, adapter, resolve=resolve, out_root=key / "builds",
                                progress=progress)
         _adjust(report, resolve, mode)
-        text = report.to_text()
-        zip_name = None
+        target = None
         if mode == "build" and report.folder is not None:
-            (report.folder / "report.txt").write_text(text, encoding="utf-8")
             zips = key / "zips"
             zips.mkdir(exist_ok=True)
             target = _unique(zips, f"{workbook.stem} {datetime.now():%Y-%m-%d %H%M}")
+        text = _scrub(report.to_text(), key, report.folder, target.name if target else None)
+        zip_name = None
+        if target is not None:
+            (report.folder / "report.txt").write_text(text, encoding="utf-8")
             with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
                 for path in [*report.built, report.folder / "report.txt"]:
                     zf.write(path, path.name)

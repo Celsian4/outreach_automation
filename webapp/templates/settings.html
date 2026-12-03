@@ -14,7 +14,7 @@
   {% for f in fields %}
   <label>{{ f.label }}
     {% if f.number %}
-    <input name="{{ f.name }}" type="number" min="1" step="1" value="{{ f.value }}" required>
+    <input name="{{ f.name }}" type="number" min="1" max="{{ f.max }}" step="1" value="{{ f.value }}" required>
     {% else %}
     <input name="{{ f.name }}" value="{{ f.value }}">
     {% endif %}

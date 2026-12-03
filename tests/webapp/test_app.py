@@ -351,6 +351,49 @@ def test_trusted_proxies_configurable(data_dir, clock):
     assert r.status_code == 303
 
 
+def test_ipv6_clients_share_a_limit_per_64(app):
+    for i in range(10):
+        c = new_client(app, client=(f"2001:db8:1:2::{i + 1:x}", 4000))
+        assert login(c, username=f"nobody{i}").status_code == 401
+    same64 = new_client(app, client=("2001:db8:1:2:ffff::9", 4000))
+    assert login(same64).status_code == 429
+    other64 = new_client(app, client=("2001:db8:1:3::1", 4000))
+    assert login(other64).status_code == 303
+
+
+def test_rate_limiter_tracks_a_bounded_number_of_addresses(monkeypatch):
+    from webapp import app as appmod
+    monkeypatch.setattr(appmod._RateLimiter, "MAX_KEYS", 3)
+    lim = appmod._RateLimiter()
+    for n in range(10):
+        assert lim.allow(f"10.0.0.{n}", 100.0, 1, 600)[0]
+    assert len(lim._hits) == 3
+    assert list(lim._hits) == ["10.0.0.7", "10.0.0.8", "10.0.0.9"]  # oldest evicted
+
+
+def test_refused_logins_audited_once_per_address_per_window(app, data_dir, clock):
+    c = new_client(app, client=("203.0.113.30", 1))
+    for i in range(10):
+        login(c, username=f"nobody{i}")
+    for _ in range(5):
+        assert login(c).status_code == 429
+
+    def refusals():
+        conn = db.connect(db.db_path(data_dir))
+        try:
+            return [r["event"] for r in conn.execute("SELECT event FROM audit")
+                    if "too many attempts" in r["event"]]
+        finally:
+            conn.close()
+
+    assert len(refusals()) == 1
+    clock.advance(minutes=11)
+    for i in range(10):
+        login(c, username=f"again{i}")
+    assert login(c).status_code == 429
+    assert len(refusals()) == 2
+
+
 def test_rate_limit_is_a_site_setting(app, data_dir):
     conn = db.connect(db.db_path(data_dir))
     db.set_setting(conn, "login_rate_attempts", "2")
@@ -528,6 +571,17 @@ def test_ambiguous_uploads_named_on_batch_page(signed_in, tmp_path):
     assert "a/t.oft" in page and "b/t.oft" in page
 
 
+def test_batch_page_shows_no_server_paths(signed_in, tmp_path, data_dir):
+    batch_id = new_batch(signed_in, tmp_path)
+    build(signed_in, batch_id)
+    batch_id2 = ready_batch(signed_in, tmp_path)
+    status = build(signed_in, batch_id2)
+    for bid in (batch_id, batch_id2):
+        page = html.unescape(signed_in.get(f"/batches/{bid}").text)
+        assert str(data_dir) not in page and "Workbook: Merge.xlsx" in page
+    assert f"into {status['zip_name']}" in html.unescape(signed_in.get(f"/batches/{batch_id2}").text)
+
+
 def test_done_with_errors_is_not_shown_as_success(signed_in, tmp_path):
     batch_id = new_batch(signed_in, tmp_path)  # nothing uploaded: template missing
     status = build(signed_in, batch_id)
@@ -625,6 +679,25 @@ def test_upload_refused_while_running(signed_in, tmp_path, app):
     wait(signed_in, batch_id)
 
 
+@pytest.mark.parametrize("action", ["files", "check", "build", "delete"])
+def test_batch_deleted_while_waiting_for_lock_is_404(signed_in, tmp_path, app, action):
+    batch_id = new_batch(signed_in, tmp_path)
+    csrf = token(signed_in)
+    site = app.state.site
+    real = site.batch_lock
+
+    def lock_after_delete(bid):
+        lock = real(bid)
+        site.store.delete("ann", bid)  # another request deleted it first
+        return lock
+
+    site.batch_lock = lock_after_delete
+    kw = {"files": [("files", ("x.txt", b"1"))]} if action == "files" else {}
+    r = signed_in.post(f"/batches/{batch_id}/{action}", data={"csrf": csrf}, **kw)
+    assert r.status_code == 404
+    assert not (site.store.root / batch_id).exists()
+
+
 def test_delete_batch(signed_in, tmp_path):
     batch_id = new_batch(signed_in, tmp_path)
     r = post(signed_in, f"/batches/{batch_id}/delete")
@@ -691,6 +764,25 @@ def test_settings_rejects_bad_values(signed_in, data_dir, name, value):
     assert db.get_setting(conn, name) == db.DEFAULTS[name]
     assert db.get_setting(conn, "batch_hours") == "24"  # nothing stored at all
     conn.close()
+
+
+@pytest.mark.parametrize("name,too_big,ok", [
+    ("lockout_failures", "21", "20"), ("lockout_minutes", "1441", "1440"),
+    ("login_rate_attempts", "101", "100"), ("login_rate_minutes", "1441", "1440"),
+    ("session_hours", "169", "168"), ("batch_hours", "721", "720"),
+    ("max_file_mb", "201", "200"), ("max_batch_mb", "1001", "1000"),
+    ("max_zip_entries", "10001", "10000")])
+def test_settings_have_upper_bounds(signed_in, data_dir, name, too_big, ok):
+    form = {k: db.DEFAULTS[k] for k in db.DEFAULTS}
+    form["max_file_mb"] = "1"
+    form[name] = too_big
+    r = post(signed_in, "/settings", **form)
+    assert r.status_code == 400 and f"from 1 to {int(ok):,}" in html.unescape(r.text)
+    conn = db.connect(db.db_path(data_dir))
+    assert db.get_setting(conn, name) == db.DEFAULTS[name]
+    conn.close()
+    form[name] = ok
+    assert post(signed_in, "/settings", **form).status_code == 303
 
 
 def test_settings_accepts_hostname(signed_in, data_dir):

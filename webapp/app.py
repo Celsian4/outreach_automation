@@ -13,7 +13,7 @@ import shutil
 import stat
 import tempfile
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -46,7 +46,19 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _MB = 1 << 20
 SMALL_BODY = 64 * 1024  # sign-in, settings and button forms
 FORM_OVERHEAD = _MB  # multipart headers and fields around the uploaded bytes
-MAX_SETTING = 1_000_000
+# Upper bounds, so one account can't switch off lockout or rate limiting, or lift the
+# upload body cap to absurd sizes, for the whole site.
+SETTING_MAX = {
+    "batch_hours": 720,
+    "session_hours": 168,
+    "lockout_failures": 20,
+    "lockout_minutes": 1440,
+    "login_rate_attempts": 100,
+    "login_rate_minutes": 1440,
+    "max_file_mb": 200,
+    "max_batch_mb": 1000,
+    "max_zip_entries": 10000,
+}
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
 FORM_EXPIRED_MESSAGE = "The form expired. Reload the page and try again."
@@ -102,27 +114,50 @@ def _ip(text: str):
         return None
 
 
+def _rate_key(address: str) -> str:
+    """Rate-limit key: the address itself, or its /64 network for IPv6 (one subscriber's block)."""
+    ip = _ip(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is None:
+        return str(ipaddress.IPv6Network((ip, 64), strict=False))
+    if isinstance(ip, ipaddress.IPv6Address):
+        return str(ip.ipv4_mapped)
+    return address
+
+
 class _RateLimiter:
-    """Sliding-window count of sign-in attempts per client address (in memory)."""
+    """Sliding-window count of sign-in attempts per client address (in memory).
+
+    At most ``MAX_KEYS`` addresses are tracked; past that the least recently seen is dropped,
+    so memory and work per call stay bounded.
+    """
 
     MAX_KEYS = 10_000
 
     def __init__(self):
-        self._hits: dict[str, deque] = {}
+        self._hits: OrderedDict[str, list] = OrderedDict()  # key -> [deque of times, logged_until]
         self._lock = threading.Lock()
 
-    def allow(self, key: str, now: float, limit: int, window: float) -> bool:
+    def allow(self, key: str, now: float, limit: int, window: float) -> tuple[bool, bool]:
+        """(allowed, log_this_refusal). A refusal is to be logged once per address per window."""
         with self._lock:
-            if len(self._hits) > self.MAX_KEYS:
-                for k in [k for k, q in self._hits.items() if not q or q[-1] <= now - window]:
-                    del self._hits[k]
-            q = self._hits.setdefault(key, deque())
+            entry = self._hits.get(key)
+            if entry is None:
+                while len(self._hits) >= self.MAX_KEYS:
+                    self._hits.popitem(last=False)
+                entry = self._hits[key] = [deque(), 0.0]
+            else:
+                self._hits.move_to_end(key)
+            q = entry[0]
             while q and q[0] <= now - window:
                 q.popleft()
             if len(q) >= limit:
-                return False  # refused attempts aren't counted, so the window does run out
+                # refused attempts aren't counted, so the window does run out
+                log = now >= entry[1]
+                if log:
+                    entry[1] = q[0] + window  # when this address may sign in again
+                return False, log
             q.append(now)
-            return True
+            return True, False
 
 
 class _Site:
@@ -334,8 +369,9 @@ def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
             else:
                 values[name] = text.lower()
             continue
-        if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= MAX_SETTING:
-            errors.append(f"{label}: enter a whole number from 1 to {MAX_SETTING:,}.")
+        top = SETTING_MAX[name]
+        if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= top:
+            errors.append(f"{label}: enter a whole number from 1 to {top:,}.")
         else:
             values[name] = str(int(text))
     if not errors and int(values["max_file_mb"]) > int(values["max_batch_mb"]):
@@ -382,6 +418,12 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         except NotFound:
             raise HTTPException(404) from None
 
+    def touch(request: Request, batch_id: str) -> None:
+        try:
+            site.store.touch(request.state.user, batch_id, now=site.now())
+        except (NotFound, FileNotFoundError):  # deleted by another request meanwhile
+            raise HTTPException(404) from None
+
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
         message = _ERROR_TEXT.get(exc.status_code, "That request couldn't be handled.")
@@ -418,8 +460,11 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
             now = site.now()
             limit = int(db.get_setting(conn, "login_rate_attempts"))
             window = float(db.get_setting(conn, "login_rate_minutes")) * 60
-            if not site.limiter.allow(site.client_ip(request.scope), _ts(now), limit, window):
-                db.audit(conn, "login refused (too many attempts from one address)", at=_ts(now))
+            allowed, log = site.limiter.allow(_rate_key(site.client_ip(request.scope)),
+                                              _ts(now), limit, window)
+            if not allowed:
+                if log:
+                    db.audit(conn, "login refused (too many attempts from one address)", at=_ts(now))
                 return login_page(request, message=RATE_LIMITED_MESSAGE, status_code=429)
             try:
                 token = auth.verify_login(conn, username, password, code, now=now)
@@ -535,7 +580,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     @app.get("/batches/{batch_id}")
     def batch_get(request: Request, batch_id: str):
         batch_dir = owned(request, batch_id)
-        site.store.touch(request.state.user, batch_id, now=site.now())
+        touch(request, batch_id)
         return batch_page(request, batch_id, batch_dir)
 
     def running(batch_dir: Path) -> bool:
@@ -553,10 +598,11 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
                               status_code=400)
         limits = upload_limits()
         with site.batch_lock(batch_id):  # one upload at a time, so the batch limit holds
+            batch_dir = owned(request, batch_id)  # it may have been deleted meanwhile
             if running(batch_dir):
                 return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
                                   status_code=409)
-            site.store.touch(request.state.user, batch_id, now=site.now())
+            touch(request, batch_id)
             saved = []
             try:
                 if workbook is not None and workbook.filename:
@@ -573,11 +619,12 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         require_csrf(request, csrf)
         batch_dir = owned(request, batch_id)
         with site.batch_lock(batch_id):
+            batch_dir = owned(request, batch_id)  # it may have been deleted meanwhile
             wb = _workbook(batch_dir)
             if wb is None:
                 return batch_page(request, batch_id, batch_dir,
                                   message="Upload the workbook first.", status_code=400)
-            site.store.touch(request.state.user, batch_id, now=site.now())
+            touch(request, batch_id)
             try:
                 runs.start(batch_dir, wb, mode)
             except AlreadyRunning:
@@ -619,6 +666,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         require_csrf(request, csrf)
         batch_dir = owned(request, batch_id)
         with site.batch_lock(batch_id):
+            batch_dir = owned(request, batch_id)  # it may have been deleted meanwhile
             if running(batch_dir):
                 return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
                                   status_code=409)
@@ -642,7 +690,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
-                   "number": n != "helo_name"} for n in db.DEFAULTS]
+                   "number": n != "helo_name", "max": SETTING_MAX.get(n)} for n in db.DEFAULTS]
         return render(request, "settings.html", {"fields": fields, "errors": list(errors)},
                       status_code)
 
