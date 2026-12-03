@@ -20,6 +20,7 @@ from typing import Any
 import openpyxl
 from openpyxl.utils import get_column_letter
 
+from .fonts import FontError, parse_font
 from .model import Batch, Resolver, Row, Settings, normalise_name, resolve_path
 
 
@@ -34,6 +35,7 @@ _SETTING_NAMES = {
     "filename": "File name",
     "templateattachments": "Template attachments",
     "blankfields": "Blank fields",
+    "font": "Font",
 }
 
 _STARTER_SETTINGS = [
@@ -43,9 +45,11 @@ _STARTER_SETTINGS = [
     ("File name", "{To}", "Pattern for each email's file name; fields allowed"),
     ("Template attachments", "keep", "keep (default) adds the template's own attachments to every email; drop removes them"),
     ("Blank fields", "skip row", "skip row (default) doesn't build a row with an empty field; allow fills it with nothing"),
+    ("Font", "same as template", "same as template (default) keeps the template's fonts; or one font for the whole email, "
+                                 "such as Calibri, Arial or Times New Roman (a row's Font column overrides it)"),
 ]
 
-_STARTER_HEADERS = ["To", "CC", "BCC", "Subject", "Attachments", "Template", "FirstName"]
+_STARTER_HEADERS = ["To", "CC", "BCC", "Subject", "Attachments", "Template", "Font", "FirstName"]
 
 
 # --------------------------------------------------------------------------
@@ -183,6 +187,10 @@ def _read_settings(ws: Any, folder: Path, resolve: Resolver) -> Settings:
     for key in ("template", "outputfolder"):
         if not raw.get(key):
             raise WorkbookError(f'Setting "{_SETTING_NAMES[key]}" is missing on the Settings tab.')
+    try:
+        font = parse_font(raw.get("font", "")) or ""
+    except FontError as exc:
+        raise WorkbookError(f'Setting "Font": {exc}.') from None
     return Settings(
         template=resolve(folder, raw["template"]),
         output_folder=resolve_path(folder, raw["outputfolder"]),  # a folder, not a file to find
@@ -190,6 +198,7 @@ def _read_settings(ws: Any, folder: Path, resolve: Resolver) -> Settings:
         file_name=raw.get("filename") or "{To}",
         template_attachments=_choice(raw, "templateattachments", ("keep", "drop"), "keep"),  # type: ignore[arg-type]
         blank_fields=_choice(raw, "blankfields", ("skip row", "allow"), "skip row"),  # type: ignore[arg-type]
+        font=font,
     )
 
 

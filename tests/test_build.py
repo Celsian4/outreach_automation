@@ -294,3 +294,32 @@ def test_custom_resolver_is_used_for_row_attachments(tmp_path):
     wb = make_wb(tmp_path, headers=("To", "Template", "Attachments"), rows=[("x@y.com", "", "+b.pdf")])
     run_check(wb, FakeOutlook({tmp_path / "t.oft": info}), resolve=resolve)
     assert "b.pdf" in seen
+
+
+def test_font_passed_by_caller_overrides_workbook(setup):
+    tmp_path, make = setup
+    wb, fake = make(settings={"Font": "Arial"})
+    run_build(wb, fake, NOW, font="Georgia")
+    assert all('font-family:"Georgia"' in plan.html for plan, *_ in fake.calls)
+
+
+def test_font_none_uses_workbook_setting(setup):
+    tmp_path, make = setup
+    wb, fake = make(settings={"Font": "Arial"})
+    run_build(wb, fake, NOW, font=None)
+    assert all('font-family:"Arial"' in plan.html for plan, *_ in fake.calls)
+
+
+def test_font_same_as_template_from_caller_keeps_template(setup):
+    tmp_path, make = setup
+    wb, fake = make(settings={"Font": "Arial"})
+    run_build(wb, fake, NOW, font="same as template")
+    assert all(plan.html == "<p>Hi Ann,</p>" or plan.html == "<p>Hi Bob,</p>" for plan, *_ in fake.calls)
+
+
+def test_bad_font_from_caller_stops_batch(setup):
+    tmp_path, make = setup
+    wb, fake = make()
+    report = run_check(wb, fake, font="x;y")
+    assert report.stopped
+    assert any(p.message.startswith("Font: ") for p in report.problems)

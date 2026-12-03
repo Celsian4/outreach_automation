@@ -14,11 +14,12 @@ email into a new dated folder, plus ``report.txt``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal, Protocol
 
+from .fonts import FontError, parse_font
 from .merge import find_sections
 from .model import Batch, Problem, Resolver, RowPlan, TemplateInfo, resolve_path
 from .rowplan import plan_row, template_problems, unused_columns
@@ -91,7 +92,7 @@ def _row_template(batch: Batch, values: dict[str, str]) -> Path:
 
 
 def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "build"],
-             resolve: Resolver = resolve_path) -> _Prepared:
+             resolve: Resolver = resolve_path, font: str | None = None) -> _Prepared:
     workbook = Path(workbook)
     saved_at = datetime.fromtimestamp(workbook.stat().st_mtime) if workbook.exists() else None
     report = Report(workbook, saved_at, mode)
@@ -106,6 +107,14 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
     except WorkbookError as exc:
         stop(str(exc))
         return prepared
+    if font is not None:  # the caller's choice (e.g. the website's batch page) beats the Settings tab
+        try:
+            chosen = parse_font(font)
+        except FontError as exc:
+            stop(f"Font: {exc}.")
+            return prepared
+        if chosen is not None:
+            batch = replace(batch, settings=replace(batch.settings, font=chosen))
     prepared.batch = batch
     report.rows_total = len(batch.rows)
 
@@ -166,9 +175,13 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
     return prepared
 
 
-def run_check(workbook: Path, adapter: OutlookAdapter, *, resolve: Resolver = resolve_path) -> Report:
-    """Check everything without writing any files."""
-    return _prepare(workbook, adapter, "check", resolve).report
+def run_check(workbook: Path, adapter: OutlookAdapter, *, resolve: Resolver = resolve_path,
+              font: str | None = None) -> Report:
+    """Check everything without writing any files.
+
+    ``font`` (None: use the workbook's Font setting) replaces that setting for the batch.
+    """
+    return _prepare(workbook, adapter, "check", resolve, font).report
 
 
 def _new_folder(output_folder: Path, now: datetime) -> Path:
@@ -190,13 +203,14 @@ def _format_for(setting: str, template: Path) -> str:
 
 def run_build(workbook: Path, adapter: OutlookAdapter, now: datetime | None = None, *,
               resolve: Resolver = resolve_path, out_root: Path | None = None,
-              progress: Callable[[int, int], None] | None = None) -> Report:
+              progress: Callable[[int, int], None] | None = None, font: str | None = None) -> Report:
     """Check, then write every buildable email into a new dated folder.
 
     ``out_root`` replaces the workbook's Output folder; ``progress(done, total)`` is
-    called with ``(0, total)`` first and again after each email, built or failed.
+    called with ``(0, total)`` first and again after each email, built or failed;
+    ``font`` is as for ``run_check``.
     """
-    prepared = _prepare(workbook, adapter, "build", resolve)
+    prepared = _prepare(workbook, adapter, "build", resolve, font)
     report, batch = prepared.report, prepared.batch
     if report.stopped or batch is None or not prepared.plans:
         return report

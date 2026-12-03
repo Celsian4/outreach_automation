@@ -943,3 +943,40 @@ def test_progress_script_stops_on_missing_batch():
     js = (Path(__file__).resolve().parents[2] / "webapp" / "static" / "progress.js").read_text()
     assert re.search(r"r\.status === 404 \|\| r\.status === 401", js)
     assert 'window.location.assign("/")' in js
+
+
+# --- font ------------------------------------------------------------------------------
+
+def test_batch_page_has_font_picker_in_the_run_form(signed_in, tmp_path):
+    batch_id = ready_batch(signed_in, tmp_path)
+    page = signed_in.get(f"/batches/{batch_id}").text
+    assert 'name="font"' in page and 'list="font-choices"' in page
+    assert '<option value="same as template">' in page and '<option value="Arial">' in page
+    assert f'formaction="/batches/{batch_id}/build"' in page
+
+
+def test_font_chosen_on_page_is_used_and_remembered(signed_in, tmp_path):
+    batch_id = ready_batch(signed_in, tmp_path)
+    assert post(signed_in, f"/batches/{batch_id}/build", font="  Georgia ").status_code == 303
+    status = wait(signed_in, batch_id)
+    r = signed_in.get(f"/batches/{batch_id}/zips/{status['zip_name']}")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        assert 'font-family:"Georgia"' in zf.read("a@x.com.oft").decode()
+    assert 'name="font" list="font-choices" value="Georgia"' in signed_in.get(f"/batches/{batch_id}").text
+
+
+def test_blank_font_uses_workbook_and_leaves_template_alone(signed_in, tmp_path):
+    batch_id = ready_batch(signed_in, tmp_path)
+    status = build(signed_in, batch_id)
+    r = signed_in.get(f"/batches/{batch_id}/zips/{status['zip_name']}")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        assert "font-family" not in zf.read("a@x.com.oft").decode()
+
+
+def test_bad_font_refused_before_running(signed_in, tmp_path):
+    batch_id = ready_batch(signed_in, tmp_path)
+    r = post(signed_in, f"/batches/{batch_id}/check", font='Arial"><script>')
+    assert r.status_code == 400
+    assert "isn&#39;t a font name" in r.text or "isn't a font name" in r.text
+    assert 'Arial"><script>' not in r.text
+    assert signed_in.get(f"/batches/{batch_id}/status").json()["state"] == "idle"

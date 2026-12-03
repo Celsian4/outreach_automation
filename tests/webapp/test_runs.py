@@ -304,3 +304,18 @@ def test_end_to_end_with_real_file_adapter(batch):
         assert (logo.cid, bytes(logo.data)) == ("logo1", b"PNG-logo")
     finally:
         m.close()
+
+
+def test_font_passed_to_check_and_build(batch):
+    wb, mgr = setup(batch)
+    mgr.start(batch, wb, "build", font="Georgia")
+    s = wait(mgr, batch)
+    with zipfile.ZipFile(batch / "zips" / s.zip_name) as zf:
+        assert 'font-family:"Georgia"' in zf.read("a@x.com.oft").decode()
+
+
+def test_bad_font_stops_run_with_message(batch):
+    wb, mgr = setup(batch)
+    mgr.start(batch, wb, "check", font="x;y")
+    s = wait(mgr, batch)
+    assert "Font: " in s.report_text and s.zip_name is None

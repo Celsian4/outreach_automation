@@ -161,6 +161,16 @@ class BatchStore:
         meta["last_used"] = _ts(now)
         _write_meta(path, meta)
 
+    def font(self, owner: str, batch_id: str) -> str:
+        """The font typed on the batch page ("" = use the workbook's Font setting)."""
+        value = self._owned(owner, batch_id)[1].get("font", "")
+        return value if isinstance(value, str) else ""
+
+    def set_font(self, owner: str, batch_id: str, font: str) -> None:
+        path, meta = self._owned(owner, batch_id)
+        meta["font"] = font
+        _write_meta(path, meta)
+
     def cleanup(self, now, hours: float) -> int:
         """Delete batches not used for more than ``hours``; returns how many were deleted.
 

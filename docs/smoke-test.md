@@ -63,6 +63,12 @@ saving. You need the work computer with classic Outlook.
 3. Close both without sending. If either step fails, send the file and the batch's
    `report.txt` back. When the `.oft` passes, say so: the website's .oft warning
    ("haven't been checked in Outlook yet") can then be removed.
+4. **Font choice:** type `Georgia` in the batch page's *Font for the emails* box, Build
+   again, and open the new .msg and .oft. Expected: all body text, including the
+   signature and the tailored intro, is in Georgia (click into it: the Font box on
+   Outlook's ribbon says Georgia), sizes, bold and the link are unchanged, and new text
+   you type also comes out in Georgia. Then give one row `Font` = `same as template`:
+   that email keeps the template's own font.
 
 ## Website: server check
 

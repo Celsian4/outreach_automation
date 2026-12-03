@@ -115,6 +115,7 @@ Attached is our proposal for the spring program...
 | File name | `{LastName} - {Company}` | Pattern for each file name; fields allowed. Default `{To}` |
 | Template attachments | `keep` | `keep` (default) adds the template's own attachments to every email (the report names them); `drop` removes them |
 | Blank fields | `skip row` | `skip row` (default) doesn't build a row with an empty field; `allow` fills it with nothing |
+| Font | `same as template` | `same as template` (default) keeps the template's fonts; a font name such as `Calibri`, `Arial` or `Times New Roman` sets one font for the whole email (sizes, bold and colours are kept). On the website, the batch page's Font box replaces this setting for that batch |
 
 Paths can be relative to the workbook's folder, so the whole setup can move as
 one folder.
@@ -143,6 +144,7 @@ One row per email. Fully blank rows are skipped.
 | Attachments | Files on the Attachments tab | File paths separated by `;`. Text without `+`, or `(none)`, also leaves out the template's own attachments |
 | Subject | Template's subject | Fields allowed |
 | Template | Template in Settings | A different .oft/.msg for this row |
+| Font | Font in Settings (or the website's Font box) | A font name, or `same as template` to keep this row's template fonts |
 | A `[Section]` name | The section's standard text | Fields and cell formatting allowed |
 | A `{Field}` name | — | A blank follows the Blank fields setting |
 

@@ -22,16 +22,23 @@
       <p class="muted">Not checked yet.</p>
     {% endif %}
     {% if workbook %}
-    <div class="row">
-      <form method="post" action="/batches/{{ batch_id }}/check" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
+    <form method="post" action="/batches/{{ batch_id }}/check">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <p>
+        <label for="font">Font for the emails</label><br>
+        <input id="font" name="font" list="font-choices" value="{{ font }}" maxlength="80"
+               placeholder="Use the workbook's Font setting" autocomplete="off">
+        <datalist id="font-choices">
+        {% for f in font_choices %}<option value="{{ f }}">{% endfor %}
+        </datalist>
+        <br><span class="muted">Leave empty to use the workbook's Font setting. "same as template" keeps
+        the template's fonts. A row's Font column still wins for that email.</span>
+      </p>
+      <div class="row">
         <button type="submit">Check</button>
-      </form>
-      <form method="post" action="/batches/{{ batch_id }}/build" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button type="submit">Build emails</button>
-      </form>
-    </div>
+        <button type="submit" formaction="/batches/{{ batch_id }}/build">Build emails</button>
+      </div>
+    </form>
     {% endif %}
   {% endif %}
   {% if errors %}

@@ -127,8 +127,9 @@ def test_starter_round_trips(tmp_path):
     assert b.settings.file_name == "{To}"
     assert b.settings.template == tmp_path / "Templates" / "Standard.oft"
     assert b.settings.template_attachments == "keep" and b.settings.blank_fields == "skip row"
+    assert b.settings.font == ""
     assert b.rows == [] and b.attachments == []
-    assert b.headers == ["to", "cc", "bcc", "subject", "attachments", "template", "firstname"]
+    assert b.headers == ["to", "cc", "bcc", "subject", "attachments", "template", "font", "firstname"]
     bat = (tmp_path / "Build.bat").read_text().splitlines()
     assert 'python -m templatemerge build "Merge.xlsx"' in bat
 
@@ -200,3 +201,28 @@ def test_output_folder_does_not_go_through_the_resolver(tmp_path):
     b = read_workbook(make_wb(tmp_path, settings={"Template": "t.oft", "Output folder": "Out"}), resolve)
     assert seen == ["t.oft"]
     assert b.settings.output_folder == tmp_path / "Out"
+
+
+def test_font_setting_defaults_to_same_as_template(tmp_path):
+    assert read_workbook(make_wb(tmp_path)).settings.font == ""
+    b = read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"Font": "Same as template"}))
+    assert b.settings.font == ""
+
+
+def test_font_setting_read(tmp_path):
+    b = read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"font": "  Times New  Roman "}))
+    assert b.settings.font == "Times New Roman"
+
+
+def test_bad_font_setting_is_a_workbook_error(tmp_path):
+    with pytest.raises(WorkbookError, match='Setting "Font": .*isn\'t a font name'):
+        read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"Font": "Arial; color:red"}))
+
+
+def test_starter_has_font_setting_and_column(tmp_path):
+    path = tmp_path / "Starter.xlsx"
+    write_starter(path)
+    wb = openpyxl.load_workbook(path)
+    assert ["Font", "same as template"] == [c.value for c in next(
+        r for r in wb["Settings"].iter_rows() if r[0].value == "Font")][:2]
+    assert "Font" in [c.value for c in wb["Recipients"][1]]

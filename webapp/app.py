@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
+from templatemerge.fonts import FontError, parse_font
 from templatemerge.msgfile import FileAdapter
 from templatemerge.workbook import WorkbookError, write_starter
 
@@ -44,6 +45,9 @@ ZIPS = "zips"
 WORKBOOK_TYPES = (".xlsx", ".xlsm")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _MB = 1 << 20
+# Suggestions for the batch page's Font box (any font name can be typed).
+FONT_CHOICES = ["same as template", "Aptos", "Arial", "Calibri", "Cambria", "Georgia", "Segoe UI",
+                "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"]
 SMALL_BODY = 64 * 1024  # sign-in, settings and button forms
 FORM_OVERHEAD = _MB  # multipart headers and fields around the uploaded bytes
 # Upper bounds, so one account can't switch off lockout or rate limiting, or lift the
@@ -575,8 +579,13 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         return RedirectResponse(f"/batches/{batch_id}", status_code=303)
 
     def batch_page(request: Request, batch_id: str, batch_dir: Path, *,
-                   message: str | None = None, status_code: int = 200):
+                   message: str | None = None, status_code: int = 200, font: str | None = None):
         wb = _workbook(batch_dir)
+        if font is None:
+            try:
+                font = site.store.font(request.state.user, batch_id)
+            except NotFound:
+                raise HTTPException(404) from None
         refs, wb_error = [], None
         if wb is not None:
             try:
@@ -598,7 +607,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
             "refs": refs, "missing": sum(r["status"] != "found" for r in refs),
             "uploaded": _uploaded(batch_dir), "zips": _zips(batch_dir), "run": status,
             "errors": _report_errors(status.report_text), "has_errors": _has_errors(status),
-            "message": message}, status_code)
+            "message": message, "font": font, "font_choices": FONT_CHOICES}, status_code)
 
     @app.get("/batches/{batch_id}")
     def batch_get(request: Request, batch_id: str):
@@ -653,9 +662,15 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
             touch(request, batch_id)
         return RedirectResponse(f"/batches/{batch_id}", status_code=303)
 
-    def start(request: Request, batch_id: str, csrf: str, mode: str):
+    def start(request: Request, batch_id: str, csrf: str, mode: str, font: str):
         require_csrf(request, csrf)
         batch_dir = owned(request, batch_id)
+        font = " ".join(font.split())
+        try:
+            parse_font(font)
+        except FontError as exc:
+            return batch_page(request, batch_id, batch_dir, message=f"Font: {exc}.", status_code=400,
+                              font=font)
         with site.batch_lock(batch_id):
             batch_dir = owned(request, batch_id)  # it may have been deleted meanwhile
             wb = _workbook(batch_dir)
@@ -664,19 +679,23 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
                                   message="Upload the workbook first.", status_code=400)
             touch(request, batch_id)
             try:
-                runs.start(batch_dir, wb, mode)
+                site.store.set_font(request.state.user, batch_id, font)
+            except NotFound:
+                raise HTTPException(404) from None
+            try:
+                runs.start(batch_dir, wb, mode, font=font or None)
             except AlreadyRunning:
                 return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
                                   status_code=409)
         return RedirectResponse(f"/batches/{batch_id}", status_code=303)
 
     @app.post("/batches/{batch_id}/check")
-    def batch_check(request: Request, batch_id: str, csrf: str = Form("")):
-        return start(request, batch_id, csrf, "check")
+    def batch_check(request: Request, batch_id: str, csrf: str = Form(""), font: str = Form("")):
+        return start(request, batch_id, csrf, "check", font)
 
     @app.post("/batches/{batch_id}/build")
-    def batch_build(request: Request, batch_id: str, csrf: str = Form("")):
-        return start(request, batch_id, csrf, "build")
+    def batch_build(request: Request, batch_id: str, csrf: str = Form(""), font: str = Form("")):
+        return start(request, batch_id, csrf, "build", font)
 
     @app.get("/batches/{batch_id}/status")
     def batch_status(request: Request, batch_id: str):

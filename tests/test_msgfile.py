@@ -300,3 +300,14 @@ def test_embedded_email_in_build_is_an_attached_email(tmp_path, monkeypatch):
     monkeypatch.setattr(extract_msg, "openMsg", fake)
     with pytest.raises(TemplateFileError, match="contains an attached email"):
         FileAdapter().build(make_plan(template=p), tmp_path / "o.msg", "msg", False)
+
+
+def test_build_keeps_chosen_font(tmp_path):
+    from templatemerge.fonts import apply_font
+
+    tpl = make_template(tmp_path / "t.msg", html="<p style='font-family:Calibri'>x</p>")
+    html = apply_font("<html><head></head><body><p style='font-family:Calibri'>Hi Ann</p></body></html>", "Georgia")
+    out = tmp_path / "Ann.msg"
+    FileAdapter().build(make_plan(template=tpl, to=["a@x.com"], html=html), out, "msg", drop_template_attachments=False)
+    read = FileAdapter().read_template(out).html
+    assert "Georgia" in read and "Calibri" not in read and "Hi Ann" in read

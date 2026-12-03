@@ -144,7 +144,9 @@ class RunManager:
         except OSError:
             pass
 
-    def start(self, batch_dir: Path, workbook: Path, mode: Literal["check", "build"]) -> str:
+    def start(self, batch_dir: Path, workbook: Path, mode: Literal["check", "build"], *,
+              font: str | None = None) -> str:
+        """Start a run; ``font`` (None: the workbook's Font setting) is passed to the engine."""
         key = self._key(batch_dir)
         with self._lock:
             current = self._status.get(key)
@@ -156,7 +158,7 @@ class RunManager:
         except OSError:
             pass
         try:
-            self._pool.submit(self._run, key, Path(workbook), mode)
+            self._pool.submit(self._run, key, Path(workbook), mode, font)
         except Exception as exc:
             self._set(key, RunStatus("failed", report_text=f"The run couldn't start: {exc}\n"))
             raise
@@ -168,14 +170,14 @@ class RunManager:
             current = self._status.get(key)
         return current if current is not None else _read_status(key)
 
-    def _run(self, key: Path, workbook: Path, mode: str) -> None:
+    def _run(self, key: Path, workbook: Path, mode: str, font: str | None = None) -> None:
         try:
-            self._set(key, self._work(key, workbook, mode))
+            self._set(key, self._work(key, workbook, mode, font))
         except Exception as exc:  # noqa: BLE001 - show any crash on the batch page
             text = _scrub(f"The run failed: {exc}\n", key, None, None)
             self._set(key, RunStatus("failed", report_text=text))
 
-    def _work(self, key: Path, workbook: Path, mode: str) -> RunStatus:
+    def _work(self, key: Path, workbook: Path, mode: str, font: str | None = None) -> RunStatus:
         adapter = self._factory()
         files = key / FILES
 
@@ -183,11 +185,11 @@ class RunManager:
             self._set(key, RunStatus("running", done, total))
 
         resolve = UploadResolver(files)
-        report = run_check(workbook, adapter, resolve=resolve)  # also finds ambiguous uploads
+        report = run_check(workbook, adapter, resolve=resolve, font=font)  # also finds ambiguous uploads
         if mode == "build" and not resolve.ambiguous and not report.stopped:
             resolve = UploadResolver(files)
             report = run_build(workbook, adapter, resolve=resolve, out_root=key / "builds",
-                               progress=progress)
+                               progress=progress, font=font)
         _adjust(report, resolve, mode)
         target = None
         if mode == "build" and report.folder is not None:

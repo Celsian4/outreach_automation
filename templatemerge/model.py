@@ -17,7 +17,7 @@ TemplateAttachments = Literal["keep", "drop"]
 BlankFields = Literal["skip row", "allow"]
 
 #: Recipients columns with a fixed meaning (keys are already normalised).
-RESERVED: frozenset[str] = frozenset({"to", "cc", "bcc", "subject", "template", "attachments"})
+RESERVED: frozenset[str] = frozenset({"to", "cc", "bcc", "subject", "template", "attachments", "font"})
 
 #: Cell value meaning "remove this" (compared case-insensitively after stripping).
 NONE_TOKEN = "(none)"
@@ -53,6 +53,7 @@ class Settings:
     file_name: str = "{To}"
     template_attachments: TemplateAttachments = "keep"
     blank_fields: BlankFields = "skip row"
+    font: str = ""  # "" keeps the template's fonts
 
 
 @dataclass(frozen=True)

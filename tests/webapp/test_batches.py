@@ -410,3 +410,13 @@ def test_zip_entry_count_capped(batch):
     assert all_files(batch) == ["batch.json"]
     assert len(save_upload(batch, "z.zip", io.BytesIO(zip_bytes(entries[:10])), max_file=MB,
                            max_batch=MB, max_entries=10)) == 10
+
+
+def test_font_saved_per_batch_and_owner_checked(store):
+    batch_id = store.create("alice")
+    assert store.font("alice", batch_id) == ""
+    store.set_font("alice", batch_id, "Times New Roman")
+    assert store.font("alice", batch_id) == "Times New Roman"
+    with pytest.raises(NotFound):
+        store.set_font("bob", batch_id, "Arial")
+    assert store.font("alice", batch_id) == "Times New Roman"
