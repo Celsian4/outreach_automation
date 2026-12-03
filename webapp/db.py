@@ -16,6 +16,9 @@ DEFAULTS = {
     "max_file_mb": "50",
     "max_batch_mb": "200",
     "helo_name": "",
+    "max_zip_entries": "2000",
+    "login_rate_attempts": "10",
+    "login_rate_minutes": "10",
 }
 
 _SCHEMA = """

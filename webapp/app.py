@@ -1,0 +1,688 @@
+"""The website: sign-in, batches, uploads, background check/build runs, zips and settings.
+
+Every page needs a signed-in session except ``/login`` and ``/static/``. Each request opens
+its own database connection. Uploads are never served back; only the zips a build made are.
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import secrets
+import shutil
+import stat
+import tempfile
+import threading
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
+
+from templatemerge.msgfile import FileAdapter
+from templatemerge.workbook import WorkbookError, write_starter
+
+from . import auth, db
+from .batches import (FILES, BatchStore, NotFound, UploadRejected, UploadResolver, file_status,
+                      save_upload)
+from .runs import AlreadyRunning, RunManager
+
+HERE = Path(__file__).parent
+SESSION_COOKIE = "tm_session"
+LOGIN_COOKIE = "tm_login"  # random value the sign-in form's CSRF token is bound to
+TRUSTED_PROXIES_ENV = "TEMPLATEMERGE_TRUSTED_PROXIES"
+DEFAULT_TRUSTED_PROXIES = "127.0.0.1/32,::1/128"
+WORKBOOK_DIR = "workbook"
+ZIPS = "zips"
+WORKBOOK_TYPES = (".xlsx", ".xlsm")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_MB = 1 << 20
+SMALL_BODY = 64 * 1024  # sign-in, settings and button forms
+FORM_OVERHEAD = _MB  # multipart headers and fields around the uploaded bytes
+MAX_SETTING = 1_000_000
+RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
+                        "Wait a few minutes and try again.")
+FORM_EXPIRED_MESSAGE = "The form expired. Reload the page and try again."
+RUNNING_MESSAGE = "A check or build is running for this batch; wait for it to finish."
+
+SECURITY_HEADERS = {
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    "Content-Security-Policy": ("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                                "form-action 'self'; object-src 'none'"),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$")
+_UPLOAD_PATH = re.compile(r"^/batches(/[^/]+/files)?$")
+_HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_ERROR_TEXT = {400: "That request couldn't be handled.", 403: FORM_EXPIRED_MESSAGE,
+               404: "Not found.", 405: "That isn't allowed here.", 409: RUNNING_MESSAGE}
+
+SETTING_LABELS = {
+    "batch_hours": "Delete a batch this many hours after it was last used",
+    "session_hours": "Sign people out after this many hours",
+    "lockout_failures": "Lock an account after this many failed sign-ins",
+    "lockout_minutes": "Keep an account locked for this many minutes",
+    "login_rate_attempts": "Sign-in attempts allowed from one network address",
+    "login_rate_minutes": "... within this many minutes",
+    "max_file_mb": "Largest uploaded file (MB)",
+    "max_batch_mb": "Most files one batch can hold (MB)",
+    "max_zip_entries": "Most entries in one uploaded zip",
+    "helo_name": "Sender name (HELO) for the address check (blank = site domain)",
+}
+
+
+def _ts(now) -> float:
+    return now.timestamp() if isinstance(now, datetime) else float(now)
+
+
+def _parse_networks(text: str) -> list:
+    nets = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if part:
+            nets.append(ipaddress.ip_network(part, strict=False))  # ValueError at startup
+    return nets
+
+
+def _ip(text: str):
+    try:
+        return ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+
+
+class _RateLimiter:
+    """Sliding-window count of sign-in attempts per client address (in memory)."""
+
+    MAX_KEYS = 10_000
+
+    def __init__(self):
+        self._hits: dict[str, deque] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str, now: float, limit: int, window: float) -> bool:
+        with self._lock:
+            if len(self._hits) > self.MAX_KEYS:
+                for k in [k for k, q in self._hits.items() if not q or q[-1] <= now - window]:
+                    del self._hits[k]
+            q = self._hits.setdefault(key, deque())
+            while q and q[0] <= now - window:
+                q.popleft()
+            if len(q) >= limit:
+                return False  # refused attempts aren't counted, so the window does run out
+            q.append(now)
+            return True
+
+
+class _Site:
+    def __init__(self, data_dir: Path, secret: str, clock, trusted):
+        self.data_dir = Path(data_dir)
+        self.secret = secret
+        self.clock = clock
+        self.trusted = trusted
+        self.store = BatchStore(self.data_dir / "batches")
+        self.limiter = _RateLimiter()
+        self._locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def connect(self):
+        return db.connect(db.db_path(self.data_dir))
+
+    def now(self):
+        return self.clock()
+
+    def setting_int(self, name: str) -> int:
+        conn = self.connect()
+        try:
+            return int(db.get_setting(conn, name))
+        finally:
+            conn.close()
+
+    def session_user(self, token: str | None) -> str | None:
+        if not token:
+            return None
+        conn = self.connect()
+        try:
+            return auth.user_for_session(conn, token, now=self.now())
+        finally:
+            conn.close()
+
+    def batch_lock(self, batch_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(batch_id, threading.Lock())
+
+    def drop_lock(self, batch_id: str) -> None:
+        with self._locks_guard:
+            self._locks.pop(batch_id, None)
+
+    def client_ip(self, scope) -> str:
+        """The client's address; X-Forwarded-For is believed only from a trusted proxy."""
+        peer = (scope.get("client") or ("", 0))[0] or ""
+        peer_ip = _ip(peer)
+        if peer_ip is not None and any(peer_ip in net for net in self.trusted):
+            values = [v.decode("latin-1") for k, v in scope.get("headers", [])
+                      if k.lower() == b"x-forwarded-for"]
+            if values:
+                last = _ip(",".join(values).split(",")[-1])  # appended by our own proxy
+                if last is not None:
+                    return str(last)
+        return str(peer_ip) if peer_ip is not None else (peer or "unknown")
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class _Guard:
+    """Security headers on every response, sign-in before any route, request body caps."""
+
+    def __init__(self, app, site: _Site):
+        self.app = app
+        self.site = site
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+
+        async def send_secure(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    headers[name] = value
+                if not path.startswith("/static/"):
+                    headers["Cache-Control"] = "no-store"
+            await send(message)
+
+        if not (path == "/login" or path.startswith("/static/")):
+            cookies = Request(scope).cookies
+            token = cookies.get(SESSION_COOKIE)
+            user = await run_in_threadpool(self.site.session_user, token)
+            if user is None:
+                if _DOWNLOAD_PATH.match(path):
+                    response = Response("Sign in first.", status_code=401, media_type="text/plain")
+                else:
+                    response = RedirectResponse("/login", status_code=303)
+                return await response(scope, receive, send_secure)
+            scope.setdefault("state", {})
+            scope["state"]["user"] = user
+            scope["state"]["token"] = token
+
+        if scope["method"] not in ("POST", "PUT", "PATCH"):
+            return await self.app(scope, receive, send_secure)
+
+        limit = SMALL_BODY
+        if _UPLOAD_PATH.match(path):
+            limit = await run_in_threadpool(self.site.setting_int, "max_batch_mb") * _MB + FORM_OVERHEAD
+        too_large = Response("That upload is too large for this site's limits.",
+                             status_code=413, media_type="text/plain")
+        declared = dict(scope.get("headers", [])).get(b"content-length")
+        if declared is not None:
+            try:
+                if int(declared) > limit:
+                    return await too_large(scope, receive, send_secure)
+            except ValueError:
+                return await Response("Bad request.", 400)(scope, receive, send_secure)
+
+        state = {"count": 0, "over": False, "started": False}
+
+        async def counted_receive():
+            message = await receive()
+            if message["type"] == "http.request":
+                state["count"] += len(message.get("body", b""))
+                if state["count"] > limit:
+                    state["over"] = True
+                    raise _TooLarge()
+            return message
+
+        async def guarded_send(message):
+            if state["over"]:
+                return  # the app's reply to a cut-off body is replaced by the 413 below
+            state["started"] = True
+            await send_secure(message)
+
+        try:
+            await self.app(scope, counted_receive, guarded_send)
+        except _TooLarge:
+            pass
+        if state["over"] and not state["started"]:
+            await too_large(scope, receive, send_secure)
+
+
+# --- small helpers ----------------------------------------------------------------------
+
+def _attachment(name: str) -> str:
+    """Content-Disposition for a download, with an RFC 5987 UTF-8 name and an ASCII fallback."""
+    fallback = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in name)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def _workbook(batch_dir: Path) -> Path | None:
+    folder = batch_dir / WORKBOOK_DIR
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    for name in names:
+        path = folder / name
+        if name.lower().endswith(WORKBOOK_TYPES) and not path.is_symlink() and path.is_file():
+            return path
+    return None
+
+
+def _uploaded(batch_dir: Path) -> list[str]:
+    files = batch_dir / FILES
+    found = []
+    for dirpath, dirnames, filenames in os.walk(files):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".incoming-"))
+        for name in sorted(filenames):
+            found.append((Path(dirpath) / name).relative_to(files).as_posix())
+    return found
+
+
+def _zips(batch_dir: Path) -> list[str]:
+    try:
+        names = os.listdir(batch_dir / ZIPS)
+    except OSError:
+        return []
+    return sorted((n for n in names if n.lower().endswith(".zip") and not n.startswith(".")),
+                  reverse=True)
+
+
+def _report_errors(text: str | None) -> list[str]:
+    """The lines under "Errors:" in a report's text."""
+    if not text:
+        return []
+    lines = text.splitlines()
+    try:
+        start = lines.index("Errors:") + 1
+    except ValueError:
+        return []
+    found = []
+    for line in lines[start:]:
+        if not line.strip():
+            break
+        found.append(line.strip())
+    return found
+
+
+def _has_errors(status) -> bool:
+    return status.state == "failed" or bool(_report_errors(status.report_text))
+
+
+def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
+    values, errors = {}, []
+    for name in db.DEFAULTS:
+        raw = form.get(name)
+        text = raw.strip() if isinstance(raw, str) else ""
+        label = SETTING_LABELS.get(name, name)
+        if name == "helo_name":
+            labels = text.rstrip(".").split(".") if text else []
+            if text and (len(text) > 253 or not all(_HOST_LABEL.match(p) for p in labels)):
+                errors.append(f"{label}: enter a host name such as mail.example.com, or leave it blank.")
+            else:
+                values[name] = text.lower()
+            continue
+        if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= MAX_SETTING:
+            errors.append(f"{label}: enter a whole number from 1 to {MAX_SETTING:,}.")
+        else:
+            values[name] = str(int(text))
+    if not errors and int(values["max_file_mb"]) > int(values["max_batch_mb"]):
+        errors.append("The largest file can't be bigger than what a whole batch can hold.")
+    return values, errors
+
+
+# --- the application ----------------------------------------------------------------------
+
+def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, clock=datetime.now,
+               trusted_proxies: str | None = None) -> FastAPI:
+    """Build the website. Refuses to start without a server secret of at least 16 characters.
+
+    ``trusted_proxies``: comma-separated addresses/networks whose X-Forwarded-For is believed
+    (default: $TEMPLATEMERGE_TRUSTED_PROXIES, else 127.0.0.1 and ::1).
+    """
+    secret = auth.server_secret(secret)
+    if trusted_proxies is None:
+        trusted_proxies = os.environ.get(TRUSTED_PROXIES_ENV, DEFAULT_TRUSTED_PROXIES)
+    site = _Site(Path(data_dir), secret, clock, _parse_networks(trusted_proxies))
+    site.connect().close()  # create the database now, not on the first request
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.site = site
+    app.state.runs = runs = RunManager(adapter_factory=adapter_factory)
+    templates = Jinja2Templates(directory=str(HERE / "templates"))
+    app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+    app.add_middleware(_Guard, site=site)
+
+    def render(request: Request, name: str, context: dict | None = None, status_code: int = 200):
+        token = getattr(request.state, "token", None)
+        ctx = {"user": getattr(request.state, "user", None),
+               "csrf": auth.csrf_token(token, secret=secret) if token else None}
+        ctx.update(context or {})
+        return templates.TemplateResponse(request, name, ctx, status_code=status_code)
+
+    def require_csrf(request: Request, value: str) -> None:
+        if not auth.check_csrf(request.state.token, value, secret=secret):
+            raise HTTPException(403)
+
+    def owned(request: Request, batch_id: str) -> Path:
+        try:
+            return site.store.get(request.state.user, batch_id)
+        except NotFound:
+            raise HTTPException(404) from None
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        message = _ERROR_TEXT.get(exc.status_code, "That request couldn't be handled.")
+        if request.url.path.endswith("/status"):
+            return JSONResponse({"detail": message}, status_code=exc.status_code)
+        return render(request, "base.html", {"error": message}, exc.status_code)
+
+    # --- sign-in -------------------------------------------------------------------------
+
+    def login_page(request: Request, *, message: str | None = None, status_code: int = 200):
+        login_token = request.cookies.get(LOGIN_COOKIE) or ""
+        fresh = not re.fullmatch(r"[A-Za-z0-9_-]{43}", login_token)
+        if fresh:
+            login_token = secrets.token_urlsafe(32)
+        response = render(request, "login.html",
+                          {"login_csrf": auth.csrf_token(login_token, secret=secret),
+                           "message": message}, status_code)
+        if fresh:
+            response.set_cookie(LOGIN_COOKIE, login_token, max_age=3600, path="/login",
+                                secure=True, httponly=True, samesite="strict")
+        return response
+
+    @app.get("/login")
+    def login_get(request: Request):
+        return login_page(request)
+
+    @app.post("/login")
+    def login_post(request: Request, username: str = Form(""), password: str = Form(""),
+                   code: str = Form(""), csrf: str = Form("")):
+        if not auth.check_csrf(request.cookies.get(LOGIN_COOKIE), csrf, secret=secret):
+            return login_page(request, message=FORM_EXPIRED_MESSAGE, status_code=403)
+        conn = site.connect()
+        try:
+            now = site.now()
+            limit = int(db.get_setting(conn, "login_rate_attempts"))
+            window = float(db.get_setting(conn, "login_rate_minutes")) * 60
+            if not site.limiter.allow(site.client_ip(request.scope), _ts(now), limit, window):
+                db.audit(conn, "login refused (too many attempts from one address)", at=_ts(now))
+                return login_page(request, message=RATE_LIMITED_MESSAGE, status_code=429)
+            try:
+                token = auth.verify_login(conn, username, password, code, now=now)
+            except auth.LoginFailed as exc:
+                return login_page(request, message=str(exc), status_code=401)
+            auth.logout(conn, request.cookies.get(SESSION_COOKIE), now=now)  # end any older one
+            hours = float(db.get_setting(conn, "session_hours"))
+        finally:
+            conn.close()
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(SESSION_COOKIE, token, max_age=int(hours * 3600), path="/",
+                            secure=True, httponly=True, samesite="strict")
+        response.delete_cookie(LOGIN_COOKIE, path="/login", secure=True, httponly=True,
+                               samesite="strict")
+        return response
+
+    @app.post("/logout")
+    def logout(request: Request, csrf: str = Form("")):
+        require_csrf(request, csrf)
+        conn = site.connect()
+        try:
+            auth.logout(conn, request.state.token, now=site.now())
+        finally:
+            conn.close()
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True,
+                               samesite="strict")
+        return response
+
+    # --- batches -----------------------------------------------------------------------------
+
+    def batches_page(request: Request, *, message: str | None = None, status_code: int = 200):
+        rows = []
+        for info in site.store.list(request.state.user):
+            wb = _workbook(info.path)
+            rows.append({"id": info.id, "workbook": wb.name if wb else "(no workbook)",
+                         "created": datetime.fromtimestamp(info.created),
+                         "last_used": datetime.fromtimestamp(info.last_used)})
+        return render(request, "batches.html", {"batches": rows, "message": message}, status_code)
+
+    @app.get("/")
+    def home(request: Request):
+        return batches_page(request)
+
+    def upload_limits() -> dict:
+        conn = site.connect()
+        try:
+            return {"max_file": int(db.get_setting(conn, "max_file_mb")) * _MB,
+                    "max_batch": int(db.get_setting(conn, "max_batch_mb")) * _MB,
+                    "max_entries": int(db.get_setting(conn, "max_zip_entries"))}
+        finally:
+            conn.close()
+
+    def save_workbook(batch_dir: Path, upload: UploadFile, limits: dict) -> str:
+        name = upload.filename or ""
+        if not name.lower().endswith(WORKBOOK_TYPES):
+            raise UploadRejected("Upload the workbook as an .xlsx file.")
+        staging = Path(tempfile.mkdtemp(prefix=".workbook-", dir=batch_dir))
+        try:
+            saved = save_upload(staging, name, upload.file, max_file=limits["max_file"],
+                                max_batch=limits["max_file"], max_entries=1)
+            new = staging / FILES / saved[0]
+            folder = batch_dir / WORKBOOK_DIR
+            folder.mkdir(exist_ok=True, mode=0o700)
+            for old in folder.iterdir():
+                old.unlink()
+            os.replace(new, folder / new.name)
+            return new.name
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    @app.post("/batches")
+    def new_batch(request: Request, csrf: str = Form(""), workbook: UploadFile | None = File(None)):
+        require_csrf(request, csrf)
+        if workbook is None or not workbook.filename:
+            return batches_page(request, message="Choose the workbook (.xlsx) to start a batch.",
+                                status_code=400)
+        user = request.state.user
+        batch_id = site.store.create(user, now=site.now())
+        try:
+            save_workbook(site.store.get(user, batch_id), workbook, upload_limits())
+        except UploadRejected as exc:
+            site.store.delete(user, batch_id)
+            return batches_page(request, message=exc.message, status_code=400)
+        return RedirectResponse(f"/batches/{batch_id}", status_code=303)
+
+    def batch_page(request: Request, batch_id: str, batch_dir: Path, *,
+                   message: str | None = None, status_code: int = 200):
+        wb = _workbook(batch_dir)
+        refs, wb_error = [], None
+        if wb is not None:
+            try:
+                statuses = file_status(batch_dir, wb)
+            except WorkbookError as exc:
+                wb_error = f"The workbook can't be read: {exc}"
+            else:
+                resolve = UploadResolver(batch_dir / FILES)
+                for ref, state in statuses:
+                    candidates = []
+                    if state == "ambiguous":
+                        resolve(wb.parent, ref.text)
+                        candidates = resolve.ambiguous.get(ref.text, [])
+                    refs.append({"where": ref.where, "row": ref.row, "text": ref.text,
+                                 "status": state, "candidates": candidates})
+        status = runs.status(batch_dir)
+        return render(request, "batch.html", {
+            "batch_id": batch_id, "workbook": wb.name if wb else None, "workbook_error": wb_error,
+            "refs": refs, "missing": sum(r["status"] != "found" for r in refs),
+            "uploaded": _uploaded(batch_dir), "zips": _zips(batch_dir), "run": status,
+            "errors": _report_errors(status.report_text), "has_errors": _has_errors(status),
+            "message": message}, status_code)
+
+    @app.get("/batches/{batch_id}")
+    def batch_get(request: Request, batch_id: str):
+        batch_dir = owned(request, batch_id)
+        site.store.touch(request.state.user, batch_id, now=site.now())
+        return batch_page(request, batch_id, batch_dir)
+
+    def running(batch_dir: Path) -> bool:
+        return runs.status(batch_dir).state == "running"
+
+    @app.post("/batches/{batch_id}/files")
+    def batch_files(request: Request, batch_id: str, csrf: str = Form(""),
+                    files: list[UploadFile] | None = File(None),
+                    workbook: UploadFile | None = File(None)):
+        require_csrf(request, csrf)
+        batch_dir = owned(request, batch_id)
+        chosen = [f for f in (files or []) if f.filename]
+        if not chosen and not (workbook and workbook.filename):
+            return batch_page(request, batch_id, batch_dir, message="Choose files to upload.",
+                              status_code=400)
+        limits = upload_limits()
+        with site.batch_lock(batch_id):  # one upload at a time, so the batch limit holds
+            if running(batch_dir):
+                return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
+                                  status_code=409)
+            site.store.touch(request.state.user, batch_id, now=site.now())
+            saved = []
+            try:
+                if workbook is not None and workbook.filename:
+                    save_workbook(batch_dir, workbook, limits)
+                for upload in chosen:
+                    saved += save_upload(batch_dir, upload.filename, upload.file, **limits)
+            except UploadRejected as exc:
+                kept = f" (already saved: {', '.join(saved)})" if saved else ""
+                return batch_page(request, batch_id, batch_dir, message=exc.message + kept,
+                                  status_code=400)
+        return RedirectResponse(f"/batches/{batch_id}", status_code=303)
+
+    def start(request: Request, batch_id: str, csrf: str, mode: str):
+        require_csrf(request, csrf)
+        batch_dir = owned(request, batch_id)
+        with site.batch_lock(batch_id):
+            wb = _workbook(batch_dir)
+            if wb is None:
+                return batch_page(request, batch_id, batch_dir,
+                                  message="Upload the workbook first.", status_code=400)
+            site.store.touch(request.state.user, batch_id, now=site.now())
+            try:
+                runs.start(batch_dir, wb, mode)
+            except AlreadyRunning:
+                return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
+                                  status_code=409)
+        return RedirectResponse(f"/batches/{batch_id}", status_code=303)
+
+    @app.post("/batches/{batch_id}/check")
+    def batch_check(request: Request, batch_id: str, csrf: str = Form("")):
+        return start(request, batch_id, csrf, "check")
+
+    @app.post("/batches/{batch_id}/build")
+    def batch_build(request: Request, batch_id: str, csrf: str = Form("")):
+        return start(request, batch_id, csrf, "build")
+
+    @app.get("/batches/{batch_id}/status")
+    def batch_status(request: Request, batch_id: str):
+        status = runs.status(owned(request, batch_id))
+        return {"state": status.state, "done": status.done, "total": status.total,
+                "zip_name": status.zip_name, "has_errors": _has_errors(status)}
+
+    @app.get("/batches/{batch_id}/zips/{name}")
+    def batch_zip(request: Request, batch_id: str, name: str):
+        batch_dir = owned(request, batch_id)
+        if (not name.lower().endswith(".zip") or name.startswith(".")
+                or any(c in name for c in "/\\\0") or name not in _zips(batch_dir)):
+            raise HTTPException(404)
+        path = batch_dir / ZIPS / name
+        try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                raise HTTPException(404)
+        except OSError:
+            raise HTTPException(404) from None
+        return FileResponse(path, media_type="application/zip",
+                            headers={"Content-Disposition": _attachment(name)})
+
+    @app.post("/batches/{batch_id}/delete")
+    def batch_delete(request: Request, batch_id: str, csrf: str = Form("")):
+        require_csrf(request, csrf)
+        batch_dir = owned(request, batch_id)
+        with site.batch_lock(batch_id):
+            if running(batch_dir):
+                return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
+                                  status_code=409)
+            try:
+                site.store.delete(request.state.user, batch_id)
+            except NotFound:
+                raise HTTPException(404) from None
+        site.drop_lock(batch_id)
+        return RedirectResponse("/", status_code=303)
+
+    # --- downloads and settings ---------------------------------------------------------------
+
+    @app.get("/starter.xlsx")
+    def starter():
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Starter.xlsx"
+            write_starter(path)  # also writes a Build.bat beside it, which is not served
+            data = path.read_bytes()
+        return Response(data, media_type=XLSX,
+                        headers={"Content-Disposition": _attachment("Starter.xlsx")})
+
+    def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
+        fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
+                   "number": n != "helo_name"} for n in db.DEFAULTS]
+        return render(request, "settings.html", {"fields": fields, "errors": list(errors)},
+                      status_code)
+
+    @app.get("/settings")
+    def settings_get(request: Request):
+        conn = site.connect()
+        try:
+            values = {n: db.get_setting(conn, n) for n in db.DEFAULTS}
+        finally:
+            conn.close()
+        return settings_page(request, values)
+
+    @app.post("/settings")
+    async def settings_post(request: Request):
+        form = await request.form()
+        require_csrf(request, form.get("csrf") if isinstance(form.get("csrf"), str) else "")
+        values, errors = _validate_settings(form)
+        if errors:
+            shown = {n: form.get(n) if isinstance(form.get(n), str) else "" for n in db.DEFAULTS}
+            return settings_page(request, shown, errors=errors, status_code=400)
+
+        def store():
+            conn = site.connect()
+            try:
+                changed = [n for n, v in values.items() if db.get_setting(conn, n) != v]
+                conn.execute("BEGIN")
+                for name, value in values.items():
+                    db.set_setting(conn, name, value)
+                if changed:
+                    db.audit(conn, f"settings changed by {request.state.user}: {', '.join(changed)}",
+                             at=_ts(site.now()))
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
+        await run_in_threadpool(store)
+        return RedirectResponse("/settings", status_code=303)
+
+    return app

@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}{{ workbook or "Batch" }} - TemplateMerge{% endblock %}
+{% block content %}
+<p><a href="/">&larr; All batches</a></p>
+<h1>{{ workbook or "Batch without a workbook" }}</h1>
+{% if message %}<p class="message error">{{ message }}</p>{% endif %}
+
+<section class="card" id="run-status" data-state="{{ run.state }}" data-status-url="/batches/{{ batch_id }}/status">
+  <h2>Check and build</h2>
+  {% if run.state == "running" %}
+    <p><span id="run-text">Running{% if run.total %}: {{ run.done }} of {{ run.total }} emails{% endif %}...</span></p>
+    <progress id="run-progress" {% if run.total %}max="{{ run.total }}" value="{{ run.done }}"{% endif %}></progress>
+    <p class="muted">You can close this page; the run carries on.</p>
+  {% else %}
+    {% if run.state == "failed" %}
+      <p class="message error">The last run failed.</p>
+    {% elif run.state == "done" and has_errors %}
+      <p class="message error">The last run found errors. Fix them and run again.</p>
+    {% elif run.state == "done" %}
+      <p class="message ok">The last run finished without errors. Read the warnings, if any, below.</p>
+    {% else %}
+      <p class="muted">Not checked yet.</p>
+    {% endif %}
+    {% if workbook %}
+    <div class="row">
+      <form method="post" action="/batches/{{ batch_id }}/check" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit">Check</button>
+      </form>
+      <form method="post" action="/batches/{{ batch_id }}/build" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit">Build emails</button>
+      </form>
+    </div>
+    {% endif %}
+  {% endif %}
+  {% if errors %}
+    <h3>Errors</h3>
+    <ul class="errors">
+    {% for e in errors %}<li>{{ e }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if run.report_text %}
+    <h3>Full report</h3>
+    <pre class="report">{{ run.report_text }}</pre>
+  {% endif %}
+</section>
+
+{% if zips %}
+<section class="card">
+  <h2>Downloads</h2>
+  <ul>
+  {% for z in zips %}<li><a href="/batches/{{ batch_id }}/zips/{{ z | urlencode }}">{{ z }}</a></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Files the workbook names</h2>
+  {% if workbook_error %}
+    <p class="message error">{{ workbook_error }}</p>
+  {% elif not workbook %}
+    <p class="message error">Upload the workbook below.</p>
+  {% elif not refs %}
+    <p class="muted">The workbook names no files.</p>
+  {% else %}
+    {% if missing %}<p class="message error">{{ missing }} of {{ refs | length }} still need attention.</p>{% endif %}
+    <table>
+      <thead><tr><th>File</th><th>Where</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for r in refs %}
+        <tr class="status-{{ r.status }}">
+          <td>{{ r.text }}</td>
+          <td>{{ r.where }}{% if r.row %}, row {{ r.row }}{% endif %}</td>
+          <td>
+            {% if r.status == "found" %}Found
+            {% elif r.status == "missing" %}Missing (upload it below)
+            {% else %}Ambiguous: more than one upload matches ({{ r.candidates | join(" and ") }}). Remove or rename one of them.
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Upload files</h2>
+  <p>Pick several files, or one .zip (its folders are kept). A file with the same name replaces the old one.</p>
+  <form method="post" action="/batches/{{ batch_id }}/files" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="files" multiple required>
+    <button type="submit">Upload</button>
+  </form>
+  <h3>Replace the workbook</h3>
+  <form method="post" action="/batches/{{ batch_id }}/files" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="workbook" accept=".xlsx,.xlsm" required>
+    <button type="submit">Replace workbook</button>
+  </form>
+  {% if uploaded %}
+  <h3>Uploaded ({{ uploaded | length }})</h3>
+  <ul class="files">
+  {% for f in uploaded %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section class="card danger">
+  <h2>Delete this batch</h2>
+  <p>Deletes the workbook, every upload and every zip now. Batches are also deleted automatically after a while unused.</p>
+  <form method="post" action="/batches/{{ batch_id }}/delete">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="danger">Delete batch</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/progress.js"></script>{% endblock %}

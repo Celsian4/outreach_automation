@@ -32,6 +32,9 @@ templatemerge = "templatemerge.cli:main"
 [tool.setuptools]
 packages = ["templatemerge", "webapp"]
 
+[tool.setuptools.package-data]
+webapp = ["templates/*.html", "static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

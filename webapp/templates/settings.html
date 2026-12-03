@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Settings - TemplateMerge{% endblock %}
+{% block content %}
+<h1>Site settings</h1>
+<p class="muted">These apply to everyone who uses the site.</p>
+{% if errors %}
+<div class="message error">
+  <p>Nothing was saved:</p>
+  <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<form method="post" action="/settings" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for f in fields %}
+  <label>{{ f.label }}
+    {% if f.number %}
+    <input name="{{ f.name }}" type="number" min="1" step="1" value="{{ f.value }}" required>
+    {% else %}
+    <input name="{{ f.name }}" value="{{ f.value }}">
+    {% endif %}
+  </label>
+  {% endfor %}
+  <button type="submit">Save settings</button>
+</form>
+{% endblock %}
