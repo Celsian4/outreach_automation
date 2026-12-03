@@ -93,3 +93,8 @@ msgforge/extract-msg; 24 h batches, 7 d cache; TOTP on by default; FastAPI + ser
 pages, Docker Compose, Caddy; Output folder ignored on the site; 50 MB / 200 MB limits.
 Left to the builder: styling and wording, zip naming details, progress UI, Docker details, log
 format, cleanup scheduling.
+
+## Change after approval (Carter, 2026-12-03)
+Both .oft and .msg must be savable. By default an email is saved in the same format as its
+template (`Output format = same as template`, new default for CLI and website); `oft`/`msg`
+still force one format. No format conversion is needed for now.
