@@ -160,3 +160,30 @@ def test_idle_and_crash(batch):
     wb = make_wb(batch)
     s = run(mgr, batch, wb)
     assert s.state == "failed" and "division" in s.report_text
+
+
+def test_no_output_note_when_build_stopped(batch):
+    wb, mgr = setup(batch)
+    (batch / "files" / "t.oft").unlink()
+    s = run(mgr, batch, wb)
+    assert NOTE not in s.report_text and OFT_WARNING not in s.report_text
+
+
+def test_no_output_note_on_ambiguous_or_check(batch):
+    wb, mgr = setup(batch)
+    assert NOTE not in run(mgr, batch, wb, "check").report_text
+    assert run(mgr, batch, wb).report_text.count(NOTE) == 1
+
+
+def test_no_output_note_when_zero_rows(batch):
+    wb, mgr = setup(batch, rows=())
+    assert NOTE not in run(mgr, batch, wb).report_text
+
+
+def test_start_does_not_stick_on_running_if_submit_fails(batch):
+    wb, mgr = setup(batch)
+    mgr._pool.shutdown()
+    with pytest.raises(RuntimeError):
+        mgr.start(batch, wb, "build")
+    assert mgr.status(batch).state == "failed"
+    (batch / "status.json").unlink(missing_ok=True)

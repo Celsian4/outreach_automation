@@ -80,7 +80,7 @@ def _adjust(report: Report, resolve: UploadResolver, mode: str) -> None:
             "error", f"More than one upload matches {text}: {' and '.join(paths)}. "
                      "Remove one of them on the batch page."))
         report.stopped = True
-    if mode == "build":
+    if mode == "build" and not report.stopped and report.folder is not None:
         report.problems.append(Problem("warning", OUTPUT_FOLDER_NOTE))
         if any(p.suffix.lower() == ".oft" for p in report.built):
             report.problems.append(Problem("warning", OFT_WARNING))
@@ -123,7 +123,11 @@ class RunManager:
             _write_status(key, RunStatus("running"))
         except OSError:
             pass
-        self._pool.submit(self._run, key, Path(workbook), mode)
+        try:
+            self._pool.submit(self._run, key, Path(workbook), mode)
+        except Exception as exc:
+            self._set(key, RunStatus("failed", report_text=f"The run couldn't start: {exc}\n"))
+            raise
         return f"{key.name}-{datetime.now():%H%M%S%f}"
 
     def status(self, batch_dir: Path) -> RunStatus:
