@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
-from typing import Literal
+from pathlib import Path, PureWindowsPath
+from typing import Callable, Literal
 
 OutputFormat = Literal["oft", "msg"]
 TemplateAttachments = Literal["keep", "drop"]
@@ -21,6 +21,19 @@ RESERVED: frozenset[str] = frozenset({"to", "cc", "bcc", "subject", "template", 
 
 #: Cell value meaning "remove this" (compared case-insensitively after stripping).
 NONE_TOKEN = "(none)"
+
+
+#: Turns a path written in the workbook into a real file path: ``(workbook folder, text)``.
+Resolver = Callable[[Path, str], Path]
+
+
+def resolve_path(folder: Path, text: str) -> Path:
+    """The default Resolver: absolute paths stay, others are relative to ``folder``."""
+    path = Path(text)
+    if path.is_absolute() or PureWindowsPath(text).is_absolute():
+        return path
+    # Accept Windows-style separators on any platform (tests run on Linux).
+    return folder.joinpath(*PureWindowsPath(text).parts)
 
 
 def normalise_name(name: str) -> str:
@@ -64,6 +77,8 @@ class Batch:
     attachments: list[Path]
     headers: list[str]
     rows: list[Row]
+    #: Maps a path written in a later cell (row Template/Attachments) to a file.
+    resolve: Resolver = field(default=resolve_path, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

@@ -211,3 +211,17 @@ def test_row_replacing_attachments_drops_template_ones(setup):
     run_build(wb, fake, now=NOW)
     drops = {call[0].file_name: call[3] for call in fake.calls}
     assert drops == {"a@x.com": True, "b@x.com": False}
+
+
+def test_custom_resolver_is_used_everywhere(tmp_path):
+    from pathlib import PureWindowsPath
+    seen = []
+
+    def resolve(folder, text):
+        seen.append(text)
+        return tmp_path / "up" / PureWindowsPath(text).name
+
+    wb = make_wb(tmp_path, files=["C:\\docs\\a.pdf"], headers=("To", "Template", "Attachments"),
+                 rows=[("x@y.com", "Other\\r.oft", "+b.pdf")])
+    run_check(wb, FakeOutlook({}), resolve=resolve)
+    assert {"t.oft", "C:\\docs\\a.pdf", "Other\\r.oft"} <= set(seen)

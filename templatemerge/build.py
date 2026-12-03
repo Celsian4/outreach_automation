@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from .merge import find_sections
-from .model import Batch, Problem, RowPlan, TemplateInfo
+from .model import Batch, Problem, Resolver, RowPlan, TemplateInfo, resolve_path
 from .rowplan import plan_row, template_problems, unused_columns
-from .workbook import WorkbookError, _resolve, read_workbook
+from .workbook import WorkbookError, read_workbook
 
 
 class OutlookAdapter(Protocol):
@@ -87,10 +87,11 @@ class _Prepared:
 
 def _row_template(batch: Batch, values: dict[str, str]) -> Path:
     text = values.get("template", "").strip()
-    return _resolve(batch.workbook.parent, text) if text else batch.settings.template
+    return batch.resolve(batch.workbook.parent, text) if text else batch.settings.template
 
 
-def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "build"]) -> _Prepared:
+def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "build"],
+             resolve: Resolver = resolve_path) -> _Prepared:
     workbook = Path(workbook)
     saved_at = datetime.fromtimestamp(workbook.stat().st_mtime) if workbook.exists() else None
     report = Report(workbook, saved_at, mode)
@@ -101,7 +102,7 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
         report.stopped = True
 
     try:
-        batch = read_workbook(workbook)
+        batch = read_workbook(workbook, resolve)
     except WorkbookError as exc:
         stop(str(exc))
         return prepared
@@ -165,9 +166,9 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
     return prepared
 
 
-def run_check(workbook: Path, adapter: OutlookAdapter) -> Report:
+def run_check(workbook: Path, adapter: OutlookAdapter, *, resolve: Resolver = resolve_path) -> Report:
     """Check everything without writing any files."""
-    return _prepare(workbook, adapter, "check").report
+    return _prepare(workbook, adapter, "check", resolve).report
 
 
 def _new_folder(output_folder: Path, now: datetime) -> Path:
@@ -180,9 +181,10 @@ def _new_folder(output_folder: Path, now: datetime) -> Path:
     return folder
 
 
-def run_build(workbook: Path, adapter: OutlookAdapter, now: datetime | None = None) -> Report:
+def run_build(workbook: Path, adapter: OutlookAdapter, now: datetime | None = None, *,
+              resolve: Resolver = resolve_path) -> Report:
     """Check, then write every buildable email into a new dated folder."""
-    prepared = _prepare(workbook, adapter, "build")
+    prepared = _prepare(workbook, adapter, "build", resolve)
     report, batch = prepared.report, prepared.batch
     if report.stopped or batch is None or not prepared.plans:
         return report

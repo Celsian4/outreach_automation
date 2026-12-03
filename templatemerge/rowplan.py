@@ -21,7 +21,6 @@ from .merge import (
 )
 from .model import RESERVED, Batch, Problem, RecipientEdit, Row, RowPlan, TemplateInfo
 from .overrides import OverrideError, apply_list, split_list
-from .workbook import _resolve
 
 _ILLEGAL_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -162,7 +161,7 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
 
     attachments = []
     for text in list_override("attachments", [str(p) for p in batch.attachments], allow_none=True):
-        path = _resolve(folder, text)
+        path = batch.resolve(folder, text)
         if path not in attachments:
             attachments.append(path)
     for path in attachments:

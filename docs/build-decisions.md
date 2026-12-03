@@ -65,3 +65,4 @@ Final: minor (deferred): the CreateItemFromTemplate error is hidden when the Ope
 Final: minor (deferred): paths pasted with surrounding quotes ("Copy as path") aren't stripped.
 Final: minor (deferred): an unknown field in the File name pattern errors once per row instead of once per batch.
 Final: minor (deferred): messages show lower-case column keys.
+Web Task 1: Ruling: resolve_path and Resolver live in model.py (workbook re-exports resolve_path and keeps _resolve alias) because Batch.resolve's default needs them and workbook imports model — cost if wrong: trivial move/import change.

@@ -14,13 +14,13 @@ from __future__ import annotations
 import re
 import zipfile
 from datetime import date, datetime, time
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 import openpyxl
 from openpyxl.utils import get_column_letter
 
-from .model import Batch, Row, Settings, normalise_name
+from .model import Batch, Resolver, Row, Settings, normalise_name, resolve_path
 
 
 class WorkbookError(ValueError):
@@ -145,12 +145,7 @@ def cell_text(cell: Any) -> str:
 # Reading
 # --------------------------------------------------------------------------
 
-def _resolve(folder: Path, text: str) -> Path:
-    path = Path(text)
-    if path.is_absolute() or PureWindowsPath(text).is_absolute():
-        return path
-    # Accept Windows-style separators on any platform (tests run on Linux).
-    return folder.joinpath(*PureWindowsPath(text).parts)
+_resolve = resolve_path  # old name
 
 
 def _sheet(wb: Any, name: str) -> Any:
@@ -170,7 +165,7 @@ def _choice(raw: dict[str, str], key: str, allowed: tuple[str, ...], default: st
     return text
 
 
-def _read_settings(ws: Any, folder: Path) -> Settings:
+def _read_settings(ws: Any, folder: Path, resolve: Resolver) -> Settings:
     raw: dict[str, str] = {}
     for row in ws.iter_rows(min_row=2):
         if not row:
@@ -189,8 +184,8 @@ def _read_settings(ws: Any, folder: Path) -> Settings:
         if not raw.get(key):
             raise WorkbookError(f'Setting "{_SETTING_NAMES[key]}" is missing on the Settings tab.')
     return Settings(
-        template=_resolve(folder, raw["template"]),
-        output_folder=_resolve(folder, raw["outputfolder"]),
+        template=resolve(folder, raw["template"]),
+        output_folder=resolve(folder, raw["outputfolder"]),
         output_format=_choice(raw, "outputformat", ("oft", "msg"), "oft"),  # type: ignore[arg-type]
         file_name=raw.get("filename") or "{To}",
         template_attachments=_choice(raw, "templateattachments", ("keep", "drop"), "keep"),  # type: ignore[arg-type]
@@ -198,7 +193,7 @@ def _read_settings(ws: Any, folder: Path) -> Settings:
     )
 
 
-def _read_attachments(ws: Any, folder: Path) -> list[Path]:
+def _read_attachments(ws: Any, folder: Path, resolve: Resolver) -> list[Path]:
     header = [normalise_name(cell_text(c)) for c in next(ws.iter_rows(min_row=1, max_row=1), [])]
     if "file" not in header:
         raise WorkbookError('The Attachments tab needs a "File" header in row 1.')
@@ -210,7 +205,7 @@ def _read_attachments(ws: Any, folder: Path) -> list[Path]:
                 raise WorkbookError(f"The Attachments tab shows the Excel error {cell_text(row[col])}.")
             text = cell_text(row[col])
             if text:
-                files.append(_resolve(folder, text))
+                files.append(resolve(folder, text))
     return files
 
 
@@ -251,8 +246,11 @@ def _read_recipients(ws: Any) -> tuple[list[str], list[Row]]:
     return headers, result
 
 
-def read_workbook(path: Path) -> Batch:
-    """Read the whole workbook into a ``Batch``. Raises ``WorkbookError``."""
+def read_workbook(path: Path, resolve: Resolver = resolve_path) -> Batch:
+    """Read the whole workbook into a ``Batch``. Raises ``WorkbookError``.
+
+    ``resolve`` maps every path written in the workbook to a file (see ``Resolver``).
+    """
     path = Path(path)
     if not path.exists():
         raise WorkbookError(f"Can't find the workbook {path}.")
@@ -261,11 +259,11 @@ def read_workbook(path: Path) -> Batch:
     except (zipfile.BadZipFile, OSError, KeyError, ValueError) as exc:
         raise WorkbookError(f"Can't open {path.name} as an Excel workbook (.xlsx): {exc}") from exc
     folder = path.parent
-    settings = _read_settings(_sheet(wb, "Settings"), folder)
-    attachments = _read_attachments(_sheet(wb, "Attachments"), folder)
+    settings = _read_settings(_sheet(wb, "Settings"), folder, resolve)
+    attachments = _read_attachments(_sheet(wb, "Attachments"), folder, resolve)
     headers, rows = _read_recipients(_sheet(wb, "Recipients"))
     saved_at = datetime.fromtimestamp(path.stat().st_mtime)
-    return Batch(path, saved_at, settings, attachments, headers, rows)
+    return Batch(path, saved_at, settings, attachments, headers, rows, resolve)
 
 
 # --------------------------------------------------------------------------
