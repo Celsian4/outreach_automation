@@ -756,7 +756,7 @@ def test_settings_page_changes_retention(signed_in, data_dir):
                                         ("session_hours", "abc"), ("max_file_mb", "1.5"),
                                         ("lockout_failures", ""), ("max_batch_mb", "99999999"),
                                         ("helo_name", "bad host!"), ("helo_name", "a..b"),
-                                        ("helo_name", "-x.com")])
+                                        ("helo_name", "-x.com"), ("audit_days", "0")])
 def test_settings_rejects_bad_values(signed_in, data_dir, name, value):
     form = {k: db.DEFAULTS[k] for k in db.DEFAULTS}
     form["batch_hours"] = "30"
@@ -774,7 +774,7 @@ def test_settings_rejects_bad_values(signed_in, data_dir, name, value):
     ("login_rate_attempts", "101", "100"), ("login_rate_minutes", "1441", "1440"),
     ("session_hours", "169", "168"), ("batch_hours", "721", "720"),
     ("max_file_mb", "201", "200"), ("max_batch_mb", "1001", "1000"),
-    ("max_zip_entries", "10001", "10000")])
+    ("max_zip_entries", "10001", "10000"), ("audit_days", "366", "365")])
 def test_settings_have_upper_bounds(signed_in, data_dir, name, too_big, ok):
     form = {k: db.DEFAULTS[k] for k in db.DEFAULTS}
     form["max_file_mb"] = "1"

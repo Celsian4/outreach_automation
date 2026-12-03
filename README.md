@@ -195,7 +195,7 @@ templates and attachments, check or build, and download the emails as a zip. It 
 small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, follow
 [docs/web-setup.md](docs/web-setup.md); afterwards run the "Website" checks in
 [docs/smoke-test.md](docs/smoke-test.md). Accounts are managed on the server with
-`python -m webapp.cli` (`add-user`, `reset-password`, `set-totp`, `cleanup`).
+`python -m webapp.cli` (`add-user`, `reset-password`, `set-totp`, `remove-user`, `cleanup`).
 
 ---
 

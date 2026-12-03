@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 DB_NAME = "site.db"
@@ -19,6 +20,7 @@ DEFAULTS = {
     "max_zip_entries": "2000",
     "login_rate_attempts": "10",
     "login_rate_minutes": "10",
+    "audit_days": "14",
 }
 
 _SCHEMA = """
@@ -86,3 +88,10 @@ def set_setting(conn: sqlite3.Connection, name: str, value: str) -> None:
 def audit(conn: sqlite3.Connection, event: str, *, at: float) -> None:
     """Record a sign-in or account event. Callers never pass passwords, codes or tokens."""
     conn.execute("INSERT INTO audit(at, event) VALUES(?, ?)", (at, event))
+
+
+def prune_audit(conn: sqlite3.Connection, *, now) -> int:
+    """Delete audit entries older than the audit_days setting; returns how many went."""
+    ts = now.timestamp() if isinstance(now, datetime) else float(now)
+    cutoff = ts - float(get_setting(conn, "audit_days")) * 86400
+    return conn.execute("DELETE FROM audit WHERE at < ?", (cutoff,)).rowcount

@@ -148,6 +148,13 @@ class BatchStore:
     def delete(self, owner: str, batch_id: str) -> None:
         shutil.rmtree(self.get(owner, batch_id))
 
+    def delete_owner(self, owner: str) -> int:
+        """Delete every batch of ``owner`` (an account being removed); returns how many."""
+        found = self.list(owner)
+        for info in found:
+            shutil.rmtree(info.path, ignore_errors=True)
+        return len(found)
+
     def touch(self, owner: str, batch_id: str, *, now=None) -> None:
         """Record that the batch was used now (keeps it from being cleaned up)."""
         path, meta = self._owned(owner, batch_id)

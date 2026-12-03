@@ -111,3 +111,84 @@ def test_cli_cleanup_deletes_idle_batches(tmp_path, capsys, secret):
     assert [b.id for b in store.list("ann")] == [fresh]
     assert old not in [b.id for b in store.list("ann")]
     assert "1 idle batch" in capsys.readouterr().out
+
+
+# --- final review ---------------------------------------------------------------------------
+
+def test_cleanup_prunes_audit_log_after_audit_days(tmp_path, capsys, secret):
+    import time as _time
+
+    conn = _conn(tmp_path)
+    now = _time.time()
+    db.audit(conn, "old event", at=now - 15 * 86400)
+    db.audit(conn, "recent event", at=now - 13 * 86400)
+    conn.close()
+    assert main(["--data", str(tmp_path), "cleanup"]) == 0
+    assert "1 audit log entr" in capsys.readouterr().out
+    conn = _conn(tmp_path)
+    assert [r[0] for r in conn.execute("SELECT event FROM audit")] == ["recent event"]
+    db.set_setting(conn, "audit_days", "10")
+    conn.close()
+    assert main(["--data", str(tmp_path), "cleanup"]) == 0
+    conn = _conn(tmp_path)
+    assert conn.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0
+
+
+def test_prune_audit_uses_setting(conn, now):
+    ts = now.timestamp()
+    db.audit(conn, "a", at=ts - 3 * 86400)
+    db.audit(conn, "b", at=ts - 1 * 86400)
+    db.set_setting(conn, "audit_days", "2")
+    assert db.prune_audit(conn, now=now) == 1
+    assert [r[0] for r in conn.execute("SELECT event FROM audit")] == ["b"]
+
+
+def test_remove_user_deletes_account_sessions_and_batches(tmp_path, capsys, secret, passwords):
+    from webapp.batches import BatchStore
+
+    passwords[:] = [PW, PW, PW, PW]
+    main(["--data", str(tmp_path), "add-user", "ann", "--no-totp"])
+    main(["--data", str(tmp_path), "add-user", "bob", "--no-totp"])
+    now = datetime.now(timezone.utc)
+    auth.verify_login(_conn(tmp_path), "ann", PW, "", now=now)
+    auth.verify_login(_conn(tmp_path), "bob", PW, "", now=now)
+    store = BatchStore(tmp_path / "batches")
+    ann_batch = store.create("ann")
+    bob_batch = store.create("bob")
+    capsys.readouterr()
+    assert main(["--data", str(tmp_path), "remove-user", "Ann"]) == 0
+    out = capsys.readouterr().out
+    assert "Removed ann" in out and "1 batch" in out
+    conn = _conn(tmp_path)
+    assert not auth.user_exists(conn, "ann") and auth.user_exists(conn, "bob")
+    assert conn.execute("SELECT COUNT(*) FROM sessions WHERE username='ann'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM sessions WHERE username='bob'").fetchone()[0] == 1
+    assert any("user removed ann" in r[0] for r in conn.execute("SELECT event FROM audit"))
+    assert not (tmp_path / "batches" / ann_batch).exists()
+    assert (tmp_path / "batches" / bob_batch).exists()
+    with pytest.raises(auth.LoginFailed):
+        auth.verify_login(conn, "ann", PW, "", now=now)
+
+
+def test_remove_user_unknown(tmp_path, capsys, secret):
+    assert main(["--data", str(tmp_path), "remove-user", "nobody"]) == 1
+    assert "No such user: nobody" in capsys.readouterr().err
+
+
+def test_remove_user_signs_them_out_of_the_site(tmp_path, secret, passwords):
+    from fastapi.testclient import TestClient
+
+    from webapp.app import create_app
+
+    passwords[:] = [PW, PW]
+    main(["--data", str(tmp_path), "add-user", "ann", "--no-totp"])
+    app = create_app(tmp_path, secret=secret)
+    c = TestClient(app, base_url="https://testserver", follow_redirects=False)
+    page = c.get("/login").text
+    import re
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+    assert c.post("/login", data={"username": "ann", "password": PW, "code": "", "csrf": csrf}).status_code == 303
+    assert c.get("/").status_code == 200
+    assert main(["--data", str(tmp_path), "remove-user", "ann"]) == 0
+    r = c.get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/login"

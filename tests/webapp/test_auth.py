@@ -32,7 +32,8 @@ def test_settings_defaults_and_override(conn):
     assert db.DEFAULTS == {"batch_hours": "24", "session_hours": "12", "lockout_failures": "5",
                            "lockout_minutes": "15", "max_file_mb": "50", "max_batch_mb": "200",
                            "helo_name": "", "max_zip_entries": "2000",
-                           "login_rate_attempts": "10", "login_rate_minutes": "10"}
+                           "login_rate_attempts": "10", "login_rate_minutes": "10",
+                           "audit_days": "14"}
     assert db.get_setting(conn, "session_hours") == "12"
     db.set_setting(conn, "session_hours", "8")
     assert db.get_setting(conn, "session_hours") == "8"

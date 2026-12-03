@@ -175,6 +175,15 @@ def set_totp(conn: sqlite3.Connection, username: str, on: bool, *, now=None) -> 
     return _otpauth_uri(name, secret) if secret else None
 
 
+def remove_user(conn: sqlite3.Connection, username: str, *, now=None) -> str:
+    """Delete an account and end its sessions. Returns the stored name (KeyError if none)."""
+    name = _require_user(conn, username)["username"]
+    conn.execute("DELETE FROM sessions WHERE username = ?", (name,))
+    conn.execute("DELETE FROM users WHERE username = ?", (name,))
+    db.audit(conn, f"user removed {name}", at=_wall_clock(now))
+    return name
+
+
 # --- sign-in and sessions ---------------------------------------------------
 
 def _record_failure(conn, name: str, ts: float, reason: str) -> None:

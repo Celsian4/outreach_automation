@@ -99,6 +99,8 @@ Connect with `ssh ubuntu@203.0.113.10`, then:
   `otpauth://` line.
 * **Forgotten password:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli reset-password NAME`
 * **New phone:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-totp NAME on`
+* **Remove a person:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli remove-user NAME`
+  deletes their account and their batches and signs them out at once.
 * **Something's wrong:** `sudo /opt/templatemerge/compose.sh logs --tail 100` shows the
   latest messages. Logs are kept for 14 days.
 

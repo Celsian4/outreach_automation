@@ -3,7 +3,9 @@
     python -m webapp.cli [--data DIR] add-user NAME [--no-totp]
     python -m webapp.cli [--data DIR] reset-password NAME
     python -m webapp.cli [--data DIR] set-totp NAME on|off
-    python -m webapp.cli [--data DIR] cleanup    (expired sessions, batches idle > batch_hours)
+    python -m webapp.cli [--data DIR] remove-user NAME   (account, sessions and batches)
+    python -m webapp.cli [--data DIR] cleanup    (expired sessions, batches idle > batch_hours,
+                                                  audit log entries older than audit_days)
 """
 from __future__ import annotations
 
@@ -33,8 +35,10 @@ def _parser() -> argparse.ArgumentParser:
     t = sub.add_parser("set-totp", help="turn the authenticator code on (new secret) or off")
     t.add_argument("name")
     t.add_argument("state", choices=["on", "off"])
-    sub.add_parser("cleanup", help="delete expired sessions and batches idle longer than "
-                   "the batch_hours setting")
+    d = sub.add_parser("remove-user", help="delete an account, its sessions and its batches")
+    d.add_argument("name")
+    sub.add_parser("cleanup", help="delete expired sessions, batches idle longer than the "
+                   "batch_hours setting and audit log entries older than audit_days")
     return p
 
 
@@ -75,12 +79,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Authenticator code {args.state} for {auth.normalise_username(args.name)}.")
             if uri:
                 _print_uri(uri)
+        elif args.command == "remove-user":
+            name = auth.remove_user(conn, args.name)
+            batches = BatchStore(Path(args.data) / BATCHES).delete_owner(name)
+            print(f"Removed {name}: their sessions ended and {batches} batch(es) were deleted.")
         elif args.command == "cleanup":
             now = time.time()
             removed = auth.cleanup(conn, now=now)
             hours = int(db.get_setting(conn, "batch_hours"))
             batches = BatchStore(Path(args.data) / BATCHES).cleanup(now, hours)
-            print(f"Removed {removed} expired session(s) and {batches} idle batch(es).")
+            audit = db.prune_audit(conn, now=now)
+            print(f"Removed {removed} expired session(s), {batches} idle batch(es) and "
+                  f"{audit} audit log entr{'y' if audit == 1 else 'ies'}.")
     except KeyError as e:
         print(f"No such user: {e.args[0]}", file=sys.stderr)
         return 1

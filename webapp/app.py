@@ -58,6 +58,7 @@ SETTING_MAX = {
     "max_file_mb": 200,
     "max_batch_mb": 1000,
     "max_zip_entries": 10000,
+    "audit_days": 365,
 }
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
@@ -91,6 +92,7 @@ SETTING_LABELS = {
     "max_batch_mb": "Most files one batch can hold (MB)",
     "max_zip_entries": "Most entries in one uploaded zip",
     "helo_name": "Sender name (HELO) for the address check (blank = site domain)",
+    "audit_days": "Keep the sign-in and account log this many days",
 }
 
 
