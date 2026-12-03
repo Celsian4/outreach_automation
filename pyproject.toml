@@ -30,7 +30,7 @@ dev = ["pytest", "httpx", "templatemerge[web]"]
 templatemerge = "templatemerge.cli:main"
 
 [tool.setuptools]
-packages = ["templatemerge"]
+packages = ["templatemerge", "webapp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
