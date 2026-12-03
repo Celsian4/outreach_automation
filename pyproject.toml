@@ -14,7 +14,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+files = ["extract-msg>=0.58", "msgforge>=1.0"]
+web = [
+    "fastapi",
+    "jinja2",
+    "uvicorn[standard]",
+    "python-multipart",
+    "argon2-cffi",
+    "pyotp",
+    "templatemerge[files]",
+]
+dev = ["pytest", "httpx", "templatemerge[web]"]
 
 [project.scripts]
 templatemerge = "templatemerge.cli:main"
