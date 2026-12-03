@@ -6,6 +6,7 @@ keeping its folders, after every entry has been checked.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -30,8 +31,13 @@ _ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16)
 _STAGING = ".incoming-"  # temporary folders inside files/ while an upload is checked
 _CHUNK = 1 << 20
 _MB = 1 << 20
-_AMBIGUOUS = "(ambiguous)"
-_NO_NAME = "(no file name)"
+# Resolver fallbacks: under the reserved prefix, so no upload can create them (and mkdtemp's
+# 8-character [a-z0-9_] suffixes can't match them either).
+_AMBIGUOUS = _STAGING + "ambiguous"
+_NO_NAME = _STAGING + "no-name"
+_MAX_PATH_BYTES = 1024  # a zip entry's whole relative path, UTF-8
+_MAX_DEPTH = 32  # folders + file name
+MAX_ENTRIES = 2000
 
 Status = Literal["found", "missing", "ambiguous"]
 
@@ -158,13 +164,16 @@ class BatchStore:
         if not self.root.is_dir():
             return 0
         for path in list(self.root.iterdir()):
-            if path.is_symlink() or not path.is_dir():
+            if not _ID.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
                 continue
             meta = _read_meta(path)
             try:
-                last = float(meta["last_used"]) if meta else path.stat().st_mtime
-            except (KeyError, TypeError, ValueError, OSError):
-                last = path.stat().st_mtime
+                last = float(meta["last_used"])  # type: ignore[index]
+            except (KeyError, TypeError, ValueError):
+                try:
+                    last = path.stat().st_mtime
+                except OSError:  # removed meanwhile
+                    continue
             if last < cutoff:
                 shutil.rmtree(path, ignore_errors=True)
                 deleted += 1
@@ -207,6 +216,9 @@ def _entry_parts(name: str) -> tuple[str, ...] | None:
         raise UploadRejected(f'The zip entry "{name}" points outside the zip; it was not accepted.')
     if not parts or parts[0] == "__MACOSX":
         return None
+    if len(parts) > _MAX_DEPTH or len("/".join(parts).encode("utf-8")) > _MAX_PATH_BYTES:
+        raise UploadRejected(f'The zip entry "{name[:200]}" has too long a path '
+                             f"(at most {_MAX_DEPTH} folders deep and {_MAX_PATH_BYTES} bytes).")
     for part in parts:
         _check_part(part, name)
     return parts
@@ -281,26 +293,55 @@ def _inside(base: Path, path: Path) -> bool:
     return real == real_base or real.startswith(real_base + os.sep)
 
 
-def _install(files_dir: Path, staged: list[tuple[Path, Path, Path | None]]) -> list[str]:
-    saved = []
-    for tmp, target, existing in staged:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not _inside(files_dir, target.parent):  # defence in depth; parts are already checked
-            raise UploadRejected("That upload would be saved outside the batch.")
-        if existing is not None and existing != target:
-            existing.unlink()
-        os.replace(tmp, target)
-        saved.append(target.relative_to(files_dir).as_posix())
-    return saved
+def _install(files_dir: Path, staging: Path,
+             staged: list[tuple[Path, Path, Path | None]]) -> list[str]:
+    """Move checked files into place; on any failure undo everything this call did.
+
+    Replaced files are first moved aside into ``staging`` so they can be put back.
+    """
+    created: list[Path] = []  # folders this call made, outermost first
+    backups: list[tuple[Path, Path]] = []  # (aside, original place)
+    installed: list[Path] = []
+    try:
+        for i, (tmp, target, existing) in enumerate(staged):
+            missing = []
+            folder = target.parent
+            while not folder.exists():
+                missing.append(folder)
+                folder = folder.parent
+            for folder in reversed(missing):
+                folder.mkdir()
+                created.append(folder)
+            if not _inside(files_dir, target.parent):  # defence in depth; parts are already checked
+                raise UploadRejected("That upload would be saved outside the batch.")
+            if existing is not None:
+                aside = staging / f"replaced-{i}"
+                os.replace(existing, aside)
+                backups.append((aside, existing))
+            os.replace(tmp, target)
+            installed.append(target)
+    except BaseException:
+        for target in installed:
+            with contextlib.suppress(OSError):
+                target.unlink()
+        for aside, original in backups:
+            with contextlib.suppress(OSError):
+                os.replace(aside, original)
+        for folder in reversed(created):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        raise
+    return [target.relative_to(files_dir).as_posix() for target in installed]
 
 
 def save_upload(batch_dir: Path, filename: str, stream: BinaryIO, *, max_file: int,
-                max_batch: int) -> list[str]:
+                max_batch: int, max_entries: int = MAX_ENTRIES) -> list[str]:
     """Save an uploaded file (or a .zip's contents) under ``batch_dir/files``.
 
     A file with the same name (ignoring case) is replaced. Returns the saved paths relative
     to ``files/``. Raises ``UploadRejected`` (and keeps nothing) for an unusable name, an
-    unsafe zip entry, or a file/batch over the size limits.
+    unsafe zip entry, a zip with more than ``max_entries`` entries, a file/batch over the size
+    limits, or a file system error while saving.
     """
     files_dir = Path(batch_dir) / FILES
     files_dir.mkdir(parents=True, exist_ok=True)
@@ -308,7 +349,7 @@ def save_upload(batch_dir: Path, filename: str, stream: BinaryIO, *, max_file: i
     staging = Path(tempfile.mkdtemp(prefix=_STAGING, dir=files_dir))
     try:
         if name.casefold().endswith(".zip"):
-            return _save_zip(files_dir, staging, name, stream, max_file, max_batch)
+            return _save_zip(files_dir, staging, name, stream, max_file, max_batch, max_entries)
         target, existing = _plan_target(files_dir, (name,), {})
         budget = max_batch - (_used_bytes(files_dir) - (existing.stat().st_size if existing else 0))
 
@@ -319,13 +360,15 @@ def save_upload(batch_dir: Path, filename: str, stream: BinaryIO, *, max_file: i
 
         tmp = staging / "upload"
         _copy_capped(stream, tmp, min(max_file, max(budget, 0)), too_big)
-        return _install(files_dir, [(tmp, target, existing)])
+        return _install(files_dir, staging, [(tmp, target, existing)])
+    except OSError as exc:
+        raise UploadRejected(f"{name} couldn't be saved ({exc.strerror or exc}).") from None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
 
 def _save_zip(files_dir: Path, staging: Path, name: str, stream: BinaryIO, max_file: int,
-              max_batch: int) -> list[str]:
+              max_batch: int, max_entries: int) -> list[str]:
     def zip_too_big(_count):
         raise UploadRejected(f"{name} is bigger than the {_size_text(max_batch)} batch limit.")
 
@@ -341,6 +384,9 @@ def _save_zip(files_dir: Path, staging: Path, name: str, stream: BinaryIO, max_f
         dirs: dict = {}
         seen: set[tuple[str, ...]] = set()
         new_bytes = replaced = 0
+        if len(zf.infolist()) > max_entries:
+            raise UploadRejected(f"{name} has more than {max_entries} entries; split it into "
+                                 "smaller zips.")
         for info in zf.infolist():
             kind = stat.S_IFMT(info.external_attr >> 16)
             if kind and kind not in (stat.S_IFREG, stat.S_IFDIR):
@@ -384,7 +430,7 @@ def _save_zip(files_dir: Path, staging: Path, name: str, stream: BinaryIO, max_f
             except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError):
                 raise UploadRejected(f'"{info.filename}" in {name} couldn\'t be unpacked.') from None
             staged.append((tmp, target, existing))
-    return _install(files_dir, staged)
+    return _install(files_dir, staging, staged)
 
 
 # --- matching workbook paths to uploads ---------------------------------------------

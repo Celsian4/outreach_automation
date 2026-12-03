@@ -334,11 +334,79 @@ def test_cleanup_deletes_batches_idle_past_setting(store):
     used = store.create("alice", now=T0)
     store.touch("alice", used, now=T0 + timedelta(hours=20))
     fresh = store.create("bob", now=T0 + timedelta(hours=23))
-    stray = store.root / "half-made"
+    stray = store.root / ("h" * 22)  # id-shaped folder whose create never finished
     stray.mkdir()
     os.utime(stray, (T0.timestamp(), T0.timestamp()))
+    other = store.root / "not-a-batch"
+    other.mkdir()
+    os.utime(other, (T0.timestamp(), T0.timestamp()))
     assert store.cleanup(T0 + timedelta(hours=25), 24) == 2
     assert {i.id for i in store.list("alice")} == {used}
     assert [i.id for i in store.list("bob")] == [fresh]
     assert not stray.exists()
+    assert other.exists()  # only id-shaped folders are batches
     assert store.cleanup((T0 + timedelta(hours=25)).timestamp(), 24) == 0
+
+
+# --- review fixes -------------------------------------------------------------------
+
+def test_ambiguous_fallback_cannot_be_an_uploaded_folder(batch):
+    put(batch, "a.oft", b"top")
+    put(batch, "p/T/a.oft")
+    put(batch, "q/T/a.oft")
+    put(batch, "(ambiguous)/a.oft", b"decoy")
+    resolve = UploadResolver(batch / "files")
+    got = resolve(batch, "C:\\T\\a.oft")
+    assert not got.exists()
+    assert "C:\\T\\a.oft" in resolve.ambiguous
+
+
+def test_nameless_text_never_resolves_to_an_upload(batch):
+    put(batch, "(no file name)", b"decoy")
+    assert not UploadResolver(batch / "files")(batch, "").exists()
+    assert not UploadResolver(batch / "files")(batch, "C:\\").exists()
+
+
+def test_zip_paths_too_long_or_deep_rejected(batch):
+    deep = "/".join(["d"] * 60) + "/a.txt"
+    long = "/".join(["x" * 200] * 6) + "/a.txt"
+    for entry in (deep, long):
+        with pytest.raises(UploadRejected):
+            upload(batch, "z.zip", zip_bytes([("ok.txt", b"ok"), (entry, b"x")]))
+        assert all_files(batch) == ["batch.json"]
+        assert [p.name for p in (batch / "files").iterdir()] == []
+
+
+def test_os_error_while_installing_rolls_back(batch, monkeypatch):
+    upload(batch, "keep.txt", b"old")
+    real = os.replace
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise OSError(36, "File name too long")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky)
+    with pytest.raises(UploadRejected):
+        upload(batch, "z.zip", zip_bytes([("new/a.txt", b"a"), ("new/b.txt", b"b")]))
+    monkeypatch.setattr(os, "replace", real)
+    assert all_files(batch / "files") == ["keep.txt"]
+    assert sorted(p.name for p in (batch / "files").iterdir()) == ["keep.txt"]
+
+
+def test_os_error_while_planning_becomes_rejection(batch, monkeypatch):
+    monkeypatch.setattr(Path, "iterdir", lambda self: (_ for _ in ()).throw(OSError(36, "too long")))
+    with pytest.raises(UploadRejected):
+        upload(batch, "z.zip", zip_bytes([("a.txt", b"a")]))
+
+
+def test_zip_entry_count_capped(batch):
+    entries = [(f"e{i}.txt", b"") for i in range(11)]
+    with pytest.raises(UploadRejected):
+        save_upload(batch, "z.zip", io.BytesIO(zip_bytes(entries)), max_file=MB, max_batch=MB,
+                    max_entries=10)
+    assert all_files(batch) == ["batch.json"]
+    assert len(save_upload(batch, "z.zip", io.BytesIO(zip_bytes(entries[:10])), max_file=MB,
+                           max_batch=MB, max_entries=10)) == 10
