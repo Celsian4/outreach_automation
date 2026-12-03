@@ -35,8 +35,9 @@ def file_references(workbook: Path) -> list[FileRef]:
         return resolve_path(folder, text)
 
     batch = read_workbook(workbook, record)
-    # The reader resolves the Template setting, then Output folder, then each Attachments-tab file.
-    template, _output_folder, *tab = written
+    # The reader resolves the Template setting, then each Attachments-tab file (the Output
+    # folder is a folder, resolved without the resolver).
+    template, *tab = written
     refs = [FileRef(template, "Template setting", None)]
     refs += [FileRef(text, "Attachments tab", None) for text in tab]
     for row in batch.rows:

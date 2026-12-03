@@ -64,6 +64,21 @@ def _read_status(batch_dir: Path) -> RunStatus:
         return RunStatus("idle")
 
 
+def _not_outlook(message: str) -> str:
+    """The engine says "Couldn't open X in Outlook: ..."; the website reads files without Outlook."""
+    if message.startswith("Couldn't open ") and " in Outlook: " in message:
+        return message.replace(" in Outlook: ", ": ", 1)
+    return message
+
+
+def _upload_time(text: str) -> str:
+    """The workbook's file time on the site is when it was uploaded, not when it was saved."""
+    first, sep, rest = text.partition("\n")
+    if first.startswith("Workbook: "):
+        first = first.replace(" (saved ", " (uploaded ", 1)
+    return first + sep + rest
+
+
 def _adjust(report: Report, resolve: UploadResolver, mode: str) -> None:
     """Website-only changes to the engine's report: upload hints, ambiguity, notes."""
     hidden = [str(resolve(Path("."), text)) for text in resolve.ambiguous]
@@ -73,6 +88,8 @@ def _adjust(report: Report, resolve: UploadResolver, mode: str) -> None:
             continue  # the engine saw a fake "not found" path; the ambiguity error replaces it
         if p.message.startswith(_MISSING_PREFIXES) and not p.message.endswith(UPLOAD_HINT):
             p = Problem(p.level, p.message + UPLOAD_HINT, p.row)
+        elif _not_outlook(p.message) != p.message:
+            p = Problem(p.level, _not_outlook(p.message), p.row)
         kept.append(p)
     report.problems = kept
     for text, paths in resolve.ambiguous.items():
@@ -177,7 +194,7 @@ class RunManager:
             zips = key / "zips"
             zips.mkdir(exist_ok=True)
             target = _unique(zips, f"{workbook.stem} {datetime.now():%Y-%m-%d %H%M}")
-        text = _scrub(report.to_text(), key, report.folder, target.name if target else None)
+        text = _scrub(_upload_time(report.to_text()), key, report.folder, target.name if target else None)
         zip_name = None
         if target is not None:
             (report.folder / "report.txt").write_text(text, encoding="utf-8")

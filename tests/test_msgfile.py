@@ -226,3 +226,77 @@ def test_template_file_is_not_modified(tmp_path):
     before = tpl.read_bytes()
     FileAdapter().build(make_plan(template=tpl), tmp_path / "o.oft", "oft", drop_template_attachments=True)
     assert tpl.read_bytes() == before
+
+
+# --- final review: only a real HTML body counts as HTML ---------------------------------
+
+PLAIN_RTF = rb"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Arial;}}Hello {Name}\par}"
+FROMTEXT_RTF = rb"{\rtf1\ansi\ansicpg1252\fromtext\deff0{\fonttbl{\f0 Arial;}}Hello {Name}\par}"
+
+
+def test_text_only_template_is_not_html(tmp_path):
+    # extract-msg's htmlBody makes HTML out of a plain-text body; that must not count.
+    p = make_template(tmp_path / "t.msg", subject="s", text_body="Hello {Name}")
+    info = FileAdapter().read_template(p)
+    assert info.is_html is False and info.html == ""
+
+
+@pytest.mark.parametrize("rtf", [PLAIN_RTF, FROMTEXT_RTF], ids=["plain-rtf", "rtf-from-text"])
+def test_rtf_only_template_is_not_html(tmp_path, rtf):
+    p = make_template(tmp_path / "t.msg", subject="s", html="<p>x</p>", rtf=rtf)
+    import extract_msg
+    m = extract_msg.openMsg(str(p))
+    try:
+        assert m.getStream("__substg1.0_10130102") is None and m.htmlBody  # the trap
+    finally:
+        m.close()
+    info = FileAdapter().read_template(p)
+    assert info.is_html is False and info.html == ""
+
+
+def test_html_only_in_encapsulated_rtf_is_html(tmp_path):
+    from msgforge import _builder
+
+    html = "<html><body><p>Hello {Name}</p></body></html>"
+    p = make_template(tmp_path / "t.msg", subject="s", html=html, rtf=_builder._encapsulate_html(html))
+    info = FileAdapter().read_template(p)
+    assert info.is_html is True and "Hello {Name}" in info.html
+
+
+def test_text_only_template_stops_the_batch(tmp_path):
+    from templatemerge.build import run_check
+    from tests.helpers import make_wb
+
+    make_template(tmp_path / "t.oft", subject="s", text_body="Hello")
+    report = run_check(make_wb(tmp_path), FileAdapter())
+    assert report.stopped and "t.oft isn't in HTML format" in report.to_text()
+
+
+# --- final review: linked (reference/web) attachments vs attached emails ---------------
+
+@pytest.mark.parametrize("method", [2, 4, 7], ids=["by-reference", "reference-only", "web"])
+def test_linked_attachment_is_reported_as_linked(tmp_path, method):
+    p = make_template(tmp_path / "t.msg", html="<p>x</p>", attachments=[("Doc.pdf", b"%PDF")],
+                      linked=method)
+    with pytest.raises(TemplateFileError, match="t.msg contains a linked attachment") as exc:
+        FileAdapter().read_template(p)
+    assert "attached email" not in str(exc.value)
+    with pytest.raises(TemplateFileError, match="contains a linked attachment"):
+        FileAdapter().build(make_plan(template=p), tmp_path / "o.msg", "msg", False)
+
+
+def test_embedded_email_in_build_is_an_attached_email(tmp_path, monkeypatch):
+    p = make_template(tmp_path / "t.msg", html="<p>x</p>", attachments=[("fwd.msg", b"abc")])
+    import extract_msg
+
+    real = extract_msg.openMsg
+
+    def fake(path, **kw):
+        msg = real(path, **kw)
+        for a in msg.attachments:
+            monkeypatch.setattr(type(a), "data", property(lambda self: object()), raising=False)
+        return msg
+
+    monkeypatch.setattr(extract_msg, "openMsg", fake)
+    with pytest.raises(TemplateFileError, match="contains an attached email"):
+        FileAdapter().build(make_plan(template=p), tmp_path / "o.msg", "msg", False)

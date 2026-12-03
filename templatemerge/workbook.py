@@ -185,7 +185,7 @@ def _read_settings(ws: Any, folder: Path, resolve: Resolver) -> Settings:
             raise WorkbookError(f'Setting "{_SETTING_NAMES[key]}" is missing on the Settings tab.')
     return Settings(
         template=resolve(folder, raw["template"]),
-        output_folder=resolve(folder, raw["outputfolder"]),
+        output_folder=resolve_path(folder, raw["outputfolder"]),  # a folder, not a file to find
         output_format=_choice(raw, "outputformat", ("same as template", "oft", "msg"), "same as template"),  # type: ignore[arg-type]
         file_name=raw.get("filename") or "{To}",
         template_attachments=_choice(raw, "templateattachments", ("keep", "drop"), "keep"),  # type: ignore[arg-type]
@@ -249,7 +249,8 @@ def _read_recipients(ws: Any) -> tuple[list[str], list[Row]]:
 def read_workbook(path: Path, resolve: Resolver = resolve_path) -> Batch:
     """Read the whole workbook into a ``Batch``. Raises ``WorkbookError``.
 
-    ``resolve`` maps every path written in the workbook to a file (see ``Resolver``).
+    ``resolve`` maps every file path written in the workbook to a file (see ``Resolver``); the
+    Output folder is a folder and always resolves against the workbook folder (``resolve_path``).
     """
     path = Path(path)
     if not path.exists():

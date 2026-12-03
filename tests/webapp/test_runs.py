@@ -218,3 +218,89 @@ def test_crash_report_shows_no_server_paths(batch):
 
     s = run(RunManager(adapter_factory=broken), batch, wb, "check")
     assert s.state == "failed" and str(batch) not in s.report_text and "t.oft" in s.report_text
+
+
+# --- final review -----------------------------------------------------------------------
+
+def test_report_labels_workbook_time_as_upload_time(batch):
+    wb, mgr = setup(batch)
+    first = run(mgr, batch, wb, "check").report_text.splitlines()[0]
+    assert first.startswith("Workbook: Merge.xlsx (uploaded ") and "(saved" not in first
+    s = run(mgr, batch, wb)
+    assert s.report_text.splitlines()[0].startswith("Workbook: Merge.xlsx (uploaded ")
+    with zipfile.ZipFile(batch / "zips" / s.zip_name) as zf:
+        assert "(uploaded " in zf.read("report.txt").decode()
+
+
+def test_unreadable_template_message_does_not_mention_outlook(batch):
+    wb, _ = setup(batch)
+    mgr = RunManager(adapter_factory=lambda: FakeOutlook({}))
+    s = run(mgr, batch, wb, "check")
+    assert "Couldn't open t.oft: The file couldn't be opened" in s.report_text
+    assert "in Outlook" not in s.report_text
+
+
+def test_linked_attachment_template_reported_on_site(batch):
+    from tests.msgfactory import make_template
+
+    make_template(batch / "files" / "t.oft", html="<p>Hi {FirstName}</p>",
+                  attachments=[("Doc.pdf", b"%PDF")], linked=4)
+    wb = make_wb(batch, settings={"Template": "t.oft", "Output folder": "Out", "Output format": "oft"},
+                 headers=("To", "FirstName"), rows=[("a@x.com", "Ann")])
+    s = run(RunManager(), batch, wb, "check")
+    assert "Couldn't open t.oft: t.oft contains a linked attachment, which isn't supported" in s.report_text
+    assert "attached email" not in s.report_text and "in Outlook" not in s.report_text
+
+
+def test_text_only_template_refused_on_site(batch):
+    from tests.msgfactory import make_template
+
+    make_template(batch / "files" / "t.oft", subject="Hi", text_body="Hello {FirstName}")
+    wb = make_wb(batch, settings={"Template": "t.oft", "Output folder": "Out", "Output format": "oft"},
+                 headers=("To", "FirstName"), rows=[("a@x.com", "Ann")])
+    s = run(RunManager(), batch, wb)
+    assert "t.oft isn't in HTML format" in s.report_text and s.zip_name is None
+
+
+def test_output_folder_is_not_matched_against_uploads(batch):
+    # Two uploads whose paths end in the Output folder's name must not make a fake ambiguity.
+    wb, mgr = setup(batch, extra=("a/Out", "b/Out"))
+    s = run(mgr, batch, wb)
+    assert "More than one upload" not in s.report_text
+    assert s.state == "done" and s.zip_name is not None
+
+
+def test_end_to_end_with_real_file_adapter(batch):
+    from templatemerge.msgfile import FileAdapter
+    from tests.msgfactory import make_template
+
+    folder = batch / "files" / "Templates"
+    folder.mkdir()
+    make_template(folder / "Welcome.oft", subject="Hello {FirstName}",
+                  html='<p>Hi {FirstName}<img src="cid:logo1"></p>',
+                  attachments=[("Terms.pdf", b"%PDF-terms")], inline=[("logo.png", b"PNG-logo", "logo1")])
+    (batch / "files" / "Brochure.pdf").write_bytes(b"%PDF-brochure")
+    wb = make_wb(batch, settings={"Template": r"C:\Users\carter\Documents\Templates\Welcome.oft",
+                                  "Output folder": r"C:\Users\carter\Desktop\Out",
+                                  "Output format": "msg"},
+                 files=[r"C:\Users\carter\Documents\Brochure.pdf"],
+                 headers=("To", "FirstName"), rows=[("ann@x.com", "Ann")])
+    s = run(RunManager(adapter_factory=FileAdapter), batch, wb)
+    assert s.state == "done" and "Errors:" not in s.report_text, s.report_text
+    assert s.zip_name and str(batch) not in s.report_text
+    with zipfile.ZipFile(batch / "zips" / s.zip_name) as zf:
+        assert sorted(zf.namelist()) == ["ann@x.com.msg", "report.txt"]
+        assert zf.read("report.txt").decode() == s.report_text
+        email = zf.read("ann@x.com.msg")
+    out = batch / "check.msg"
+    out.write_bytes(email)
+    info = FileAdapter().read_template(out)
+    assert info.subject == "Hello Ann" and "Hi Ann" in info.html and info.to == ["ann@x.com"]
+    assert sorted(info.attachment_names) == ["Brochure.pdf", "Terms.pdf"]
+    import extract_msg
+    m = extract_msg.openMsg(str(out))
+    try:
+        logo = [a for a in m.attachments if a.longFilename == "logo.png"][0]
+        assert (logo.cid, bytes(logo.data)) == ("logo1", b"PNG-logo")
+    finally:
+        m.close()

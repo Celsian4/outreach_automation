@@ -187,3 +187,16 @@ def test_output_format_defaults_to_same_as_template(tmp_path):
 def test_bad_output_format_message_lists_three_choices(tmp_path):
     with pytest.raises(WorkbookError, match="same as template, oft or msg"):
         read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"Output format": "docx"}))
+
+
+def test_output_folder_does_not_go_through_the_resolver(tmp_path):
+    # A Resolver finds files (on the website: among uploads); the Output folder is a folder.
+    seen = []
+
+    def resolve(folder, text):
+        seen.append(text)
+        return folder / text
+
+    b = read_workbook(make_wb(tmp_path, settings={"Template": "t.oft", "Output folder": "Out"}), resolve)
+    assert seen == ["t.oft"]
+    assert b.settings.output_folder == tmp_path / "Out"

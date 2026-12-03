@@ -76,23 +76,66 @@ def _is_inline(attachment: Any, html: str) -> bool:
     return bool(cid) and f"cid:{cid}".casefold() in html.casefold()
 
 
+_HTML_STREAM = "__substg1.0_10130102"  # PidTagHtml (binary)
+_HTML_STRING = "__substg1.0_1013"  # PidTagHtml written as a string property
+
+
+def _has_html_body(message: Any) -> bool:
+    """Whether the file really has an HTML body: a PidTagHtml stream, or an RTF body that
+    de-encapsulates as HTML.
+
+    extract-msg's ``htmlBody`` also makes HTML out of a plain-text (or plain RTF) body, which
+    would let a plain-text template through; Outlook reports such a template's BodyFormat as
+    plain/rich text, and the program refuses it.
+    """
+    if message.getStream(_HTML_STREAM) is not None:
+        return True
+    if message.getStringStream(_HTML_STRING) is not None:
+        return True
+    try:
+        rtf = message.deencapsulatedRtf
+    except Exception:  # noqa: BLE001 - malformed RTF: not an HTML body
+        return False
+    return rtf is not None and getattr(rtf, "content_type", None) == "html"
+
+
+def _open(path: Path) -> Any:
+    """Open a template; linked attachments load as data-less attachments instead of raising."""
+    import extract_msg
+    from extract_msg.enums import ErrorBehavior
+
+    try:
+        return extract_msg.openMsg(str(path), errorBehavior=ErrorBehavior.ATTACH_NOT_IMPLEMENTED)
+    except Exception as exc:  # noqa: BLE001 - extract-msg raises many types for bad files
+        raise TemplateFileError(f"{path.name} couldn't be read as an Outlook template ({exc})") from exc
+
+
+def _attachment_bytes(attachment: Any, name: str) -> bytes:
+    """An attachment's file contents; an attached email or a linked file is an error."""
+    try:
+        data = attachment.data
+    except Exception:  # noqa: BLE001 - e.g. a web attachment has no data to get
+        data = None
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data)
+    if data is not None:  # an embedded message (an MSGFile object)
+        raise TemplateFileError(f"{name} contains an attached email, which isn't supported; "
+                                "remove it from the template.")
+    raise TemplateFileError(f"{name} contains a linked attachment, which isn't supported; "
+                            "remove it from the template (attach the file itself instead).")
+
+
 class FileAdapter:
     """Template reader/writer that needs no Outlook (see ``build.OutlookAdapter``)."""
 
     def read_template(self, path: Path) -> TemplateInfo:
-        import extract_msg
-
         path = Path(path)
+        message = _open(path)
         try:
-            message = extract_msg.openMsg(str(path))
-        except Exception as exc:  # noqa: BLE001 - extract-msg raises many types for bad files
-            raise TemplateFileError(f"{path.name} couldn't be read as an Outlook template ({exc})") from exc
-        try:
-            raw = message.htmlBody
-            if isinstance(raw, bytes):
-                html = _decode_html(raw, message)
-            else:
-                html = raw or ""
+            html = ""
+            if _has_html_body(message):
+                raw = message.htmlBody
+                html = _decode_html(raw, message) if isinstance(raw, bytes) else (raw or "")
             recipients: dict[str, list[str]] = {kind: [] for kind in RECIPIENT_TYPES}
             for recipient in message.recipients:
                 for kind, number in RECIPIENT_TYPES.items():
@@ -100,18 +143,14 @@ class FileAdapter:
                         recipients[kind].append(_recipient_address(recipient))
             names = []
             for attachment in message.attachments:
-                if not isinstance(attachment.data, (bytes, bytearray)):
-                    raise TemplateFileError(
-                        f"{path.name} contains an attached email, which isn't supported; "
-                        "remove it from the template."
-                    )
+                _attachment_bytes(attachment, path.name)
                 if not _is_inline(attachment, html):
                     names.append(attachment.longFilename or attachment.shortFilename or "")
             return TemplateInfo(
                 path=path,
                 subject=message.subject or "",
                 html=html,
-                is_html=bool(html.strip()),
+                is_html=bool(html.strip()),  # only a real HTML body (see _has_html_body)
                 to=recipients["to"],
                 cc=recipients["cc"],
                 bcc=recipients["bcc"],
@@ -133,16 +172,12 @@ class FileAdapter:
         Returns the names of the template's regular attachments that were left out.
         The template file is only read.
         """
-        import extract_msg
         from msgforge import Message
 
         if fmt not in ("msg", "oft"):
             raise ValueError(f"unknown output format {fmt!r}")
         template = Path(plan.template)
-        try:
-            source = extract_msg.openMsg(str(template))
-        except Exception as exc:  # noqa: BLE001 - extract-msg raises many types for bad files
-            raise TemplateFileError(f"{template.name} couldn't be read as an Outlook template ({exc})") from exc
+        source = _open(template)
         message = Message(subject=plan.subject, html_body=plan.html,
                           to=list(plan.to), cc=list(plan.cc), bcc=list(plan.bcc), sent=False)
         removed: list[str] = []
@@ -150,13 +185,8 @@ class FileAdapter:
             raw = source.htmlBody
             template_html = _decode_html(raw, source) if isinstance(raw, bytes) else (raw or "")
             for attachment in source.attachments:
-                data = attachment.data
+                data = _attachment_bytes(attachment, template.name)
                 name = attachment.longFilename or attachment.shortFilename or ""
-                if not isinstance(data, (bytes, bytearray)):
-                    raise TemplateFileError(
-                        f"{template.name} contains an attached email, which isn't supported; "
-                        "remove it from the template."
-                    )
                 mime = getattr(attachment, "mimetype", None) or None
                 if _is_inline(attachment, template_html):
                     # msgforge hides an attachment only when it has a content id.
