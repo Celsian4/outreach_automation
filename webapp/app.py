@@ -326,6 +326,27 @@ def _uploaded(batch_dir: Path) -> list[str]:
     return found
 
 
+def _remove_upload(files: Path, rel: str) -> None:
+    """Delete one listed upload (a regular file inside ``files``) and any folders it leaves empty."""
+    target = files.joinpath(*rel.split("/"))
+    real_files = os.path.realpath(files)
+    if not os.path.realpath(target).startswith(real_files + os.sep):
+        raise HTTPException(404)
+    try:
+        if not stat.S_ISREG(os.lstat(target).st_mode):
+            raise HTTPException(404)
+        target.unlink()
+    except FileNotFoundError:
+        raise HTTPException(404) from None
+    folder = target.parent
+    while folder != files and os.path.realpath(folder).startswith(real_files + os.sep):
+        try:
+            folder.rmdir()  # only succeeds when empty
+        except OSError:
+            break
+        folder = folder.parent
+
+
 def _zips(batch_dir: Path) -> list[str]:
     try:
         names = os.listdir(batch_dir / ZIPS)
@@ -613,6 +634,21 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
                 kept = f" (already saved: {', '.join(saved)})" if saved else ""
                 return batch_page(request, batch_id, batch_dir, message=exc.message + kept,
                                   status_code=400)
+        return RedirectResponse(f"/batches/{batch_id}", status_code=303)
+
+    @app.post("/batches/{batch_id}/files/remove")
+    def batch_file_remove(request: Request, batch_id: str, csrf: str = Form(""), path: str = Form("")):
+        require_csrf(request, csrf)
+        batch_dir = owned(request, batch_id)
+        with site.batch_lock(batch_id):
+            batch_dir = owned(request, batch_id)  # it may have been deleted meanwhile
+            if running(batch_dir):
+                return batch_page(request, batch_id, batch_dir, message=RUNNING_MESSAGE,
+                                  status_code=409)
+            if path not in _uploaded(batch_dir):  # only a name the page listed, never a path
+                raise HTTPException(404)
+            _remove_upload(batch_dir / FILES, path)
+            touch(request, batch_id)
         return RedirectResponse(f"/batches/{batch_id}", status_code=303)
 
     def start(request: Request, batch_id: str, csrf: str, mode: str):

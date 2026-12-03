@@ -75,7 +75,7 @@
           <td>
             {% if r.status == "found" %}Found
             {% elif r.status == "missing" %}Missing (upload it below)
-            {% else %}Ambiguous: more than one upload matches ({{ r.candidates | join(" and ") }}). Remove or rename one of them.
+            {% else %}Ambiguous: more than one upload matches ({{ r.candidates | join(" and ") }}). Remove one of them in the Uploaded list below.
             {% endif %}
           </td>
         </tr>
@@ -102,7 +102,15 @@
   {% if uploaded %}
   <h3>Uploaded ({{ uploaded | length }})</h3>
   <ul class="files">
-  {% for f in uploaded %}<li>{{ f }}</li>{% endfor %}
+  {% for f in uploaded %}
+    <li>{{ f }}
+      <form method="post" action="/batches/{{ batch_id }}/files/remove" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="path" value="{{ f }}">
+        <button type="submit" class="link">Remove</button>
+      </form>
+    </li>
+  {% endfor %}
   </ul>
   {% endif %}
 </section>

@@ -171,6 +171,7 @@ BID = "A" * 22
 PAGES = [("GET", "/"), ("POST", "/logout"), ("POST", "/batches"), ("GET", f"/batches/{BID}"),
          ("POST", f"/batches/{BID}/files"), ("POST", f"/batches/{BID}/check"),
          ("POST", f"/batches/{BID}/build"), ("POST", f"/batches/{BID}/delete"),
+         ("POST", f"/batches/{BID}/files/remove"),
          ("GET", "/settings"), ("POST", "/settings"), ("GET", "/no-such-page"),
          ("GET", "/docs"), ("GET", "/openapi.json"), ("GET", "/redoc")]
 DOWNLOADS = [("GET", f"/batches/{BID}/status"), ("GET", f"/batches/{BID}/zips/x.zip"),
@@ -729,6 +730,8 @@ def test_other_users_batch_is_404(app, tmp_path):
     same("/batches/{}/check", "POST", data={"csrf": csrf})
     same("/batches/{}/build", "POST", data={"csrf": csrf})
     same("/batches/{}/delete", "POST", data={"csrf": csrf})
+    same("/batches/{}/files/remove", "POST", data={"csrf": csrf, "path": "t.oft"})
+    assert (a.app.state.site.store.root / batch_id / "files" / "t.oft").is_file()
     assert batch_id not in b.get("/").text
     assert a.get(f"/batches/{batch_id}").status_code == 200
     assert a.get(f"/batches/{batch_id}/zips/{zip_name}").status_code == 200
@@ -823,3 +826,111 @@ def test_streamed_body_over_limit_refused(signed_in, tmp_path, data_dir):
                        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     assert r.status_code == 413
     assert "big.bin" not in signed_in.get(f"/batches/{batch_id}").text
+
+
+# --- removing one upload (final review) ----------------------------------------------------
+
+def remove(c, batch_id, path, **extra):
+    return c.post(f"/batches/{batch_id}/files/remove", data={"csrf": token(c), "path": path, **extra})
+
+
+def zipped(**entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_remove_one_upload(signed_in, tmp_path, app):
+    batch_id = ready_batch(signed_in, tmp_path)
+    assert upload(signed_in, batch_id, ("more.zip", zipped(**{"a/x.txt": b"1"}))).status_code == 303
+    page = signed_in.get(f"/batches/{batch_id}").text
+    assert page.count('action="/batches/' + batch_id + '/files/remove"') == 3  # one per upload
+    files = app.state.site.store.root / batch_id / "files"
+    r = remove(signed_in, batch_id, "a/x.txt")
+    assert r.status_code == 303 and r.headers["location"] == f"/batches/{batch_id}"
+    assert not (files / "a").exists()  # its now-empty folder went too
+    assert (files / "t.oft").is_file() and (files / "logo.png").is_file()
+    assert remove(signed_in, batch_id, "logo.png").status_code == 303
+    assert not (files / "logo.png").exists()
+    page = signed_in.get(f"/batches/{batch_id}").text
+    assert "logo.png" in page  # still named by the workbook...
+    assert "Missing (upload it below)" in page  # ...and now missing
+
+
+def test_ambiguity_can_be_fixed_by_removing_one(signed_in, tmp_path):
+    batch_id = new_batch(signed_in, tmp_path, files=())
+    assert upload(signed_in, batch_id, ("both.zip", zipped(**{"a/t.oft": b"1", "b/t.oft": b"2"}))).status_code == 303
+    page = html.unescape(signed_in.get(f"/batches/{batch_id}").text)
+    assert "Remove one of them" in page and "rename" not in page
+    assert remove(signed_in, batch_id, "b/t.oft").status_code == 303
+    page = signed_in.get(f"/batches/{batch_id}").text
+    assert "Ambiguous" not in page
+
+
+@pytest.mark.parametrize("path", ["nope.txt", "../batch.json", "/etc/passwd", "a/../t.oft", "./t.oft",
+                                  "", "files/t.oft", "T.OFT", "a", ".incoming-x/t.oft"])
+def test_remove_only_listed_uploads(signed_in, tmp_path, app, path):
+    batch_id = ready_batch(signed_in, tmp_path)
+    assert upload(signed_in, batch_id, ("more.zip", zipped(**{"a/x.txt": b"1"}))).status_code == 303
+    root = app.state.site.store.root / batch_id
+    before = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+    r = remove(signed_in, batch_id, path)
+    assert r.status_code in (400, 404)
+    assert sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) == before
+
+
+def test_remove_needs_csrf(signed_in, tmp_path, app):
+    batch_id = ready_batch(signed_in, tmp_path)
+    r = signed_in.post(f"/batches/{batch_id}/files/remove", data={"path": "t.oft"})
+    assert r.status_code == 403
+    r = signed_in.post(f"/batches/{batch_id}/files/remove", data={"path": "t.oft", "csrf": "x" * 64})
+    assert r.status_code == 403
+    assert (app.state.site.store.root / batch_id / "files" / "t.oft").is_file()
+
+
+def test_remove_refused_while_running(signed_in, tmp_path, app):
+    batch_id = ready_batch(signed_in, tmp_path)
+    started, release = threading.Event(), threading.Event()
+
+    class Slow(AnyTemplateOutlook):
+        def read_template(self, path):
+            started.set()
+            release.wait(5)
+            return super().read_template(path)
+
+    app.state.runs._factory = Slow
+    assert post(signed_in, f"/batches/{batch_id}/check").status_code == 303
+    started.wait(5)
+    try:
+        assert remove(signed_in, batch_id, "t.oft").status_code == 409
+    finally:
+        release.set()
+    wait(signed_in, batch_id)
+    assert (app.state.site.store.root / batch_id / "files" / "t.oft").is_file()
+
+
+def test_remove_touches_the_batch(signed_in, tmp_path, app, clock):
+    batch_id = ready_batch(signed_in, tmp_path)
+    clock.advance(hours=3)
+    assert remove(signed_in, batch_id, "logo.png").status_code == 303
+    info = [b for b in app.state.site.store.list("ann") if b.id == batch_id][0]
+    assert info.last_used == clock.now.timestamp()
+
+
+def test_remove_on_batch_deleted_while_waiting_for_lock_is_404(signed_in, tmp_path, app):
+    batch_id = ready_batch(signed_in, tmp_path)
+    csrf = token(signed_in)
+    site = app.state.site
+    real = site.batch_lock
+
+    def lock_after_delete(bid):
+        lock = real(bid)
+        site.store.delete("ann", bid)
+        return lock
+
+    site.batch_lock = lock_after_delete
+    r = signed_in.post(f"/batches/{batch_id}/files/remove", data={"csrf": csrf, "path": "t.oft"})
+    assert r.status_code == 404
+    assert not (site.store.root / batch_id).exists()
