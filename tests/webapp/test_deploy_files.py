@@ -109,7 +109,8 @@ def test_caddy_redirects_http_and_proxies_app():
     assert re.search(r"^\s+reverse_proxy app:8000$", code, re.M)
     assert "Strict-Transport-Security" not in code  # the app sends HSTS itself
     ports = _list_items(_caddy_service(), "ports")
-    assert {"80:80", "443:443", "443:443/udp"} <= set(ports)
+    # IPv4 only: IPv6 would arrive through docker-proxy, all from one address (one rate limit).
+    assert sorted(ports) == ["0.0.0.0:443:443", "0.0.0.0:443:443/udp", "0.0.0.0:80:80"]
 
 
 def test_caddy_body_limit_matches_app_cap():
@@ -154,3 +155,40 @@ def test_cleanup_timer_runs_hourly_inside_the_app():
     exec_line = [ln for ln in service.splitlines() if ln.startswith("ExecStart=")][0]
     args = shlex.split(exec_line[len("ExecStart="):])
     assert args[1:] == ["exec", "-T", "app", "python", "-m", "webapp.cli", "cleanup"]
+
+
+def test_logs_go_to_journald_kept_14_days():
+    compose = _compose()
+    assert "json-file" not in compose
+    for service in (_app(), _caddy_service()):
+        assert re.search(r"^\s+logging: \*?\S*", service, re.M)
+    assert re.search(r"^\s+driver: journald$", compose, re.M)
+    setup = _text(DEPLOY / "setup.sh")
+    assert "/etc/systemd/journald.conf.d/" in setup
+    assert "MaxRetentionSec=14day" in setup
+    assert "systemctl restart systemd-journald" in setup
+
+
+def test_setup_upgrades_without_config_prompts():
+    setup = _text(DEPLOY / "setup.sh")
+    assert "export DEBIAN_FRONTEND=noninteractive" in setup
+    opts = re.search(r"^APT_OPTS=\((.*)\)$", setup, re.M)
+    assert opts and "--force-confdef" in opts.group(1) and "--force-confold" in opts.group(1)
+    lines = re.findall(r"^\s*apt-get .*\b(?:upgrade|install)\b.*$", setup, re.M)
+    assert len(lines) == 3
+    for line in lines:
+        assert line.strip().startswith('apt-get "${APT_OPTS[@]}" '), line
+
+
+def test_setup_refuses_to_overwrite_installed_code_from_another_folder():
+    setup = _text(DEPLOY / "setup.sh")
+    guard = setup.index('if [[ "$SRC" != "$BASE/src" && -e "$BASE/src" ]]')
+    assert guard < setup.index("rsync ")
+    assert "exit 1" in setup[guard:setup.index("rsync ")]
+    assert "sudo bash /opt/templatemerge/src/deploy/setup.sh" in _text(ROOT / "docs/web-setup.md")
+
+
+def test_docs_copy_only_tracked_files():
+    doc = _text(ROOT / "docs/web-setup.md")
+    assert "scp -r" not in doc
+    assert "git archive" in doc

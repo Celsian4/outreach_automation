@@ -30,11 +30,12 @@ services:
     networks:
       web:
         ipv4_address: 10.77.0.3
+    # Logs (including uvicorn's access log with batch ids and zip names) go to the host's
+    # journal, which setup.sh limits to 14 days (MaxRetentionSec=14day).
     logging: &logging
-      driver: json-file
+      driver: journald
       options:
-        max-size: "10m"
-        max-file: "5"
+        tag: "templatemerge-{{.Name}}"
 
   caddy:
     image: caddy:2.10.0
@@ -43,10 +44,12 @@ services:
       - app
     environment:
       TEMPLATEMERGE_DOMAIN: ${TEMPLATEMERGE_DOMAIN:?set TEMPLATEMERGE_DOMAIN in the server's .env}
+    # IPv4 only: IPv6 connections would come in through docker-proxy, every visitor from the
+    # same address, and so share one sign-in rate limit (the docs say: no AAAA record).
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+      - "0.0.0.0:443:443/udp"
     read_only: true
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

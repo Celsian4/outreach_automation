@@ -4,7 +4,8 @@ set -euo pipefail
 #
 #   sudo bash deploy/setup.sh DOMAIN ADMIN_USER
 #
-# Run it from the project folder on the server. It is safe to run again: it keeps the existing
+# Run it from the project folder on the server. It is safe to run again (then from
+# /opt/templatemerge/src/deploy/setup.sh): it keeps the existing
 # secret, data and accounts. It installs updates, automatic security updates, Docker and a
 # firewall (inbound 22, 80, 443 only), copies the code to /opt/templatemerge/src, writes the
 # secret to /opt/templatemerge/.env (mode 600), starts the site, schedules the hourly cleanup
@@ -24,12 +25,23 @@ APP_UID=10001  # the Dockerfile's "app" user
 COMPOSE="$BASE/compose.sh"
 export DEBIAN_FRONTEND=noninteractive
 
+# Once installed, the code in $BASE/src is the copy update.sh keeps current; copying another
+# (older) folder over it would roll the site back, so a re-run must start from there.
+if [[ "$SRC" != "$BASE/src" && -e "$BASE/src" ]]; then
+    echo "The website is already installed in $BASE/src. Run this instead:" >&2
+    echo "  sudo bash $BASE/src/deploy/setup.sh $DOMAIN $ADMIN" >&2
+    exit 1
+fi
+
 step() { printf '\n==> %s\n' "$*"; }
+
+# Keep existing config files on upgrades instead of asking (and never stop to ask).
+APT_OPTS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 step "Installing updates"
 apt-get update
-apt-get -y upgrade
-apt-get -y install ca-certificates curl git openssl rsync ufw unattended-upgrades qrencode dnsutils netcat-openbsd
+apt-get "${APT_OPTS[@]}" upgrade
+apt-get "${APT_OPTS[@]}" install ca-certificates curl git openssl rsync ufw unattended-upgrades qrencode dnsutils netcat-openbsd
 
 step "Turning on automatic security updates"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
@@ -43,6 +55,15 @@ Unattended-Upgrade::Automatic-Reboot-Time "04:00";
 EOF
 systemctl enable --now unattended-upgrades
 
+step "Keeping logs for 14 days"
+# The containers log to the journal (see docker-compose.yml), and so does the hourly cleanup.
+install -d -m 755 /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/50-templatemerge.conf <<'EOF'
+[Journal]
+MaxRetentionSec=14day
+EOF
+systemctl restart systemd-journald
+
 step "Installing Docker"
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
     install -m 0755 -d /etc/apt/keyrings
@@ -51,7 +72,7 @@ if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; t
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
         > /etc/apt/sources.list.d/docker.list
     apt-get update
-    apt-get -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    apt-get "${APT_OPTS[@]}" install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 systemctl enable --now docker
 

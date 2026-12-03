@@ -55,9 +55,17 @@ In the OVHcloud site, open **Web Cloud > Domain names > Order** and buy a name, 
    *Are you sure you want to continue connecting?* Type `yes`. The prompt now shows the server.
 2. Get the code:
    `git clone https://github.com/Celsian4/outreach_automation.git`
-   (If it asks for a user name, the project is private: type `exit`, then on the Mac run
-   `scp -r ~/outreach_automation ubuntu@203.0.113.10:` (if the project folder is elsewhere,
-   drag it into the Terminal window in place of `~/outreach_automation`), and connect again.)
+   If it asks for a user name, the project is private. Type `exit`, then copy the code from
+   the Mac instead. Don't copy the whole folder: it may hold workbooks with people's
+   addresses, which don't belong on the server. This copies only the project's own files:
+
+   ```
+   cd ~/outreach_automation
+   git archive --format=tar HEAD | ssh ubuntu@203.0.113.10 'mkdir -p outreach_automation && tar -xf - -C outreach_automation'
+   ```
+
+   (If the project folder is elsewhere, type `cd ` and drag the folder into the Terminal
+   window.) Then connect again as in 1.
 3. Run the setup, with your domain and the user name you want to sign in with:
    `sudo bash outreach_automation/deploy/setup.sh example.com carter`
    It takes 5–10 minutes. At the end it asks for your new password twice (at least 12
@@ -79,14 +87,20 @@ Open `https://example.com` in the browser. Sign in with your user name, password
 Connect with `ssh ubuntu@203.0.113.10`, then:
 
 * **Update the website:** `sudo bash /opt/templatemerge/src/deploy/update.sh`
-  (not while someone is building a batch).
+  (not while someone is building a batch). If you copied the code from the Mac in step 7,
+  first copy the new code the same way, straight into the installed folder (on the Mac):
+  `git archive --format=tar HEAD | ssh ubuntu@203.0.113.10 'sudo tar -xf - -C /opt/templatemerge/src'`
+* **Run the setup again** (e.g. a new domain): always from the installed copy,
+  `sudo bash /opt/templatemerge/src/deploy/setup.sh example.com carter`. (The setup refuses
+  to run from `~/outreach_automation` once the site is installed, because that older copy
+  would undo updates.)
 * **Add a person:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli add-user NAME`
   and let them scan the QR code that `qrencode -t ANSIUTF8 '...'` draws from the printed
   `otpauth://` line.
 * **Forgotten password:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli reset-password NAME`
 * **New phone:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-totp NAME on`
 * **Something's wrong:** `sudo /opt/templatemerge/compose.sh logs --tail 100` shows the
-  latest messages.
+  latest messages. Logs are kept for 14 days.
 
 Everything the site stores is in `/opt/templatemerge/data`; the secret is in
 `/opt/templatemerge/.env` (readable only by the administrator; never share it).
