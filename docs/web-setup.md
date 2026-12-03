@@ -55,6 +55,8 @@ In the OVHcloud site, open **Web Cloud > Domain names > Order** and buy a name, 
    *Are you sure you want to continue connecting?* Type `yes`. The prompt now shows the server.
 2. Get the code:
    `git clone https://github.com/Celsian4/outreach_automation.git`
+   (Until the website's code is merged into the project's main branch, add `-b feature/webapp`:
+   `git clone -b feature/webapp https://github.com/Celsian4/outreach_automation.git`.)
    If it asks for a user name, the project is private. Type `exit`, then copy the code from
    the Mac instead. Don't copy the whole folder: it may hold workbooks with people's
    addresses, which don't belong on the server. This copies only the project's own files:
