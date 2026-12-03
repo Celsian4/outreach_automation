@@ -1,0 +1,17 @@
+# HTTPS in front of the website. A bare domain as the site address turns on Caddy's automatic
+# HTTPS: it gets and renews the certificate and redirects every http:// request to https://.
+# The app sends HSTS and the other security headers itself, so none are added here.
+# Caddy is the first hop, so it replaces any X-Forwarded-For a visitor sends with the
+# visitor's address (no trusted_proxies here); the app reads that value (see the compose file).
+
+{$TEMPLATEMERGE_DOMAIN} {
+	# Backstop only: 1001 MiB = the largest batch limit the Settings page allows (1000 MB)
+	# plus the app's 1 MiB form allowance, so the app's own, friendlier limit always applies.
+	request_body {
+		max_size 1001MiB
+	}
+
+	reverse_proxy app:8000
+
+	header -Server
+}

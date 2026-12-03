@@ -3,7 +3,7 @@
     python -m webapp.cli [--data DIR] add-user NAME [--no-totp]
     python -m webapp.cli [--data DIR] reset-password NAME
     python -m webapp.cli [--data DIR] set-totp NAME on|off
-    python -m webapp.cli [--data DIR] cleanup
+    python -m webapp.cli [--data DIR] cleanup    (expired sessions, batches idle > batch_hours)
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from webapp import auth, db
+from webapp.batches import BATCHES, BatchStore
 
 DATA_ENV = "TEMPLATEMERGE_DATA"
 
@@ -32,7 +33,8 @@ def _parser() -> argparse.ArgumentParser:
     t = sub.add_parser("set-totp", help="turn the authenticator code on (new secret) or off")
     t.add_argument("name")
     t.add_argument("state", choices=["on", "off"])
-    sub.add_parser("cleanup", help="delete expired sessions")
+    sub.add_parser("cleanup", help="delete expired sessions and batches idle longer than "
+                   "the batch_hours setting")
     return p
 
 
@@ -74,8 +76,11 @@ def main(argv: list[str] | None = None) -> int:
             if uri:
                 _print_uri(uri)
         elif args.command == "cleanup":
-            removed = auth.cleanup(conn, now=time.time())
-            print(f"Removed {removed} expired session(s).")
+            now = time.time()
+            removed = auth.cleanup(conn, now=now)
+            hours = int(db.get_setting(conn, "batch_hours"))
+            batches = BatchStore(Path(args.data) / BATCHES).cleanup(now, hours)
+            print(f"Removed {removed} expired session(s) and {batches} idle batch(es).")
     except KeyError as e:
         print(f"No such user: {e.args[0]}", file=sys.stderr)
         return 1

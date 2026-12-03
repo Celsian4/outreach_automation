@@ -188,6 +188,15 @@ Exit codes: `0` all good, `1` errors (see the report), `2` couldn't run at all.
 * **A .msg sends from the wrong account** — use `oft`, which always opens as a
   fresh message from whoever opens it.
 
+## Website
+
+The same merge also runs as a private, sign-in-only website (`webapp/`): upload the workbook,
+templates and attachments, check or build, and download the emails as a zip. It runs on a
+small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, follow
+[docs/web-setup.md](docs/web-setup.md); afterwards run the "Website" checks in
+[docs/smoke-test.md](docs/smoke-test.md). Accounts are managed on the server with
+`python -m webapp.cli` (`add-user`, `reset-password`, `set-totp`, `cleanup`).
+
 ---
 
 ## For developers

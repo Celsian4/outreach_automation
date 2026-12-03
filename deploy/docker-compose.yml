@@ -1,0 +1,76 @@
+# The website: the app (uvicorn, one worker) behind Caddy (HTTPS). Run it through
+# /opt/templatemerge/compose.sh, which deploy/setup.sh writes; it passes --env-file with the
+# server's .env (TEMPLATEMERGE_SECRET, TEMPLATEMERGE_DOMAIN), which never goes in the repo.
+name: templatemerge
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: templatemerge-web:local
+    restart: unless-stopped
+    environment:
+      TEMPLATEMERGE_SECRET: ${TEMPLATEMERGE_SECRET:?set TEMPLATEMERGE_SECRET in the server's .env}
+      # Believe X-Forwarded-For only from Caddy's fixed address below (the app keeps the
+      # right-most value, which Caddy sets to the visitor's address).
+      TEMPLATEMERGE_TRUSTED_PROXIES: "10.77.0.2/32"
+    # Root filesystem read-only; only the site data and a /tmp for uploads in progress are
+    # writable. /tmp is RAM-backed and sized above the largest allowed request (1001 MiB):
+    # the form parser spools uploads there before the app copies them into /data.
+    read_only: true
+    volumes:
+      - ${TEMPLATEMERGE_DATA_DIR:-/opt/templatemerge/data}:/data
+    tmpfs:
+      - /tmp:size=1100m,mode=1777,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      web:
+        ipv4_address: 10.77.0.3
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2.10.0
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      TEMPLATEMERGE_DOMAIN: ${TEMPLATEMERGE_DOMAIN:?set TEMPLATEMERGE_DOMAIN in the server's .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    read_only: true
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      web:
+        ipv4_address: 10.77.0.2
+    logging: *logging
+
+networks:
+  web:
+    ipam:
+      config:
+        - subnet: 10.77.0.0/24
+
+volumes:
+  caddy_data:
+  caddy_config:

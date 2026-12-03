@@ -30,8 +30,8 @@ from templatemerge.msgfile import FileAdapter
 from templatemerge.workbook import WorkbookError, write_starter
 
 from . import auth, db
-from .batches import (FILES, BatchStore, NotFound, UploadRejected, UploadResolver, file_status,
-                      save_upload)
+from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
+                      file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
 
 HERE = Path(__file__).parent
@@ -166,7 +166,7 @@ class _Site:
         self.secret = secret
         self.clock = clock
         self.trusted = trusted
-        self.store = BatchStore(self.data_dir / "batches")
+        self.store = BatchStore(self.data_dir / BATCHES)
         self.limiter = _RateLimiter()
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()

@@ -27,6 +27,7 @@ from templatemerge.references import FileRef, file_references
 
 META = "batch.json"
 FILES = "files"
+BATCHES = "batches"  # the batch root inside the site data directory
 _ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16)
 _STAGING = ".incoming-"  # temporary folders inside files/ while an upload is checked
 _CHUNK = 1 << 20

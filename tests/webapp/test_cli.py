@@ -94,3 +94,20 @@ def test_cli_runs_as_module(tmp_path):
     r = subprocess.run([sys.executable, "-m", "webapp.cli", "--data", str(tmp_path), "cleanup"],
                        capture_output=True, text=True, env=env, cwd=str(__import__("pathlib").Path(__file__).parents[2]))
     assert r.returncode != 0 and "TEMPLATEMERGE_SECRET" in r.stderr
+
+
+def test_cli_cleanup_deletes_idle_batches(tmp_path, capsys, secret):
+    import time as _time
+
+    from webapp.batches import BatchStore
+    conn = _conn(tmp_path)
+    db.set_setting(conn, "batch_hours", "2")
+    conn.close()
+    store = BatchStore(tmp_path / "batches")
+    now = _time.time()
+    old = store.create("ann", now=now - 3 * 3600)
+    fresh = store.create("ann", now=now - 1 * 3600)
+    assert main(["--data", str(tmp_path), "cleanup"]) == 0
+    assert [b.id for b in store.list("ann")] == [fresh]
+    assert old not in [b.id for b in store.list("ann")]
+    assert "1 idle batch" in capsys.readouterr().out

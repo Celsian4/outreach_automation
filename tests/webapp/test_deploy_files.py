@@ -1,0 +1,156 @@
+"""Checks on the deployment files (Dockerfile, Compose, Caddy, scripts); no Docker needed."""
+import re
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from webapp.app import FORM_OVERHEAD, SETTING_MAX, TRUSTED_PROXIES_ENV
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy"
+MiB = 1 << 20
+
+
+def _text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _block(text: str, header: str, indent: int) -> str:
+    """Lines under ``header`` (at ``indent`` spaces) up to the next line at that indent."""
+    lines = text.splitlines()
+    start = lines.index(" " * indent + header)
+    out = []
+    for line in lines[start + 1:]:
+        stripped = line.lstrip(" ")
+        if stripped and not stripped.startswith("#") and len(line) - len(stripped) <= indent:
+            break
+        out.append(line)
+    return "\n".join(out)
+
+
+def _list_items(block: str, key: str) -> list[str]:
+    """The ``- item`` entries under ``key:`` inside a service block."""
+    inner = _block(block, key + ":", 4)
+    return [ln.strip()[2:].strip().strip('"') for ln in inner.splitlines()
+            if ln.strip().startswith("- ")]
+
+
+def _compose() -> str:
+    return _text(DEPLOY / "docker-compose.yml")
+
+
+def _app() -> str:
+    return _block(_compose(), "app:", 2)
+
+
+def _caddy_service() -> str:
+    return _block(_compose(), "caddy:", 2)
+
+
+def _cmd() -> list[str]:
+    import json
+    line = [ln for ln in _text(ROOT / "Dockerfile").splitlines() if ln.startswith("CMD ")][-1]
+    return json.loads(line[4:])
+
+
+def test_compose_runs_app_as_non_root():
+    users = [ln.split()[1] for ln in _text(ROOT / "Dockerfile").splitlines()
+             if ln.startswith("USER ")]
+    assert users and users[-1] not in ("root", "0", "0:0")
+    app = _app()
+    assert re.search(r"^\s+read_only: true$", app, re.M)
+    assert "user:" not in app  # the image's non-root USER is not overridden
+    targets = [re.search(r":(/[^:]*)(:r[ow])?$", item).group(1)
+               for item in _list_items(app, "volumes")]
+    assert targets == ["/data"]
+    tmpfs = _list_items(app, "tmpfs")
+    assert len(tmpfs) == 1 and tmpfs[0].split(":")[0] == "/tmp"
+    assert re.search(r"^\s+- ALL$", _block(app, "cap_drop:", 4), re.M)
+    assert "no-new-privileges:true" in app
+    assert "ports:" not in app  # only Caddy is reachable from outside
+
+
+def test_app_runs_one_worker_and_ignores_uvicorn_proxy_headers():
+    cmd = _cmd()
+    assert cmd[:2] == ["uvicorn", "--factory"]
+    assert "webapp.asgi:create_app_from_env" in cmd
+    assert cmd[cmd.index("--workers") + 1] == "1"
+    assert "--no-proxy-headers" in cmd and "--proxy-headers" not in cmd
+
+
+def test_trusted_proxy_is_exactly_caddy():
+    m = re.search(r"ipv4_address: ([\d.]+)", _caddy_service())
+    assert m
+    trusted = re.search(rf"{TRUSTED_PROXIES_ENV}: \"?([^\"\n]+)", _app())
+    assert trusted and trusted.group(1).strip() == m.group(1) + "/32"
+
+
+def test_env_example_has_no_real_secret():
+    example = _text(DEPLOY / ".env.example")
+    values = dict(ln.split("=", 1) for ln in example.splitlines()
+                  if ln.strip() and not ln.startswith("#"))
+    assert set(values) >= {"TEMPLATEMERGE_SECRET", "TEMPLATEMERGE_DOMAIN"}
+    assert values["TEMPLATEMERGE_SECRET"] == ""  # setup.sh writes the real one on the server
+    assert not (DEPLOY / ".env").exists()
+    assert ".env" in _text(ROOT / ".gitignore").split()
+    assert "TEMPLATEMERGE_SECRET=" not in _compose()  # only ${...} references
+
+
+def test_caddy_redirects_http_and_proxies_app():
+    caddy = _text(DEPLOY / "Caddyfile")
+    code = "\n".join(ln.split("#", 1)[0] for ln in caddy.splitlines())
+    # A bare domain as the site address gives automatic HTTPS and the HTTP->HTTPS redirect;
+    # nothing may switch either off.
+    assert re.search(r"^\{\$TEMPLATEMERGE_DOMAIN\} \{$", code, re.M)
+    assert "auto_https" not in code and "http://" not in code
+    assert re.search(r"^\s+reverse_proxy app:8000$", code, re.M)
+    assert "Strict-Transport-Security" not in code  # the app sends HSTS itself
+    ports = _list_items(_caddy_service(), "ports")
+    assert {"80:80", "443:443", "443:443/udp"} <= set(ports)
+
+
+def test_caddy_body_limit_matches_app_cap():
+    m = re.search(r"max_size (\d+)MiB", _text(DEPLOY / "Caddyfile"))
+    assert m
+    assert int(m.group(1)) * MiB == SETTING_MAX["max_batch_mb"] * MiB + FORM_OVERHEAD
+
+
+def test_requirements_lock_pins_exact_versions():
+    lines = [ln.strip() for ln in _text(DEPLOY / "requirements.lock").splitlines()
+             if ln.strip() and not ln.startswith("#")]
+    assert all(re.fullmatch(r"[A-Za-z0-9_.-]+==[A-Za-z0-9.+]+", ln) for ln in lines), lines
+    names = {ln.split("==")[0].lower().replace("_", "-") for ln in lines}
+    assert {"fastapi", "jinja2", "uvicorn", "python-multipart", "argon2-cffi", "pyotp",
+            "extract-msg", "msgforge", "openpyxl"} <= names
+    assert "templatemerge" not in names and "pywin32" not in names
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("script", ["setup.sh", "update.sh"])
+def test_scripts_parse(script):
+    path = DEPLOY / script
+    assert subprocess.run(["bash", "-n", str(path)]).returncode == 0
+    assert _text(path).startswith("#!/usr/bin/env bash\nset -euo pipefail")
+
+
+def test_setup_script_does_the_brief():
+    setup = _text(DEPLOY / "setup.sh")
+    for needle in ("unattended-upgrades", "docker-compose-plugin", "ufw default deny incoming",
+                   "ufw allow 22/tcp", "ufw allow 80/tcp", "ufw allow 443",
+                   "chmod 600", "TEMPLATEMERGE_SECRET=", "up -d", "add-user",
+                   "templatemerge-cleanup.timer"):
+        assert needle in setup, needle
+    allowed = re.findall(r"ufw allow (\S+)", setup)
+    assert sorted(allowed) == ["22/tcp", "443", "80/tcp"]
+
+
+def test_cleanup_timer_runs_hourly_inside_the_app():
+    timer = _text(DEPLOY / "templatemerge-cleanup.timer")
+    assert "OnCalendar=hourly" in timer
+    service = _text(DEPLOY / "templatemerge-cleanup.service")
+    exec_line = [ln for ln in service.splitlines() if ln.startswith("ExecStart=")][0]
+    args = shlex.split(exec_line[len("ExecStart="):])
+    assert args[1:] == ["exec", "-T", "app", "python", "-m", "webapp.cli", "cleanup"]
