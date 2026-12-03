@@ -90,3 +90,48 @@ def test_recipient_address_fallback_order():
     assert f(_recipient("a@x.com")) == "a@x.com"
     assert f(_recipient("", name="Pat Lee")) == "Pat Lee"
     assert f(_recipient("/O=EX/CN=Bob", name="Bob")) == "Bob"
+
+
+CP1252_TEXT = "Café “quoted” – dash"
+
+
+def test_decode_html_declared_charset():
+    raw = ('<html><head><meta charset=windows-1252></head><body>' + CP1252_TEXT + '</body></html>').encode("cp1252")
+    assert CP1252_TEXT in msgfile._decode_html(raw, None)
+
+
+def test_decode_html_http_equiv_charset():
+    raw = ('<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><p>café</p>').encode("latin-1")
+    assert "café" in msgfile._decode_html(raw, None)
+
+
+def test_decode_html_undeclared_cp1252_falls_back():
+    raw = ("<p>" + CP1252_TEXT + "</p>").encode("cp1252")
+    out = msgfile._decode_html(raw, None)
+    assert CP1252_TEXT in out and "�" not in out
+
+
+def test_decode_html_undeclared_utf8_stays_utf8():
+    assert "café –" in msgfile._decode_html("<p>café –</p>".encode("utf-8"), None)
+
+
+def test_decode_html_uses_message_code_page():
+    msg = SimpleNamespace(getPropertyVal=lambda tag, default=None: 1252 if tag == "3FDE0003" else default)
+    raw = ("<p>" + CP1252_TEXT + "</p>").encode("cp1252")
+    assert CP1252_TEXT in msgfile._decode_html(raw, msg)
+
+
+def test_read_template_decodes_cp1252_body(tmp_path, monkeypatch):
+    import extract_msg
+
+    p = make_template(tmp_path / "t.msg", html="<p>x</p>")
+    raw = ('<meta charset=windows-1252><p>' + CP1252_TEXT + '</p>').encode("cp1252")
+    real = extract_msg.openMsg
+
+    def fake(path, **kw):
+        msg = real(path, **kw)
+        monkeypatch.setattr(type(msg), "htmlBody", raw, raising=False)
+        return msg
+
+    monkeypatch.setattr(extract_msg, "openMsg", fake)
+    assert CP1252_TEXT in FileAdapter().read_template(p).html

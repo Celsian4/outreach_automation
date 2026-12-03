@@ -7,6 +7,8 @@ imported inside the methods so the rest of the program imports without them
 
 from __future__ import annotations
 
+import codecs
+import re
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,34 @@ def _recipient_address(recipient: Any) -> str:
     return getattr(recipient, "name", "") or email
 
 
+_META_CHARSET = re.compile(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE)
+
+
+def _decode_html(raw: bytes, message: Any) -> str:
+    """Decode the HTML body: declared charset, message code page, strict UTF-8, then cp1252.
+
+    Never inserts U+FFFD (cp1252 gaps fall back to latin-1).
+    """
+    candidates: list[str] = []
+    found = _META_CHARSET.search(raw[:4096])
+    if found:
+        candidates.append(found.group(1).decode("ascii", "ignore"))
+    try:  # PR_INTERNET_CPID
+        cpid = message.getPropertyVal("3FDE0003") if message is not None else None
+    except Exception:  # noqa: BLE001
+        cpid = None
+    if isinstance(cpid, int) and cpid > 0:
+        candidates.append(f"cp{cpid}")
+    candidates += ["utf-8", "cp1252", "latin-1"]
+    for name in candidates:
+        try:
+            codecs.lookup(name)
+            return raw.decode(name)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("latin-1")  # unreachable: latin-1 decodes everything
+
+
 def _is_inline(attachment: Any, html: str) -> bool:
     """Same rule as ``outlook._is_inline``: hidden, or referenced as ``cid:<id>`` in the HTML."""
     if getattr(attachment, "hidden", False) is True:
@@ -56,7 +86,7 @@ class FileAdapter:
         try:
             raw = message.htmlBody
             if isinstance(raw, bytes):
-                html = raw.decode("utf-8", errors="replace")
+                html = _decode_html(raw, message)
             else:
                 html = raw or ""
             recipients: dict[str, list[str]] = {kind: [] for kind in RECIPIENT_TYPES}
