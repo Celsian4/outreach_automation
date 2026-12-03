@@ -1,0 +1,10 @@
+# Installed by deploy/setup.sh into /etc/systemd/system/. Deletes expired sign-in sessions
+# and batches idle longer than the site's batch_hours setting, inside the running app.
+[Unit]
+Description=Website cleanup (expired sessions, old batches)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/templatemerge/compose.sh exec -T app python -m webapp.cli cleanup

@@ -111,10 +111,11 @@ Attached is our proposal for the spring program...
 | --- | --- | --- |
 | Template | `Templates\Standard.oft` | The base email (.oft or .msg) |
 | Output folder | `Output` | Each build goes into a new dated subfolder here |
-| Output format | `oft` | `oft` or `msg` |
+| Output format | `same as template` | `same as template` (each email is saved as `.oft` or `.msg` like its template), `oft` or `msg` |
 | File name | `{LastName} - {Company}` | Pattern for each file name; fields allowed. Default `{To}` |
 | Template attachments | `keep` | `keep` (default) adds the template's own attachments to every email (the report names them); `drop` removes them |
 | Blank fields | `skip row` | `skip row` (default) doesn't build a row with an empty field; `allow` fills it with nothing |
+| Font | `same as template` | `same as template` (default) keeps the template's fonts; a font name such as `Calibri`, `Arial` or `Times New Roman` sets one font for the whole email (sizes, bold and colours are kept). On the website, the batch page's Font box replaces this setting for that batch |
 
 Paths can be relative to the workbook's folder, so the whole setup can move as
 one folder.
@@ -143,6 +144,7 @@ One row per email. Fully blank rows are skipped.
 | Attachments | Files on the Attachments tab | File paths separated by `;`. Text without `+`, or `(none)`, also leaves out the template's own attachments |
 | Subject | Template's subject | Fields allowed |
 | Template | Template in Settings | A different .oft/.msg for this row |
+| Font | Font in Settings (or the website's Font box) | A font name, or `same as template` to keep this row's template fonts |
 | A `[Section]` name | The section's standard text | Fields and cell formatting allowed |
 | A `{Field}` name | — | A blank follows the Blank fields setting |
 
@@ -187,6 +189,15 @@ Exit codes: `0` all good, `1` errors (see the report), `2` couldn't run at all.
   only partly supports .oft files. Open it in classic Outlook.
 * **A .msg sends from the wrong account** — use `oft`, which always opens as a
   fresh message from whoever opens it.
+
+## Website
+
+The same merge also runs as a private, sign-in-only website (`webapp/`): upload the workbook,
+templates and attachments, check or build, and download the emails as a zip. It runs on a
+small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, follow
+[docs/web-setup.md](docs/web-setup.md); afterwards run the "Website" checks in
+[docs/smoke-test.md](docs/smoke-test.md). Accounts are managed on the server with
+`python -m webapp.cli` (`add-user`, `reset-password`, `set-totp`, `remove-user`, `cleanup`).
 
 ---
 

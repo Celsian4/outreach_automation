@@ -7,7 +7,7 @@ from templatemerge.model import Batch, Row, Settings, TemplateInfo
 from templatemerge.rowplan import leftover_markers, make_file_name, plan_row, template_problems, unused_columns
 
 HTML = "<p>Hi {FirstName},</p><p>[Intro]</p><p>Std.</p><p>[/Intro]</p>"
-HEADERS = ["to", "cc", "bcc", "subject", "attachments", "template", "firstname", "company", "intro"]
+HEADERS = ["to", "cc", "bcc", "subject", "attachments", "template", "font", "firstname", "company", "intro"]
 
 
 @pytest.fixture
@@ -275,3 +275,38 @@ def test_unclosed_bracket_text_gets_a_warning():
 def test_near_miss_in_override_text_skips_row(folder):
     p, probs = plan(folder, row(intro="Hi {Nick-Name}"))
     assert p is None and "{Nick-Name}" in errors(probs)[0]
+
+
+# ---- font -------------------------------------------------------------------
+
+def test_no_font_leaves_html_alone(folder):
+    p, _ = plan(folder)
+    assert p.html == "<p>Hi Jane,</p><p>Std.</p>"
+
+
+def test_font_setting_applied(folder):
+    p, probs = plan(folder, font="Arial")
+    assert probs == []
+    assert p.html.startswith('<style>') and 'font-family:"Arial"' in p.html
+    assert p.html.endswith("<p>Hi Jane,</p><p>Std.</p>")
+
+
+def test_font_column_overrides_setting(folder):
+    p, _ = plan(folder, row(font="Georgia"), font="Arial")
+    assert 'font-family:"Georgia"' in p.html and "Arial" not in p.html
+
+
+def test_font_column_same_as_template_keeps_template_font(folder):
+    p, _ = plan(folder, row(font="same as template"), font="Arial")
+    assert p.html == "<p>Hi Jane,</p><p>Std.</p>"
+
+
+def test_bad_font_column_is_a_row_error(folder):
+    p, probs = plan(folder, row(font="Arial;color:red"))
+    assert p is None
+    assert any(m.startswith("Font: ") and "isn't a font name" in m for m in errors(probs))
+
+
+def test_font_not_applied_to_cell_text(folder):
+    p, _ = plan(folder, row(firstname="<span style='font-family:X'>"), font="Arial")
+    assert "font-family:X" in p.html.split("</style>", 1)[1]  # typed text is never rewritten

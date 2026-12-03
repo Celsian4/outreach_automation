@@ -1,0 +1,11 @@
+# Installed by deploy/setup.sh into /etc/systemd/system/. Runs the cleanup every hour.
+[Unit]
+Description=Hourly website cleanup
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
