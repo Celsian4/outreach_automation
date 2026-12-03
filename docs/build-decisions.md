@@ -66,3 +66,4 @@ Final: minor (deferred): paths pasted with surrounding quotes ("Copy as path") a
 Final: minor (deferred): an unknown field in the File name pattern errors once per row instead of once per batch.
 Final: minor (deferred): messages show lower-case column keys.
 Web Task 1: Ruling: resolve_path and Resolver live in model.py (workbook re-exports resolve_path and keeps _resolve alias) because Batch.resolve's default needs them and workbook imports model — cost if wrong: trivial move/import change.
+Web Task 2: Ruling: the Output format default changes from `oft` to `same as template` at Carter's request (2026-12-03); each email takes its own row template's extension (.msg -> msg, anything else -> oft, case-insensitive); workbooks that set `oft` or `msg` explicitly behave exactly as before — cost if wrong: a blank/old starter workbook with a .msg template now writes .msg instead of .oft (visible in the file name and report).

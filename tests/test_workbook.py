@@ -173,3 +173,17 @@ def test_excel_error_in_settings_is_a_workbook_error(tmp_path):
     wb.save(p)
     with pytest.raises(WorkbookError, match="#REF!"):
         read_workbook(p)
+
+
+def test_output_format_defaults_to_same_as_template(tmp_path):
+    b = read_workbook(make_wb(tmp_path, settings={"Template": "t.oft", "Output folder": "Out"}))
+    assert b.settings.output_format == "same as template"
+    b = read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"Output format": "  "}))
+    assert b.settings.output_format == "same as template"
+    b = read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"Output format": "Same As  Template"}))
+    assert b.settings.output_format == "same as template"
+
+
+def test_bad_output_format_message_lists_three_choices(tmp_path):
+    with pytest.raises(WorkbookError, match="same as template, oft or msg"):
+        read_workbook(make_wb(tmp_path, settings=BASE_SETTINGS | {"Output format": "docx"}))

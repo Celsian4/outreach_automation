@@ -39,7 +39,7 @@ _SETTING_NAMES = {
 _STARTER_SETTINGS = [
     ("Template", r"Templates\Standard.oft", "The base email (.oft or .msg)"),
     ("Output folder", "Output", "Each build goes into a new dated subfolder here"),
-    ("Output format", "oft", "oft or msg"),
+    ("Output format", "same as template", "same as template (default: each email is saved as .oft or .msg like its template), oft or msg"),
     ("File name", "{To}", "Pattern for each email's file name; fields allowed"),
     ("Template attachments", "keep", "keep (default) adds the template's own attachments to every email; drop removes them"),
     ("Blank fields", "skip row", "skip row (default) doesn't build a row with an empty field; allow fills it with nothing"),
@@ -160,7 +160,7 @@ def _choice(raw: dict[str, str], key: str, allowed: tuple[str, ...], default: st
     if not text:
         return default
     if text not in allowed:
-        options = " or ".join(allowed)
+        options = ", ".join(allowed[:-1]) + " or " + allowed[-1] if len(allowed) > 2 else " or ".join(allowed)
         raise WorkbookError(f'Setting "{_SETTING_NAMES[key]}" must be {options}, not "{raw[key]}".')
     return text
 
@@ -186,7 +186,7 @@ def _read_settings(ws: Any, folder: Path, resolve: Resolver) -> Settings:
     return Settings(
         template=resolve(folder, raw["template"]),
         output_folder=resolve(folder, raw["outputfolder"]),
-        output_format=_choice(raw, "outputformat", ("oft", "msg"), "oft"),  # type: ignore[arg-type]
+        output_format=_choice(raw, "outputformat", ("same as template", "oft", "msg"), "same as template"),  # type: ignore[arg-type]
         file_name=raw.get("filename") or "{To}",
         template_attachments=_choice(raw, "templateattachments", ("keep", "drop"), "keep"),  # type: ignore[arg-type]
         blank_fields=_choice(raw, "blankfields", ("skip row", "allow"), "skip row"),  # type: ignore[arg-type]

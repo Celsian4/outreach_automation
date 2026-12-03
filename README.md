@@ -111,7 +111,7 @@ Attached is our proposal for the spring program...
 | --- | --- | --- |
 | Template | `Templates\Standard.oft` | The base email (.oft or .msg) |
 | Output folder | `Output` | Each build goes into a new dated subfolder here |
-| Output format | `oft` | `oft` or `msg` |
+| Output format | `same as template` | `same as template` (each email is saved as `.oft` or `.msg` like its template), `oft` or `msg` |
 | File name | `{LastName} - {Company}` | Pattern for each file name; fields allowed. Default `{To}` |
 | Template attachments | `keep` | `keep` (default) adds the template's own attachments to every email (the report names them); `drop` removes them |
 | Blank fields | `skip row` | `skip row` (default) doesn't build a row with an empty field; `allow` fills it with nothing |

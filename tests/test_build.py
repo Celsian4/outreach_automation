@@ -225,3 +225,72 @@ def test_custom_resolver_is_used_everywhere(tmp_path):
                  rows=[("x@y.com", "Other\\r.oft", "+b.pdf")])
     run_check(wb, FakeOutlook({}), resolve=resolve)
     assert {"t.oft", "C:\\docs\\a.pdf", "Other\\r.oft"} <= set(seen)
+
+
+def test_same_as_template_follows_each_rows_template(setup):
+    tmp_path, make = setup
+    (tmp_path / "r.msg").write_text("template")
+    infos = {tmp_path / "t.oft": TemplateInfo(tmp_path / "t.oft", "Hi", HTML, True),
+             tmp_path / "r.msg": TemplateInfo(tmp_path / "r.msg", "Hi", HTML, True)}
+    wb, fake = make(rows=[("a@x.com", "Ann", ""), ("b@x.com", "Bob", "r.msg")],
+                    headers=("To", "FirstName", "Template"), files=(), templates=infos,
+                    settings={"Output format": "same as template"})
+    r = run_build(wb, fake, now=NOW)
+    assert sorted(p.name for p in r.built) == ["a@x.com.oft", "b@x.com.msg"]
+    assert sorted((c[0].to[0], c[2]) for c in fake.calls) == [("a@x.com", "oft"), ("b@x.com", "msg")]
+
+
+def test_same_as_template_extension_is_case_insensitive(setup):
+    tmp_path, make = setup
+    (tmp_path / "U.MSG").write_text("template")
+    infos = {tmp_path / "U.MSG": TemplateInfo(tmp_path / "U.MSG", "Hi", HTML, True)}
+    wb, fake = make(settings={"Template": "U.MSG", "Output format": ""}, templates=infos, files=())
+    r = run_build(wb, fake, now=NOW)
+    assert sorted(p.name for p in r.built) == ["a@x.com.msg", "b@x.com.msg"]
+
+
+def test_explicit_msg_overrides_oft_templates(setup):
+    _, make = setup
+    wb, fake = make(settings={"Output format": "msg"})
+    r = run_build(wb, fake, now=NOW)
+    assert sorted(p.name for p in r.built) == ["a@x.com.msg", "b@x.com.msg"]
+    assert all(c[2] == "msg" for c in fake.calls)
+
+
+def test_out_root_replaces_output_folder(setup):
+    tmp_path, make = setup
+    wb, fake = make()
+    report = run_build(wb, fake, now=NOW, out_root=tmp_path / "site")
+    assert report.folder.parent == tmp_path / "site"
+    assert not (tmp_path / "Output").exists()
+
+
+def test_progress_reports_every_email(setup):
+    _, make = setup
+    calls = []
+    wb, fake = make()
+    run_build(wb, fake, now=NOW, progress=lambda d, t: calls.append((d, t)))
+    assert calls == [(0, 2), (1, 2), (2, 2)]
+
+
+def test_progress_counts_failed_emails_too(setup):
+    _, make = setup
+    calls = []
+    wb, fake = make(fail_on={"a@x.com"})
+    run_build(wb, fake, now=NOW, progress=lambda d, t: calls.append((d, t)))
+    assert calls == [(0, 2), (1, 2), (2, 2)]
+
+
+def test_custom_resolver_is_used_for_row_attachments(tmp_path):
+    seen = []
+
+    def resolve(folder, text):
+        seen.append(text)
+        return tmp_path / text
+
+    (tmp_path / "t.oft").write_text("x")
+    (tmp_path / "b.pdf").write_text("x")
+    info = TemplateInfo(tmp_path / "t.oft", "Hi", "<p>Hi</p>", True)
+    wb = make_wb(tmp_path, headers=("To", "Template", "Attachments"), rows=[("x@y.com", "", "+b.pdf")])
+    run_check(wb, FakeOutlook({tmp_path / "t.oft": info}), resolve=resolve)
+    assert "b.pdf" in seen

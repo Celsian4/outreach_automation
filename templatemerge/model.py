@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Literal
 
-OutputFormat = Literal["oft", "msg"]
+OutputFormat = Literal["same as template", "oft", "msg"]
 TemplateAttachments = Literal["keep", "drop"]
 BlankFields = Literal["skip row", "allow"]
 
