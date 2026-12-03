@@ -192,3 +192,25 @@ def test_remove_user_signs_them_out_of_the_site(tmp_path, secret, passwords):
     assert main(["--data", str(tmp_path), "remove-user", "ann"]) == 0
     r = c.get("/")
     assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_add_user_can_write_the_uri_to_a_private_file(tmp_path, capsys, secret, passwords):
+    passwords[:] = [PW, PW]
+    target = tmp_path / "uri.txt"
+    assert main(["--data", str(tmp_path), "add-user", "carter", "--uri-file", str(target)]) == 0
+    out = capsys.readouterr().out
+    assert "otpauth://" not in out and "Added carter." in out
+    assert target.read_text().startswith("otpauth://totp/")
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_set_totp_can_write_the_uri_to_a_private_file(tmp_path, capsys, secret, passwords):
+    passwords[:] = [PW, PW]
+    main(["--data", str(tmp_path), "add-user", "ann", "--no-totp"])
+    target = tmp_path / "uri.txt"
+    target.write_text("stale")
+    target.chmod(0o644)
+    assert main(["--data", str(tmp_path), "set-totp", "ann", "on", "--uri-file", str(target)]) == 0
+    assert "otpauth://" not in capsys.readouterr().out
+    assert target.read_text().startswith("otpauth://totp/")
+    assert target.stat().st_mode & 0o777 == 0o600

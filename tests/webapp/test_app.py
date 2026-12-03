@@ -7,6 +7,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 
 import openpyxl
+from pathlib import Path
 import pyotp
 import pytest
 from fastapi.testclient import TestClient
@@ -934,3 +935,11 @@ def test_remove_on_batch_deleted_while_waiting_for_lock_is_404(signed_in, tmp_pa
     r = signed_in.post(f"/batches/{batch_id}/files/remove", data={"csrf": csrf, "path": "t.oft"})
     assert r.status_code == 404
     assert not (site.store.root / batch_id).exists()
+
+
+def test_progress_script_stops_on_missing_batch():
+    # Static check (the JS isn't run in tests): a 404/401 from the status URL ends polling
+    # and goes to the batches page instead of polling forever.
+    js = (Path(__file__).resolve().parents[2] / "webapp" / "static" / "progress.js").read_text()
+    assert re.search(r"r\.status === 404 \|\| r\.status === 401", js)
+    assert 'window.location.assign("/")' in js

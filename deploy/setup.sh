@@ -95,11 +95,15 @@ install -d -m 700 "$BASE/data"
 chown "$APP_UID:$APP_UID" "$BASE/data"
 
 step "Writing the server secret to $BASE/.env"
+# TEMPLATEMERGE_TZ: the site's time zone (batch times, zip names, reports); change it in
+# $BASE/.env and run "sudo $COMPOSE up -d". A re-run keeps the zone already chosen.
+TZ_DEFAULT=America/New_York
 if [[ ! -f "$BASE/.env" ]]; then
-    (umask 077; printf 'TEMPLATEMERGE_SECRET=%s\nTEMPLATEMERGE_DOMAIN=%s\n' \
-        "$(openssl rand -hex 32)" "$DOMAIN" > "$BASE/.env")
+    (umask 077; printf 'TEMPLATEMERGE_SECRET=%s\nTEMPLATEMERGE_DOMAIN=%s\nTEMPLATEMERGE_TZ=%s\n' \
+        "$(openssl rand -hex 32)" "$DOMAIN" "$TZ_DEFAULT" > "$BASE/.env")
 else
     sed -i "s/^TEMPLATEMERGE_DOMAIN=.*/TEMPLATEMERGE_DOMAIN=$DOMAIN/" "$BASE/.env"
+    grep -q '^TEMPLATEMERGE_TZ=' "$BASE/.env" || echo "TEMPLATEMERGE_TZ=$TZ_DEFAULT" >> "$BASE/.env"
 fi
 chown root:root "$BASE/.env"
 chmod 600 "$BASE/.env"
@@ -135,13 +139,19 @@ systemctl daemon-reload
 systemctl enable --now templatemerge-cleanup.timer
 
 step "Creating the account '$ADMIN'"
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-if "$COMPOSE" exec app python -m webapp.cli add-user "$ADMIN" | tee "$out"; then
-    uri=$(tr -d '\r' < "$out" | grep -o 'otpauth://[^[:space:]]*' | head -n 1 || true)
+# The command runs on this terminal (a TTY, nothing piped), so the password prompt doesn't
+# echo; the CLI writes the authenticator URI to a mode-600 file in the data folder (/data in
+# the container), which is read for the QR code and deleted.
+uri_file="$BASE/data/.setup-otpauth"
+rm -f "$uri_file"
+trap 'rm -f "$uri_file"' EXIT
+if "$COMPOSE" exec app python -m webapp.cli add-user "$ADMIN" --uri-file /data/.setup-otpauth; then
+    uri=$(tr -d '\r' < "$uri_file" 2>/dev/null | grep -o 'otpauth://[^[:space:]]*' | head -n 1 || true)
+    rm -f "$uri_file"
     if [[ -n "$uri" ]]; then
         echo
         echo "Scan this with the authenticator app on your phone:"
+        echo "$uri"
         qrencode -t ANSIUTF8 "$uri"
     fi
 else

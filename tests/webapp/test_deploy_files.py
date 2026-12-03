@@ -192,3 +192,41 @@ def test_docs_copy_only_tracked_files():
     doc = _text(ROOT / "docs/web-setup.md")
     assert "scp -r" not in doc
     assert "git archive" in doc
+
+
+# --- final review -----------------------------------------------------------------------
+
+TZ_DEFAULT = "America/New_York"
+
+
+def test_time_zone_is_configurable_and_reaches_the_app():
+    example = _text(DEPLOY / ".env.example")
+    values = dict(ln.split("=", 1) for ln in example.splitlines()
+                  if ln.strip() and not ln.startswith("#"))
+    assert values["TEMPLATEMERGE_TZ"] == TZ_DEFAULT
+    assert re.search(r"^\s+TZ: \"?\$\{TEMPLATEMERGE_TZ:-America/New_York\}\"?$", _app(), re.M)
+    setup = _text(DEPLOY / "setup.sh")
+    assert f"TZ_DEFAULT={TZ_DEFAULT}\n" in setup
+    assert "TEMPLATEMERGE_TZ=%s" in setup and '"$TZ_DEFAULT" > "$BASE/.env"' in setup  # new .env
+    # a re-run adds the line to an older .env that lacks it, and never changes a chosen zone
+    assert re.search(r"grep -q '\^TEMPLATEMERGE_TZ=' \"\$BASE/.env\" \|\|", setup)
+    # the slim image has no zone files; without them TZ is silently ignored (UTC)
+    assert re.search(r"apt-get install [^\n]*\btzdata\b", _text(ROOT / "Dockerfile"))
+    assert "TEMPLATEMERGE_TZ" in _text(ROOT / "docs/web-setup.md")
+
+
+def test_setup_creates_account_without_piping_the_password_prompt():
+    setup = _text(DEPLOY / "setup.sh")
+    lines = [ln for ln in setup.splitlines() if "webapp.cli add-user" in ln and "COMPOSE" in ln
+             and not ln.lstrip().startswith(("#", "echo"))]
+    assert len(lines) == 1, lines
+    line = lines[0]
+    assert "|" not in line and "$(" not in line and ">" not in line  # stdout stays the terminal
+    assert " -T " not in line  # a TTY, so getpass doesn't echo the password
+    assert "--uri-file /data/" in line
+    m = re.search(r"--uri-file /data/(\S+)", line)
+    host_file = f"$BASE/data/{m.group(1)}"
+    after = setup[setup.index(line):]
+    assert f'qrencode -t ANSIUTF8 "$uri"' in after
+    assert f'rm -f "{host_file}"' in setup or 'rm -f "$uri_file"' in setup
+    assert "tee" not in setup

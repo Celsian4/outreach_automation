@@ -101,6 +101,10 @@ Connect with `ssh ubuntu@203.0.113.10`, then:
 * **New phone:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-totp NAME on`
 * **Remove a person:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli remove-user NAME`
   deletes their account and their batches and signs them out at once.
+* **Time zone:** the site shows times (batch list, zip names, reports) in New York time.
+  For another zone, change `TEMPLATEMERGE_TZ=America/New_York` in `/opt/templatemerge/.env`
+  (`sudo nano /opt/templatemerge/.env`; e.g. `America/Chicago`, `Europe/London`), then run
+  `sudo /opt/templatemerge/compose.sh up -d`.
 * **Something's wrong:** `sudo /opt/templatemerge/compose.sh logs --tail 100` shows the
   latest messages. Logs are kept for 14 days.
 

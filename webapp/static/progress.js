@@ -12,10 +12,16 @@
   function poll() {
     fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } })
       .then(function (r) {
+        if (r.status === 404 || r.status === 401) {
+          // The batch was deleted (or the session ended): stop polling.
+          window.location.assign("/");
+          return null;
+        }
         if (!r.ok) { throw new Error(String(r.status)); }
         return r.json();
       })
       .then(function (s) {
+        if (s === null) { return; }
         if (s.state !== "running") {
           window.location.reload();
           return;

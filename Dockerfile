@@ -12,6 +12,12 @@ RUN groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --no-create-home --home-dir /nonexistent \
             --shell /usr/sbin/nologin app
 
+# Zone files, so the TZ that docker-compose.yml passes takes effect (the slim image has none
+# and would silently use UTC).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tzdata \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /srv/templatemerge
 COPY deploy/requirements.lock ./requirements.lock
 RUN pip install -r requirements.lock

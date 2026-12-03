@@ -1,6 +1,7 @@
 # The website: the app (uvicorn, one worker) behind Caddy (HTTPS). Run it through
 # /opt/templatemerge/compose.sh, which deploy/setup.sh writes; it passes --env-file with the
-# server's .env (TEMPLATEMERGE_SECRET, TEMPLATEMERGE_DOMAIN), which never goes in the repo.
+# server's .env (TEMPLATEMERGE_SECRET, TEMPLATEMERGE_DOMAIN, TEMPLATEMERGE_TZ), which never
+# goes in the repo.
 name: templatemerge
 
 services:
@@ -15,6 +16,9 @@ services:
       # Believe X-Forwarded-For only from Caddy's fixed address below (the app keeps the
       # right-most value, which Caddy sets to the visitor's address).
       TEMPLATEMERGE_TRUSTED_PROXIES: "10.77.0.2/32"
+      # Local time for batch times, zip names and reports (the image has the zone files).
+      # Named TEMPLATEMERGE_TZ in .env so a TZ in the admin's own shell can't override it.
+      TZ: ${TEMPLATEMERGE_TZ:-America/New_York}
     # Root filesystem read-only; only the site data and a /tmp for uploads in progress are
     # writable. /tmp is RAM-backed and sized above the largest allowed request (1001 MiB):
     # the form parser spools uploads there before the app copies them into /data.

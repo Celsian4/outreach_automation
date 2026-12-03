@@ -30,11 +30,15 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add-user", help="create an account (asks for the password)")
     a.add_argument("name")
     a.add_argument("--no-totp", action="store_true", help="sign in without an authenticator code")
+    a.add_argument("--uri-file", help="write the otpauth:// URI to this file (mode 600) "
+                   "instead of printing it")
     r = sub.add_parser("reset-password", help="set a new password and sign the user out")
     r.add_argument("name")
     t = sub.add_parser("set-totp", help="turn the authenticator code on (new secret) or off")
     t.add_argument("name")
     t.add_argument("state", choices=["on", "off"])
+    t.add_argument("--uri-file", help="write the otpauth:// URI to this file (mode 600) "
+                   "instead of printing it")
     d = sub.add_parser("remove-user", help="delete an account, its sessions and its batches")
     d.add_argument("name")
     sub.add_parser("cleanup", help="delete expired sessions, batches idle longer than the "
@@ -50,7 +54,16 @@ def _ask_password() -> str:
     return first
 
 
-def _print_uri(uri: str) -> None:
+def _print_uri(uri: str, uri_file: str | None = None) -> None:
+    if uri_file:
+        # setup.sh reads the URI from here (and deletes it) to draw the QR code, so the
+        # command's output need not be piped, which would turn off the password prompt's TTY.
+        path = Path(uri_file)
+        path.unlink(missing_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(uri + "\n")
+        return
     print("Add this to the authenticator app (or turn it into a QR code):")
     print(uri)
 
@@ -68,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             uri = auth.add_user(conn, args.name, _ask_password(), totp=not args.no_totp)
             print(f"Added {auth.normalise_username(args.name)}.")
             if uri:
-                _print_uri(uri)
+                _print_uri(uri, args.uri_file)
         elif args.command == "reset-password":
             if not auth.user_exists(conn, args.name):
                 raise KeyError(auth.normalise_username(args.name))
@@ -78,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
             uri = auth.set_totp(conn, args.name, args.state == "on")
             print(f"Authenticator code {args.state} for {auth.normalise_username(args.name)}.")
             if uri:
-                _print_uri(uri)
+                _print_uri(uri, args.uri_file)
         elif args.command == "remove-user":
             name = auth.remove_user(conn, args.name)
             batches = BatchStore(Path(args.data) / BATCHES).delete_owner(name)
