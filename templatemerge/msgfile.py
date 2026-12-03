@@ -1,4 +1,4 @@
-"""Read and (later) write .oft/.msg files without Outlook.
+"""Read and write .oft/.msg files without Outlook.
 
 This is the only module that imports ``extract_msg`` / ``msgforge``; they are
 imported inside the methods so the rest of the program imports without them
@@ -16,6 +16,10 @@ from .model import RowPlan, TemplateInfo
 
 #: Recipient types in a message file (To, CC, BCC).
 RECIPIENT_TYPES = {"to": 1, "cc": 2, "bcc": 3}
+
+#: Root-storage CLSIDs (as olefile prints them): a message (.msg) and an Outlook template (.oft).
+MSG_CLSID = "00020D0B-0000-0000-C000-000000000046"
+OFT_CLSID = "0006F046-0000-0000-C000-000000000046"
 
 
 class TemplateFileError(RuntimeError):
@@ -124,4 +128,75 @@ class FileAdapter:
                 pass
 
     def build(self, plan: RowPlan, out_path: Path, fmt: str, drop_template_attachments: bool) -> list[str]:
-        raise NotImplementedError("FileAdapter.build arrives in Web Task 4")
+        """Write one unsent email file; same contract as ``ClassicOutlook.build``.
+
+        Returns the names of the template's regular attachments that were left out.
+        The template file is only read.
+        """
+        import extract_msg
+        from msgforge import Message
+
+        if fmt not in ("msg", "oft"):
+            raise ValueError(f"unknown output format {fmt!r}")
+        template = Path(plan.template)
+        try:
+            source = extract_msg.openMsg(str(template))
+        except Exception as exc:  # noqa: BLE001 - extract-msg raises many types for bad files
+            raise TemplateFileError(f"{template.name} couldn't be read as an Outlook template ({exc})") from exc
+        message = Message(subject=plan.subject, html_body=plan.html,
+                          to=list(plan.to), cc=list(plan.cc), bcc=list(plan.bcc), sent=False)
+        removed: list[str] = []
+        try:
+            raw = source.htmlBody
+            template_html = _decode_html(raw, source) if isinstance(raw, bytes) else (raw or "")
+            for attachment in source.attachments:
+                data = attachment.data
+                name = attachment.longFilename or attachment.shortFilename or ""
+                if not isinstance(data, (bytes, bytearray)):
+                    raise TemplateFileError(
+                        f"{template.name} contains an attached email, which isn't supported; "
+                        "remove it from the template."
+                    )
+                mime = getattr(attachment, "mimetype", None) or None
+                if _is_inline(attachment, template_html):
+                    # msgforge hides an attachment only when it has a content id.
+                    message.attach_bytes(name, bytes(data), mime_type=mime,
+                                         content_id=getattr(attachment, "cid", None) or name)
+                elif drop_template_attachments:
+                    removed.append(name)
+                else:
+                    message.attach_bytes(name, bytes(data), mime_type=mime)
+        finally:
+            try:
+                source.close()
+            except Exception:  # noqa: BLE001
+                pass
+        for path in plan.attachments:
+            message.attach(Path(path))
+        data = message.as_bytes()
+        if fmt == "oft":
+            data = _with_root_clsid(data, OFT_CLSID)
+        Path(out_path).write_bytes(data)
+        return removed
+
+
+def _with_root_clsid(data: bytes, clsid: str) -> bytes:
+    """Return a compound file with its root directory entry's CLSID replaced.
+
+    Header offset 30: sector shift (sector size 2**n); offset 48: first directory
+    sector. Sector N starts at (N + 1) * sector size; directory entry 0 is the root
+    and its CLSID is bytes 80-96 of the entry, in GUID little-endian field layout.
+    """
+    import struct
+    import uuid
+
+    if data[:8] != bytes.fromhex("D0CF11E0A1B11AE1"):
+        raise ValueError("not a compound file")
+    sector_size = 1 << struct.unpack_from("<H", data, 30)[0]
+    dir_start = struct.unpack_from("<I", data, 48)[0]
+    root = (dir_start + 1) * sector_size
+    if data[root + 66] != 5:  # STGTY_ROOT
+        raise ValueError("compound file's first directory entry isn't the root")
+    out = bytearray(data)
+    out[root + 80:root + 96] = uuid.UUID(clsid).bytes_le
+    return bytes(out)

@@ -1,9 +1,11 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from templatemerge import msgfile
-from templatemerge.msgfile import FileAdapter, TemplateFileError
+from templatemerge.model import RowPlan
+from templatemerge.msgfile import OFT_CLSID, FileAdapter, TemplateFileError
 from tests.msgfactory import make_template
 
 
@@ -135,3 +137,92 @@ def test_read_template_decodes_cp1252_body(tmp_path, monkeypatch):
 
     monkeypatch.setattr(extract_msg, "openMsg", fake)
     assert CP1252_TEXT in FileAdapter().read_template(p).html
+
+
+def make_plan(*, template, to=(), cc=(), bcc=(), subject="s", html="<p>x</p>", attachments=()):
+    return RowPlan(row=2, template=Path(template), to=list(to), cc=list(cc), bcc=list(bcc), subject=subject,
+                   html=html, attachments=list(attachments), file_name="out")
+
+
+def _open(path):
+    import extract_msg
+
+    return extract_msg.openMsg(str(path))
+
+
+def test_build_round_trip(tmp_path):
+    tpl = make_template(tmp_path / "t.msg", html='<p>x<img src="cid:logo1"></p>',
+                        attachments=[("Old.pdf", b"%PDF")], inline=[("logo.png", b"PNG", "logo1")])
+    (tmp_path / "new.pdf").write_bytes(b"%PDF2")
+    plan = make_plan(template=tpl, to=["a@x.com"], cc=["c@x.com"], bcc=[], subject="H\u00e9 \u65e5\u672c",
+                     html='<p>Hi Ann<img src="cid:logo1"></p>', attachments=[tmp_path / "new.pdf"])
+    out = tmp_path / "Ann.msg"
+    removed = FileAdapter().build(plan, out, "msg", drop_template_attachments=False)
+    m = _open(out)
+    assert removed == []
+    assert m.subject == "H\u00e9 \u65e5\u672c"
+    assert [(r.email, int(r.type)) for r in m.recipients] == [("a@x.com", 1), ("c@x.com", 2)]
+    assert sorted(a.longFilename for a in m.attachments) == ["Old.pdf", "logo.png", "new.pdf"]
+    assert m.getPropertyVal("0E070003") & 0x08  # MSGFLAG_UNSENT: opens as a draft
+    data = {a.longFilename: bytes(a.data) for a in m.attachments}
+    assert data == {"Old.pdf": b"%PDF", "logo.png": b"PNG", "new.pdf": b"%PDF2"}
+    info = FileAdapter().read_template(out)
+    assert "Hi Ann" in info.html and "cid:logo1" in info.html
+    assert info.attachment_names == ["Old.pdf", "new.pdf"]
+
+
+def test_build_bcc_recipients(tmp_path):
+    tpl = make_template(tmp_path / "t.msg", html="<p>x</p>", to=["old@x.com"])
+    out = tmp_path / "o.msg"
+    FileAdapter().build(make_plan(template=tpl, to=["a@x.com"], bcc=["b@x.com"]), out, "msg", False)
+    info = FileAdapter().read_template(out)
+    assert (info.to, info.cc, info.bcc) == (["a@x.com"], [], ["b@x.com"])
+
+
+def test_drop_returns_removed_names_and_keeps_inline(tmp_path):
+    tpl = make_template(tmp_path / "t.msg", html='<p><img src="cid:logo1"></p>',
+                        attachments=[("Old.pdf", b"%PDF")], inline=[("logo.png", b"PNG", "logo1")])
+    out = tmp_path / "o.msg"
+    plan = make_plan(template=tpl, html='<p>Hi<img src="cid:logo1"></p>')
+    removed = FileAdapter().build(plan, out, "msg", drop_template_attachments=True)
+    assert removed == ["Old.pdf"]
+    m = _open(out)
+    (logo,) = m.attachments
+    assert (logo.longFilename, logo.cid, logo.hidden) == ("logo.png", "logo1", True)
+
+
+def test_oft_output_has_template_clsid_and_still_reads(tmp_path):
+    import olefile
+
+    tpl = make_template(tmp_path / "t.oft", subject="s", html="<p>x</p>", attachments=[("A.pdf", b"%PDF")])
+    out = tmp_path / "o.oft"
+    FileAdapter().build(make_plan(template=tpl, to=["a@x.com"], subject="Hello"), out, "oft", False)
+    assert OFT_CLSID == "0006F046-0000-0000-C000-000000000046"
+    ole = olefile.OleFileIO(str(out))
+    try:
+        assert ole.root.clsid == OFT_CLSID
+    finally:
+        ole.close()
+    info = FileAdapter().read_template(out)
+    assert (info.subject, info.to, info.attachment_names) == ("Hello", ["a@x.com"], ["A.pdf"])
+
+
+def test_msg_output_keeps_message_clsid(tmp_path):
+    import olefile
+
+    tpl = make_template(tmp_path / "t.oft", html="<p>x</p>")
+    out = tmp_path / "o.msg"
+    FileAdapter().build(make_plan(template=tpl), out, "msg", False)
+    ole = olefile.OleFileIO(str(out))
+    try:
+        assert ole.root.clsid == msgfile.MSG_CLSID
+    finally:
+        ole.close()
+
+
+def test_template_file_is_not_modified(tmp_path):
+    tpl = make_template(tmp_path / "t.oft", html='<p><img src="cid:logo1"></p>',
+                        attachments=[("Old.pdf", b"%PDF")], inline=[("logo.png", b"PNG", "logo1")])
+    before = tpl.read_bytes()
+    FileAdapter().build(make_plan(template=tpl), tmp_path / "o.oft", "oft", drop_template_attachments=True)
+    assert tpl.read_bytes() == before
