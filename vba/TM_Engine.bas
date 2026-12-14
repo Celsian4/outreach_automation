@@ -146,7 +146,7 @@ Private Function UnreadableReport(ByVal workbookPath As String, ByVal mode As St
     Dim report As New TMReport
     report.Workbook = workbookPath
     report.Mode = mode
-    If TM_Util.FileExists(workbookPath) Then report.SavedAt = FileDateTime(workbookPath)
+    report.SavedAt = TM_Util.FileModified(workbookPath)
     StopWith report, message
     Set UnreadableReport = report
 End Function

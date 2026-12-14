@@ -118,7 +118,7 @@ Private Function BrowseForCases() As String
     fd.Title = "Find cases.txt in the vba\tests folder"
     fd.AllowMultiSelect = False
     fd.Filters.Clear
-    fd.Filters.Add "Self-test cases", "cases.txt"
+    fd.Filters.Add "Self-test cases (cases.txt)", "*.txt"
     If fd.Show = -1 Then BrowseForCases = fd.SelectedItems(1)
 Done:
     TM_Excel.CloseExcel xl

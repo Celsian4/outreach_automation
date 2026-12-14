@@ -69,7 +69,7 @@ signature when the code changes.
 2. Click **Self-test**. The first time it asks for `cases.txt`: pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.
 3. Expected in the report box, at the top:
-   `Passed 794 of 794; failed 0; not wired 0` (the number may differ by version; what matters
+   `Passed 796 of 796; failed 0; not wired 0` (the number may differ by version; what matters
    is `failed 0`) and further down `Office checks: passed 2; failed 0`.
    The full text is also in `vba\tests\results.txt`. If anything failed, send that file back.
 

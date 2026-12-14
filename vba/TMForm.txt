@@ -188,8 +188,14 @@ End Sub
 Private Sub btnSelfTest_Click()
     lblStatus.Caption = "Running the self-test (about a minute)..."
     SetRunning True
+    On Error GoTo Failed
     txtReport.Text = Replace(TM_Main.RunSelfTest(), vbLf, vbCrLf)
     lblStatus.Caption = "Self-test finished; the first lines show the totals."
+    SetRunning False
+    Exit Sub
+Failed:
+    txtReport.Text = "The self-test stopped with an error: " & Err.Description & " (error " & Err.Number & ")."
+    lblStatus.Caption = "Self-test stopped by an error."
     SetRunning False
 End Sub
 

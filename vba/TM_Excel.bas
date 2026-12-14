@@ -70,7 +70,10 @@ Public Function ReadSheet(ByVal ws As Object) As TMSheet
         End If
     End If
     Set rng = ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, lastCol))
+    On Error Resume Next                      ' a protected sheet refuses AutoFit; read it as it is
     rng.Columns.AutoFit                       ' so numbers show in full, never ####; never saved
+    Err.Clear
+    On Error GoTo 0
     sheet.Init ws.Name, lastRow, lastCol
     If lastRow = 1 And lastCol = 1 Then
         ReDim values(1 To 1, 1 To 1)
@@ -101,7 +104,9 @@ End Function
 Public Function ReadSheets(ByVal xl As Object, ByVal path As String, ByRef errMsg As String) As Collection
     Dim wb As Object, ws As Object, sheets As New Collection, failure As String
     On Error GoTo OpenFailed
-    Set wb = xl.Workbooks.Open(path, 0, True)     ' UpdateLinks:=0, ReadOnly:=True
+    ' UpdateLinks:=0, ReadOnly:=True, and a dummy password so an encrypted workbook fails at once
+    ' instead of waiting on a password prompt nobody can see.
+    Set wb = xl.Workbooks.Open(path, 0, True, , "~TemplateMerge~")
     On Error GoTo ReadFailed
     For Each ws In wb.Worksheets
         sheets.Add ReadSheet(ws)
@@ -110,7 +115,8 @@ Public Function ReadSheets(ByVal xl As Object, ByVal path As String, ByRef errMs
     Set ReadSheets = sheets
     Exit Function
 OpenFailed:
-    errMsg = "Can't open " & TM_Util.PathName(path) & " as an Excel workbook (.xlsx): " & Err.Description
+    errMsg = "Can't open " & TM_Util.PathName(path) & " as an Excel workbook (.xlsx): " & Err.Description & _
+             " (a workbook with a password to open can't be read; remove the password first)"
     Exit Function
 ReadFailed:
     failure = Err.Description
@@ -131,7 +137,7 @@ Public Function ReadWorkbook(ByVal xl As Object, ByVal path As String, ByRef err
     If sheets Is Nothing Then Exit Function
     Set batch = TM_Workbook.BatchFromSheets(path, sheets, err)
     If batch Is Nothing Then Exit Function
-    batch.SavedAt = FileDateTime(path)
+    batch.SavedAt = TM_Util.FileModified(path)
     Set ReadWorkbook = batch
 End Function
 

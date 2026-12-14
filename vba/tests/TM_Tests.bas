@@ -563,6 +563,8 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     UnitRunCheckReadsWorkbook passed, failed, failures
     UnitOutlookAdapter passed, failed, failures
     MainFlowWithFakes passed, failed, failures
+    UnitRewriteTruncates passed, failed, failures
+    UnitProtectedSheetReads passed, failed, failures
     UnitStarterRefusesToOverwrite passed, failed, failures
 End Sub
 
@@ -596,6 +598,45 @@ Private Sub MainFlowWithFakes(ByRef passed As Long, ByRef failed As Long, ByRef 
         Check "MainFlowUsesExcelText", ol.Calls.Item(1).Item(1).Html = _
               "<style>body, p, div, span, td, th, li, a, font, h1, h2, h3, h4, h5, h6 {font-family:""Arial"";}</style>" & _
               "<p>Hi Jos" & ChrW(233) & "</p>", ol.Calls.Item(1).Item(1).Html, passed, failed, failures
+    End If
+End Sub
+
+' Writing a shorter text over a file leaves nothing of the old one (results.txt is rewritten each run).
+Private Sub UnitRewriteTruncates(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim p As String, f As Integer, got As String, b() As Byte
+    p = TM_Util.PathJoin(TempFolder(), "TemplateMerge self-test rewrite.txt")
+    TM_Util.WriteUtf8File p, "a long first text"
+    TM_Util.WriteUtf8File p, "short"
+    f = FreeFile
+    Open p For Binary Access Read As #f
+    ReDim b(0 To LOF(f) - 1)
+    Get #f, , b
+    Close #f
+    Kill p
+    got = StrConv(b, vbUnicode)
+    Check "RewriteTruncates", got = "short", got, passed, failed, failures
+End Sub
+
+' A protected sheet (no column formatting allowed) still reads.
+Private Sub UnitProtectedSheetReads(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim xl As Object, owned As Boolean, wb As Object, ws As Object, sheet As TMSheet, e As String
+    Set xl = TestExcel(owned)
+    On Error Resume Next
+    Set wb = xl.Workbooks.Add
+    Set ws = wb.Worksheets(1)
+    ws.Cells(1, 1).Value = "To"
+    ws.Cells(2, 1).Value = 12345
+    ws.Protect
+    Err.Clear
+    Set sheet = TM_Excel.ReadSheet(ws)
+    e = Err.Description
+    wb.Close False
+    On Error GoTo 0
+    If owned Then TM_Excel.CloseExcel xl
+    If sheet Is Nothing Then
+        Check "ProtectedSheetReads", False, "error " & e, passed, failed, failures
+    Else
+        Check "ProtectedSheetReads", sheet.Text(2, 1) = "12345", sheet.Text(2, 1), passed, failed, failures
     End If
 End Sub
 
@@ -782,6 +823,17 @@ Private Function ExcelProcessCount() As Long
     End If
 End Function
 
+' Excel takes a moment to exit after Quit: wait up to 10 s for the count to fall back.
+Private Function WaitForExcelCount(ByVal wanted As Long) As Long
+    Dim t As Single
+    t = Timer
+    Do
+        WaitForExcelCount = ExcelProcessCount()
+        If WaitForExcelCount <= wanted Or Timer - t > 10 Or Timer < t Then Exit Function
+        DoEvents
+    Loop
+End Function
+
 Private Function TempFolder() As String
     TempFolder = Environ$("TEMP")
     If Len(TempFolder) = 0 Then TempFolder = Environ$("TMPDIR")
@@ -817,7 +869,7 @@ Private Sub OfficeExcelQuitsOnError(ByVal folder As String, ByRef passed As Long
     Close #f
     before = ExcelProcessCount()
     Set batch = TM_Excel.ReadWorkbookFresh(junk, e)
-    after = ExcelProcessCount()
+    after = WaitForExcelCount(before)
     Kill junk
     Check "ExcelQuitsOnError", batch Is Nothing And Len(e) > 0 And after = before, _
           "error """ & e & """, Excel processes before " & before & ", after " & after, passed, failed, failures

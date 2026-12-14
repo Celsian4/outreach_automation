@@ -37,6 +37,22 @@ Public Function DateStamp(ByVal d As Date, ByVal sep As String) As String
                 Right$("0" & Hour(d), 2) & sep & Right$("0" & Minute(d), 2)
 End Function
 
+' A file's last-saved time, or Empty. Uses FileSystemObject first: VBA's FileDateTime only
+' handles names in the PC's ANSI code page.
+Public Function FileModified(ByVal p As String) As Variant
+    Dim f As Object
+    FileModified = Empty
+    On Error Resume Next
+    Set f = Fso()
+    If Not f Is Nothing Then FileModified = f.GetFile(p).DateLastModified
+    If IsEmpty(FileModified) Then
+        Err.Clear
+        FileModified = FileDateTime(p)
+        If Err.Number <> 0 Then FileModified = Empty
+    End If
+    Err.Clear
+End Function
+
 ' Python's str.isspace() for one character.
 Public Function IsSpace(ByVal ch As String) As Boolean
     Dim c As Long
@@ -449,6 +465,7 @@ Public Sub WriteUtf8File(ByVal p As String, ByVal text As String)
     End If
     b = Utf8Bytes(text)
     On Error GoTo Fallback
+    If FileExists(p) Then Kill p          ' Binary writes don't truncate an existing file
     f = FreeFile
     Open p For Binary Access Write As #f
     If Len(text) > 0 Then Put #f, , b
