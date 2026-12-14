@@ -87,12 +87,30 @@ def test_rate_share_caps_requests_per_second():
     assert c.sleeps and 0 < sum(c.sleeps) <= 1.0 + 1e-6
 
 
-def test_rate_share_caps_requests_per_minute():
-    # 80% of 1,200/min = 960
+def _fire(n):
     c = FakeClock()
     t = FakeTransport({"/packages/X/summary": ok({})})
     g = GovInfo("k", transport=t, clock=c, sleep=c.sleep)
-    for _ in range(961):
+    start = c.now
+    for _ in range(n):
         g.summary("X")
-    assert c.now - 1000.0 >= 60 * (1 - 1e-6) - 30  # spread out, not all in one second
-    assert max(c.sleeps) > 0
+    return c.now - start
+
+
+def test_rate_share_caps_requests_per_minute():
+    # 80% of 1,200/min = 960; the per-second window alone would finish 961 requests in ~30 s
+    assert _fire(960) < 60
+    assert _fire(961) >= 60 - 1e-6
+
+
+def test_rate_share_caps_requests_per_hour():
+    # 80% of 36,000/h = 28,800; the minute window alone would finish 28,801 requests in ~30 min
+    assert _fire(28800) < 3600
+    assert _fire(28801) >= 3600 - 1e-6
+
+
+def test_next_page_without_offsetmark_raises():
+    bad = ok({"packages": [{"packageId": "P"}], "nextPage": "https://api.govinfo.gov/x?pageSize=1000"})
+    t = FakeTransport({"/published/2000-01-01/2000-12-31": [bad]})
+    with pytest.raises(GovInfoError):
+        list(GovInfo("k", transport=t).published("CRECB", date(2000, 1, 1), date(2000, 12, 31)))

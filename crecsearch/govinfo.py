@@ -107,7 +107,7 @@ class GovInfo:
                 return
             mark = (parse_qs(urlparse(nxt).query).get("offsetMark") or [None])[0]
             if not mark:
-                return
+                raise GovInfoError(f"nextPage without offsetMark for {url}: {nxt}")
 
     # -- public API ---------------------------------------------------
     def published(self, collection: str, start: date, end: date) -> Iterator[dict]:
