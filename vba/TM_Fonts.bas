@@ -30,22 +30,6 @@ Private Function IsFontChar(ByVal ch As String) As Boolean
     End Select
 End Function
 
-' The first `count` code points of s (a surrogate pair counts once).
-Private Function LeftCodePoints(ByVal s As String, ByVal count As Long) As String
-    Dim i As Long, n As Long, c As Long
-    i = 1
-    Do While i <= Len(s) And n < count
-        c = TM_Util.CodeOf(Mid$(s, i, 1))
-        If c >= &HD800& And c <= &HDBFF& And i < Len(s) Then
-            i = i + 2
-        Else
-            i = i + 1
-        End If
-        n = n + 1
-    Loop
-    LeftCodePoints = Left$(s, i - 1)
-End Function
-
 ' Blank -> isNone True (use the standard). "same as template" -> "". Else the font name.
 ' A bad name sets err and returns "".
 Public Function ParseFont(ByVal text As String, ByRef isNone As Boolean, ByRef err As String) As String
@@ -72,7 +56,7 @@ Public Function ParseFont(ByVal text As String, ByRef isNone As Boolean, ByRef e
         Next i
     End If
     If Not ok Then
-        err = """" & LeftCodePoints(TM_Util.StripPy(text), 80) & """ isn't a font name; write one font such as " & _
+        err = """" & TM_Util.LeftCodePoints(TM_Util.StripPy(text), 80) & """ isn't a font name; write one font such as " & _
               "Calibri or Times New Roman (letters, digits, spaces, dots and hyphens, at most " & _
               CStr(MAX_FONT_NAME) & " characters), or " & SAME_AS_TEMPLATE
         Exit Function

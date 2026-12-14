@@ -101,7 +101,107 @@ End Function
 
 ' Engine objects in the shape export_vba_cases writes them (filled in by later tasks).
 Private Function EncObject(ByVal v As Object) As String
-    Err.Raise 5, "TM_Tests", "can't encode " & TypeName(v)
+    Dim p As TMProblem, plan As TMRowPlan, ed As TMRecipientEdit, s As String
+    If TypeOf v Is TMProblem Then
+        Set p = v
+        s = EncItem("level", EncRaw(p.Level)) & EncItem("message", EncRaw(p.Message))
+        If IsEmpty(p.Row) Then
+            s = s & EncItem("row", "s")
+        Else
+            s = s & EncItem("row", EncRaw(CStr(p.Row)))
+        End If
+        EncObject = "r" & s
+    ElseIf TypeOf v Is TMRecipientEdit Then
+        Set ed = v
+        EncObject = "r" & EncItem("mode", EncRaw(ed.Mode)) & EncItem("addresses", EncRaw(ed.Addresses))
+    ElseIf TypeOf v Is TMRowPlan Then
+        Set plan = v
+        s = EncItem("row", EncRaw(CStr(plan.Row))) & EncItem("template", EncRaw(plan.Template))
+        s = s & EncItem("to", EncRaw(plan.ToList)) & EncItem("cc", EncRaw(plan.CcList)) & EncItem("bcc", EncRaw(plan.BccList))
+        s = s & EncItem("subject", EncRaw(plan.Subject)) & EncItem("html", EncRaw(plan.Html))
+        s = s & EncItem("attachments", EncRaw(plan.Attachments)) & EncItem("file_name", EncRaw(plan.FileName))
+        s = s & EncItem("drop_template_attachments", EncRaw(plan.DropTemplateAttachments))
+        s = s & EncItem("recipient_edits", EncRaw(plan.RecipientEdits))
+        EncObject = "r" & s
+    Else
+        Err.Raise 5, "TM_Tests", "can't encode " & TypeName(v)
+    End If
+End Function
+
+' ---------------------------------------------------------------- engine objects from case records
+
+Public Function BuildInfo(ByVal rec As TMMap) As TMTemplateInfo
+    Dim info As New TMTemplateInfo
+    info.Path = rec.Item("path")
+    info.Subject = rec.Item("subject")
+    info.Html = rec.Item("html")
+    info.IsHtml = Flag(rec.Item("is_html"))
+    Set info.ToList = rec.Item("to")
+    Set info.CcList = rec.Item("cc")
+    Set info.BccList = rec.Item("bcc")
+    Set BuildInfo = info
+End Function
+
+Public Function BuildInfos(ByVal recs As Collection) As Collection
+    Dim out As New Collection, rec As Variant, m As TMMap
+    For Each rec In recs
+        Set m = rec
+        out.Add BuildInfo(m)
+    Next rec
+    Set BuildInfos = out
+End Function
+
+Public Function BuildBatch(ByVal rec As TMMap) As TMBatch
+    Dim b As New TMBatch, st As TMMap
+    b.Workbook = rec.Item("workbook")
+    Set st = rec.Item("settings")
+    b.Settings.FileName = st.Item("file_name")
+    b.Settings.BlankFields = st.Item("blank_fields")
+    b.Settings.Font = st.Item("font")
+    Set b.Attachments = rec.Item("attachments")
+    Set b.Headers = rec.Item("headers")
+    Set BuildBatch = b
+End Function
+
+Public Function BuildRow(ByVal rec As TMMap) As TMRow
+    Dim r As New TMRow
+    r.Number = CLng(rec.Item("number"))
+    Set r.Values = rec.Item("values")
+    Set r.CellErrors = rec.Item("cell_errors")
+    Set BuildRow = r
+End Function
+
+Private Function MakeFileNamesResult(ByVal calls As Collection) As TMMap
+    Dim taken As New TMMap, results As New Collection, c As Variant, one As Collection, vals As TMMap
+    Dim rec As TMMap, warn As TMProblem, warnings As Collection, out As New TMMap, name As String
+    For Each c In calls
+        Set one = c
+        Set vals = one.Item(2)
+        name = TM_RowPlan.MakeFileName(one.Item(1), vals, taken, warn)
+        Set rec = New TMMap
+        rec.Add "name", name
+        Set warnings = New Collection
+        If Not warn Is Nothing Then warnings.Add warn
+        rec.Add "warning", warnings
+        results.Add rec
+    Next c
+    out.Add "results", results
+    out.Add "taken", TM_Util.SortedList(taken.Keys())
+    Set MakeFileNamesResult = out
+End Function
+
+Private Function PlanRowResult(ByVal a As TMMap) As TMMap
+    Dim taken As TMMap, problems As Collection, plan As TMRowPlan, out As New TMMap, plans As New Collection
+    Set taken = ListToSet(a.Item("taken"))
+    TM_Util.FakeFsOn a.Item("files")
+    Set plan = TM_RowPlan.PlanRow(BuildBatch(a.Item("batch")), BuildRow(a.Item("row")), BuildInfo(a.Item("info")), _
+                                  taken, ListToSet(a.Item("batch_sections")), problems)
+    TM_Util.FakeFsOff
+    If Not plan Is Nothing Then plans.Add plan
+    out.Add "plan", plans
+    out.Add "problems", problems
+    out.Add "taken", TM_Util.SortedList(taken.Keys())
+    Set PlanRowResult = out
 End Function
 
 Public Function Flag(ByVal s As String) As Boolean
@@ -164,6 +264,16 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         Set r = pair
     Case "apply_font"
         r = TM_Fonts.ApplyFont(a.Item("html"), a.Item("font"))
+    Case "template_problems"
+        Set r = TM_RowPlan.TemplateProblems(BuildInfo(a.Item("info")), a.Item("headers"))
+    Case "unused_columns"
+        Set r = TM_RowPlan.UnusedColumns(a.Item("headers"), BuildInfos(a.Item("infos")))
+    Case "make_file_names"
+        Set r = MakeFileNamesResult(a.Item("calls"))
+    Case "leftover_markers"
+        Set r = TM_RowPlan.LeftoverMarkers(a.Item("subject"), a.Item("html"), ListToSet(a.Item("sections")))
+    Case "plan_row"
+        Set r = PlanRowResult(a)
     Case Else
         mNotWired = True
     End Select

@@ -15,6 +15,22 @@ Public Function CodeOf(ByVal ch As String) As Long
     CodeOf = AscW(ch) And &HFFFF&
 End Function
 
+' The first `count` code points of s (a surrogate pair counts once).
+Public Function LeftCodePoints(ByVal s As String, ByVal count As Long) As String
+    Dim i As Long, n As Long, c As Long
+    i = 1
+    Do While i <= Len(s) And n < count
+        c = CodeOf(Mid$(s, i, 1))
+        If c >= &HD800& And c <= &HDBFF& And i < Len(s) Then
+            i = i + 2
+        Else
+            i = i + 1
+        End If
+        n = n + 1
+    Loop
+    LeftCodePoints = Left$(s, i - 1)
+End Function
+
 ' Python's str.isspace() for one character.
 Public Function IsSpace(ByVal ch As String) As Boolean
     Dim c As Long

@@ -11,14 +11,17 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Callable
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import vba_cases  # noqa: E402
-from templatemerge import celltext, fonts, merge, overrides  # noqa: E402
+from templatemerge import celltext, fonts, merge, overrides, rowplan  # noqa: E402
+from templatemerge.model import Batch, Row, Settings, TemplateInfo  # noqa: E402
 from templatemerge.model import normalise_name, resolve_path  # noqa: E402
 
 OUT = ROOT / "vba" / "tests" / "cases.txt"
@@ -263,6 +266,180 @@ def font_cases(c: Cases) -> None:
             c.add("apply_font", {"html": html, "font": font}, lambda html=html, font=font: fonts.apply_font(html, font))
 
 
+# ---- row planning: records in the shape TM_Tests builds objects from ----------------
+
+RP_HTML = "<p>Hi {FirstName},</p><p>[Intro]</p><p>Std.</p><p>[/Intro]</p>"
+RP_HEADERS = ["to", "cc", "bcc", "subject", "attachments", "template", "font", "firstname", "company", "intro"]
+RP_FOLDER = "/wb"
+RP_FILES = ["/wb/shared.pdf", "/wb/extra.pdf", "/wb/Jos\u00e9 \U0001F600.pdf"]
+
+
+def rp_info(html=RP_HTML, subject="Proposal for {Company}", is_html=True, to=(), cc=("team@us.com",), bcc=()):
+    return {"path": "t.oft", "subject": subject, "html": html, "is_html": flag(is_html),
+            "to": list(to), "cc": list(cc), "bcc": list(bcc)}
+
+
+def rp_settings(**kw):
+    base = {"file_name": "{To}", "blank_fields": "skip row", "font": ""}
+    base.update(kw)
+    return base
+
+
+def rp_batch(headers=RP_HEADERS, attachments=("/wb/shared.pdf",), **settings):
+    return {"workbook": RP_FOLDER + "/Merge.xlsx", "settings": rp_settings(**settings),
+            "attachments": list(attachments), "headers": list(headers)}
+
+
+def rp_row(number=2, cell_errors=None, **values):
+    base = {h: "" for h in RP_HEADERS}
+    base.update({"to": "j@x.com", "firstname": "Jane", "company": "ACME"})
+    base.update(values)
+    return {"number": str(number), "values": base, "cell_errors": dict(cell_errors or {})}
+
+
+def to_info(r):
+    return TemplateInfo(Path(r["path"]), r["subject"], r["html"], r["is_html"] == "1", list(r["to"]), list(r["cc"]),
+                        list(r["bcc"]))
+
+
+def to_batch(r):
+    st = r["settings"]
+    settings = Settings(Path("/wb/t.oft"), Path("/wb/Out"), "oft", file_name=st["file_name"],
+                        blank_fields=st["blank_fields"], font=st["font"])
+    return Batch(Path(r["workbook"]), datetime(2026, 11, 30), settings, [Path(a) for a in r["attachments"]],
+                 list(r["headers"]), [])
+
+
+def to_row(r):
+    return Row(int(r["number"]), dict(r["values"]), dict(r["cell_errors"]))
+
+
+def problem_record(p):
+    return {"level": p.level, "message": p.message, "row": "" if p.row is None else str(p.row)}
+
+
+def plan_record(p):
+    return {"row": str(p.row), "template": str(p.template), "to": p.to, "cc": p.cc, "bcc": p.bcc,
+            "subject": p.subject, "html": p.html, "attachments": [str(a) for a in p.attachments],
+            "file_name": p.file_name, "drop_template_attachments": flag(p.drop_template_attachments),
+            "recipient_edits": {k: {"mode": e.mode, "addresses": e.addresses} for k, e in p.recipient_edits.items()}}
+
+
+def run_plan_row(batch, row, info, taken, batch_sections):
+    taken_set = set(taken)
+    with mock.patch.object(Path, "is_file", lambda self: str(self) in RP_FILES):
+        got, problems = rowplan.plan_row(to_batch(batch), to_row(row), to_info(info), taken=taken_set,
+                                         batch_sections=set(batch_sections))
+    return {"plan": [] if got is None else [plan_record(got)], "problems": [problem_record(x) for x in problems],
+            "taken": sorted(taken_set)}
+
+
+TP_INFOS = [
+    rp_info(), rp_info(subject="For {Region}"), rp_info(is_html=False), rp_info(html="<p>[/Intro]</p>"),
+    rp_info(html="<p>{Intro} [Intro]x[/Intro]</p>"), rp_info(html="<p>[Intro] Std.</p>"),
+    rp_info(html="<p>Note [1] {FirstName}</p>"), rp_info(html="<p>[CC]x[/CC]</p>"),
+    rp_info(html="<p>Hi {First-Name}</p><p>[Intro]x[\\Intro]</p>"), rp_info(html="<p>Hi {FirstName} [sic]</p>"),
+    rp_info(html="<p>[Font]a[/Font][Subject]b[/Subject][zeta]c[/zeta][Alpha]d[/Alpha]</p>",
+            subject="{Zeta} {Alpha} {Company}"),
+    rp_info(html="<p>{Q}{FIRST name}[Intro][b][/b]</p>", subject="{q} {Company}"),
+    rp_info(html="<p>{{lit}} {Company}</p>", subject="Hi {Company}} [x"),
+]
+
+
+def rowplan_cases(c: Cases) -> None:
+    for info in TP_INFOS:
+        for headers in (RP_HEADERS, RP_HEADERS + ["region", "zeta", "q", "b"]):
+            c.add("template_problems", {"info": info, "headers": headers},
+                  lambda info=info, headers=headers: [problem_record(p) for p in
+                                                       rowplan.template_problems(to_info(info), headers)])
+    for headers, infos in [
+        (RP_HEADERS + ["notes"], [rp_info(), rp_info()]),
+        (RP_HEADERS + ["notes", "region", "zeta", "x"], [rp_info(), rp_info(html="<p>[/Intro]</p>"),
+                                                         rp_info(subject="{Region}", html="[Zeta]q[/Zeta]")]),
+        (["firstname", "company", "intro"], [rp_info(html="")]),
+    ]:
+        c.add("unused_columns", {"headers": headers, "infos": infos},
+              lambda headers=headers, infos=infos: [problem_record(p) for p in
+                                                    rowplan.unused_columns(headers, [to_info(i) for i in infos])])
+
+    def names(calls):
+        taken: set[str] = set()
+        out = []
+        for pattern, values in calls:
+            name, warn = rowplan.make_file_name(pattern, values, taken)
+            out.append({"name": name, "warning": [] if warn is None else [problem_record(warn)]})
+        return {"results": out, "taken": sorted(taken)}
+
+    for calls in [
+        [["{Name}", {"name": 'a/b: "x"'}], ["{Name}", {"name": 'A/B: "X"'}], ["{Name}", {"name": "a/b: 'x'"}],
+         ["{Name}", {"name": 'a/b: "x"'}], ["{Name} (2)", {"name": "a_b_ _x_"}]],
+        [["{N}", {"n": "CON"}], ["{N}", {"n": "con.txt"}], ["{N}", {"n": "LPT9"}], ["{N}", {"n": "com10"}],
+         ["{N}", {"n": "  a.  "}], ["{N}", {"n": "x" * 300}], ["{N}", {"n": ""}], ["{N}", {"n": " . "}],
+         ["{N}", {"n": "\U0001F600" * 130}], ["{N}", {"n": "x" * 119 + "\U0001F600z"}],
+         ["{N}", {"n": "tab\there\x01\x1fend"}], ["{N} {M}", {"n": "Jos\u00e9", "m": "Zo\u00eb"}],
+         ["{N}", {"n": "JOS\u00c9 ZO\u00cb"}], ["Row 7", {}], ["{Missing}", {}], ["{N}", {"n": "a?*|<>b"}]],
+    ]:
+        c.add("make_file_names", {"calls": calls}, lambda calls=calls: names(calls))
+
+    c.add("leftover_markers", {"subject": "Subject", "html": "<p>{X} and [Intro]</p>", "sections": ["intro"]},
+          lambda: rowplan.leftover_markers("Subject", "<p>{X} and [Intro]</p>", {"intro"}))
+    c.add("leftover_markers", {"subject": "S {A}", "html": "<p>&#123;X&#125; {a} [Intro]x</p>", "sections": ["intro"]},
+          lambda: rowplan.leftover_markers("S {A}", "<p>&#123;X&#125; {a} [Intro]x</p>", {"intro"}))
+
+    scenarios = [
+        (rp_batch(), rp_row(), rp_info()),
+        (rp_batch(), rp_row(intro="Hi again {FirstName}"), rp_info()),
+        (rp_batch(), rp_row(intro="Re: [Intro] meeting"), rp_info()),
+        (rp_batch(), rp_row(intro="(none)"), rp_info()),
+        (rp_batch(), rp_row(cc="+ boss@us.com"), rp_info()),
+        (rp_batch(), rp_row(cc="(none)"), rp_info()),
+        (rp_batch(), rp_row(cc="x@us.com"), rp_info()),
+        (rp_batch(), rp_row(bcc="+ audit@us.com"), rp_info()),
+        (rp_batch(), rp_row(cc="+ boss@us.com", bcc="(none)"), rp_info()),
+        (rp_batch(), rp_row(to="(none)"), rp_info()),
+        (rp_batch(), rp_row(to=""), rp_info()),
+        (rp_batch(), rp_row(to=""), rp_info(to=["default@x.com"])),
+        (rp_batch(), rp_row(to="+ more@x.com"), rp_info(to=["default@x.com"])),
+        (rp_batch(), rp_row(attachments="+ extra.pdf"), rp_info()),
+        (rp_batch(), rp_row(attachments="extra.pdf"), rp_info()),
+        (rp_batch(), rp_row(attachments="(none)"), rp_info()),
+        (rp_batch(), rp_row(attachments="+ shared.pdf"), rp_info()),
+        (rp_batch(), rp_row(attachments="+ missing.pdf; Jos\u00e9 \U0001F600.pdf"), rp_info()),
+        (rp_batch(), rp_row(attachments="+ Jos\u00e9 \U0001F600.pdf"), rp_info()),
+        (rp_batch(attachments=["/wb/gone.pdf"]), rp_row(), rp_info()),
+        (rp_batch(), rp_row(subject="Hello {FirstName}\nagain"), rp_info()),
+        (rp_batch(), rp_row(firstname=""), rp_info()),
+        (rp_batch(blank_fields="allow"), rp_row(firstname=""), rp_info()),
+        (rp_batch(), rp_row(intro="About {Company}", company=""), rp_info()),
+        (rp_batch(), rp_row(intro="Hi {Nickname}"), rp_info()),
+        (rp_batch(file_name="{CC}"), rp_row(number=7), rp_info()),
+        (rp_batch(file_name="{CC}", blank_fields="allow"), rp_row(number=7, cc="(none)"), rp_info()),
+        (rp_batch(file_name="{Company} - {FirstName}"), rp_row(company="A/B"), rp_info()),
+        (rp_batch(), rp_row(firstname="#N/A", cell_errors={"firstname": "#N/A", "company": "#REF!"}), rp_info()),
+        (rp_batch(), rp_row(intro="just a note"), rp_info(html="<p>Hi {FirstName}</p>", subject="S {Company}")),
+        (rp_batch(), rp_row(intro="Hi {Nick-Name}"), rp_info()),
+        (rp_batch(font="Arial"), rp_row(), rp_info()),
+        (rp_batch(font="Arial"), rp_row(font="Georgia"), rp_info()),
+        (rp_batch(font="Arial"), rp_row(font="same as template"), rp_info()),
+        (rp_batch(), rp_row(font="Arial;color:red"), rp_info()),
+        (rp_batch(font="Arial"), rp_row(firstname="<span style='font-family:X'>"), rp_info()),
+        (rp_batch(), rp_row(cc="a@x.com; ; b@x.com", to="+"), rp_info()),
+        (rp_batch(), rp_row(subject="  "), rp_info(subject="Literal {{x}} for {Company}")),
+        (rp_batch(), rp_row(firstname="Jos\u00e9 \U0001F600", company="AT&T <b>"), rp_info()),
+        (rp_batch(), rp_row(), rp_info(html="<p>{To} {CC} {BCC}</p>", cc=())),
+        (rp_batch(), rp_row(intro="[b]x"), rp_info(html="<p>[Intro]a[/Intro] [b]</p>")),
+        (rp_batch(file_name=""), rp_row(number=9), rp_info()),
+    ]
+    for batch, row, info in scenarios:
+        c.add("plan_row", {"batch": batch, "row": row, "info": info, "taken": [], "batch_sections": [], "files": RP_FILES},
+              lambda b=batch, r=row, i=info: run_plan_row(b, r, i, [], []))
+    for taken, sections in [(["j@x.com"], []), (["J@X.COM", "j@x.com (2)"], []), ([], ["intro"])]:
+        batch, row, info = rp_batch(), rp_row(intro="Tailored"), rp_info(html="<p>Hi {FirstName}</p>", subject="S {Company}")
+        c.add("plan_row", {"batch": batch, "row": row, "info": info, "taken": taken, "batch_sections": sections,
+                                  "files": RP_FILES},
+              lambda b=batch, r=row, i=info, t=taken, s=sections: run_plan_row(b, r, i, t, s))
+
+
 def build_cases() -> list[dict]:
     c = Cases()
     model_cases(c)
@@ -271,6 +448,7 @@ def build_cases() -> list[dict]:
     merge_field_cases(c)
     merge_section_cases(c)
     font_cases(c)
+    rowplan_cases(c)
     return c.items
 
 
