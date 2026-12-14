@@ -1,0 +1,269 @@
+"""Per-unit progress of an index build, in `home/progress.db` (separate from record.db).
+
+A unit's stage moves listed -> downloaded -> indexed, or to failed after MAX_ATTEMPTS failures.
+"indexed" is written only after the Index commit (and shard flush) that stored the unit, so a
+crash in between leaves the unit "downloaded" and the indexer, finding it already stored,
+just marks it. Listing is recorded per (source, date range) in `listings`, so a resumed run
+doesn't list again what it has already listed. Each saved batch is logged in `batches` (for
+speed), each failure in `errors` (for status). Safe to use from two threads and two processes.
+"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Iterable, Sequence
+
+STAGES = ("listed", "downloaded", "indexed", "failed")
+MAX_ATTEMPTS = 3
+RATE_WINDOW = 600.0
+_ERRORS_SHOWN = 10
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS units(
+    source TEXT NOT NULL, unit_id TEXT NOT NULL, package_id TEXT NOT NULL, year INTEGER NOT NULL,
+    stage TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, updated REAL NOT NULL,
+    PRIMARY KEY(source, unit_id));
+CREATE INDEX IF NOT EXISTS units_work ON units(stage, year DESC, source, package_id, unit_id);
+CREATE TABLE IF NOT EXISTS listings(
+    source TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, listed_on TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS batches(ended REAL NOT NULL, units INTEGER NOT NULL, passages INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS errors(
+    at REAL NOT NULL, source TEXT NOT NULL, unit_id TEXT NOT NULL, message TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS errors_at ON errors(at);
+CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+@dataclass
+class Status:
+    """A snapshot of an index build, for `on_status` and `crecsearch status`.
+
+    `counts` maps "SOURCE 1990s" to units currently at each stage (listed, downloaded,
+    indexed, failed). `passages_done` counts every passage saved, over all runs. Speeds are
+    over the last 10 minutes (or since the run started, if sooner). `errors` holds the most
+    recent failures of units not yet indexed as (source, unit_id, message), newest first, one
+    per unit (a listing failure names its date range in place of a unit). `state` is
+    "running", "paused" (stopped on request; resume by running again) or "done".
+    """
+    counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    passages_done: int = 0
+    passages_per_sec: float = 0.0
+    units_per_sec: float = 0.0
+    started: float | None = None
+    errors: list[tuple[str, str, str]] = field(default_factory=list)
+    state: str = "running"
+
+    @property
+    def remaining(self) -> int:
+        """Units listed or downloaded but not yet indexed (failed units not counted)."""
+        return sum(c["listed"] + c["downloaded"] for c in self.counts.values())
+
+    @property
+    def eta_seconds(self) -> float | None:
+        """Estimated seconds to finish the units listed so far, at the current speed."""
+        if self.remaining == 0:
+            return 0.0
+        if self.units_per_sec <= 0:
+            return None
+        return self.remaining / self.units_per_sec
+
+
+class Progress:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self.conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False,
+                                    timeout=30)
+        self.conn.executescript(_SCHEMA)
+
+    def close(self) -> None:
+        with self._lock:
+            if self.conn is not None:
+                self.conn.close()
+                self.conn = None
+
+    def __enter__(self) -> "Progress":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def _write(self, fn):
+        """Run fn(conn) in one IMMEDIATE transaction."""
+        with self._lock:
+            c = self.conn
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                out = fn(c)
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+            return out
+
+    # ---- listing ---------------------------------------------------------------------
+    def is_listed(self, source: str, start: date, end: date, *, today: date | None = None) -> bool:
+        """True if a listing covering start..end finished on a day after `end` (so nothing
+        issued in the range can have been missed); the current year is always listed again."""
+        today = today or date.today()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT 1 FROM listings WHERE source=? AND start<=? AND end>=? AND listed_on>?",
+                (source, start.isoformat(), end.isoformat(), end.isoformat())).fetchone()
+        return row is not None and today > end
+
+    def add_listed(self, source: str, start: date, end: date,
+                   units: Iterable[tuple[str, str, int]], *, today: date | None = None) -> int:
+        """Record (unit_id, package_id, year) units as listed (known units keep their stage)
+        and the listing of start..end as complete, in one transaction; returns units new."""
+        today = today or date.today()
+        now = time.time()
+        rows = [(source, u, p, y, now) for u, p, y in units]
+
+        def fn(c):
+            before = c.total_changes
+            c.executemany("INSERT OR IGNORE INTO units(source, unit_id, package_id, year, stage, "
+                          "attempts, updated) VALUES (?,?,?,?,'listed',0,?)", rows)
+            new = c.total_changes - before
+            c.execute("INSERT INTO listings(source, start, end, listed_on) VALUES (?,?,?,?)",
+                      (source, start.isoformat(), end.isoformat(), today.isoformat()))
+            return new
+        return self._write(fn)
+
+    # ---- work queues -----------------------------------------------------------------
+    def pending(self, stage: str, sources: Sequence[str], year_from: int, year_to: int, *,
+                limit: int | None = None, exclude: set | frozenset = frozenset()
+                ) -> list[tuple[str, str, str, int]]:
+        """(source, unit_id, package_id, year) at `stage` with attempts left, newest year
+        first; keys in `exclude` (source, unit_id) are skipped."""
+        marks = ",".join("?" * len(sources))
+        sql = (f"SELECT source, unit_id, package_id, year FROM units WHERE stage=? AND attempts<? "
+               f"AND source IN ({marks}) AND year BETWEEN ? AND ? "
+               f"ORDER BY year DESC, source, package_id, unit_id")
+        params: list = [stage, MAX_ATTEMPTS, *sources, year_from, year_to]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit + len(exclude))
+        with self._lock:
+            rows = self.conn.execute(sql, params).fetchall()
+        out = [r for r in rows if (r[0], r[1]) not in exclude]
+        return out if limit is None else out[:limit]
+
+    def stage_of(self, source: str, unit_id: str) -> tuple[str, int] | None:
+        with self._lock:
+            row = self.conn.execute("SELECT stage, attempts FROM units WHERE source=? AND unit_id=?",
+                                    (source, unit_id)).fetchone()
+        return None if row is None else (row[0], row[1])
+
+    def failed(self, sources: Sequence[str], year_from: int, year_to: int
+               ) -> list[tuple[str, str, str, int]]:
+        marks = ",".join("?" * len(sources))
+        with self._lock:
+            return self.conn.execute(
+                f"SELECT source, unit_id, package_id, year FROM units WHERE stage='failed' "
+                f"AND source IN ({marks}) AND year BETWEEN ? AND ?",
+                [*sources, year_from, year_to]).fetchall()
+
+    def retry(self, keys: Iterable[tuple[str, str, str]]) -> None:
+        """Give units (source, unit_id, stage to return to) a fresh set of attempts."""
+        now = time.time()
+        rows = [(stage, now, s, u) for s, u, stage in keys]
+        self._write(lambda c: c.executemany(
+            "UPDATE units SET stage=?, attempts=0, updated=? WHERE source=? AND unit_id=?", rows))
+
+    # ---- stage changes ---------------------------------------------------------------
+    def mark_downloaded(self, source: str, unit_id: str) -> None:
+        self._write(lambda c: c.execute(
+            "UPDATE units SET stage='downloaded', updated=? WHERE source=? AND unit_id=?",
+            (time.time(), source, unit_id)))
+
+    def mark_indexed(self, keys: Sequence[tuple[str, str]], *, passages: int,
+                     now: float | None = None) -> None:
+        """Mark units indexed and log the saved batch, in one transaction. Call only after
+        the Index commit and shard flush that stored them."""
+        now = time.time() if now is None else now
+
+        def fn(c):
+            c.executemany("UPDATE units SET stage='indexed', last_error=NULL, updated=? "
+                          "WHERE source=? AND unit_id=?", [(now, s, u) for s, u in keys])
+            c.execute("INSERT INTO batches(ended, units, passages) VALUES (?,?,?)",
+                      (now, len(keys), passages))
+        self._write(fn)
+
+    def mark_failure(self, source: str, unit_id: str, error: str, *, back_to: str | None = None,
+                     now: float | None = None) -> str:
+        """Count a failed attempt (and log it); the unit becomes 'failed' at MAX_ATTEMPTS,
+        else stays at its stage (or moves `back_to`, e.g. 'listed' when its raw files are
+        unreadable). Returns the unit's stage."""
+        now = time.time() if now is None else now
+        error = (error or "error").strip()[:1000]
+
+        def fn(c):
+            row = c.execute("SELECT stage, attempts FROM units WHERE source=? AND unit_id=?",
+                            (source, unit_id)).fetchone()
+            if row is None:
+                raise KeyError(f"unit not in progress: {source} {unit_id}")
+            attempts = row[1] + 1
+            stage = "failed" if attempts >= MAX_ATTEMPTS else (back_to or row[0])
+            c.execute("UPDATE units SET stage=?, attempts=?, last_error=?, updated=? "
+                      "WHERE source=? AND unit_id=?", (stage, attempts, error, now, source, unit_id))
+            c.execute("INSERT INTO errors(at, source, unit_id, message) VALUES (?,?,?,?)",
+                      (now, source, unit_id, error))
+            return stage
+        return self._write(fn)
+
+    def log_error(self, source: str, what: str, error: str, *, now: float | None = None) -> None:
+        """Log a failure that isn't one unit's (e.g. a listing)."""
+        now = time.time() if now is None else now
+        self._write(lambda c: c.execute("INSERT INTO errors(at, source, unit_id, message) VALUES (?,?,?,?)",
+                                        (now, source, what, (error or "error")[:1000])))
+
+    def set_started(self, when: float) -> None:
+        self._write(lambda c: c.execute(
+            "INSERT INTO meta(name, value) VALUES ('run_started', ?) "
+            "ON CONFLICT(name) DO UPDATE SET value=excluded.value", (repr(float(when)),)))
+
+    # ---- reading ---------------------------------------------------------------------
+    def counts(self) -> dict[str, dict[str, int]]:
+        """Units at each stage, keyed "SOURCE 1990s" (sources A-Z, newest decade first)."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT source, (year / 10) * 10 AS decade, stage, count(*) FROM units "
+                "GROUP BY source, decade, stage ORDER BY source, decade DESC").fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for source, decade, stage, n in rows:
+            out.setdefault(f"{source} {decade}s", {s: 0 for s in STAGES})[stage] = n
+        return out
+
+    def status(self, *, now: float | None = None, state: str = "running") -> Status:
+        now = time.time() if now is None else now
+        with self._lock:
+            c = self.conn
+            started = c.execute("SELECT value FROM meta WHERE name='run_started'").fetchone()
+            started = float(started[0]) if started else None
+            done = c.execute("SELECT coalesce(sum(passages), 0) FROM batches").fetchone()[0]
+            since = now - RATE_WINDOW if started is None else max(now - RATE_WINDOW, started)
+            units, passages = c.execute(
+                "SELECT coalesce(sum(units), 0), coalesce(sum(passages), 0) FROM batches "
+                "WHERE ended > ? AND ended <= ?", (since, now)).fetchone()
+            errors, seen = [], set()
+            for source, unit_id, message in c.execute(
+                    "SELECT e.source, e.unit_id, e.message FROM errors e LEFT JOIN units u "
+                    "ON u.source = e.source AND u.unit_id = e.unit_id "
+                    "WHERE u.stage IS NULL OR u.stage != 'indexed' ORDER BY e.at DESC, e.rowid DESC"):
+                if (source, unit_id) in seen:
+                    continue
+                seen.add((source, unit_id))
+                errors.append((source, unit_id, message))
+                if len(errors) == _ERRORS_SHOWN:
+                    break
+        elapsed = now - since
+        return Status(counts=self.counts(), passages_done=done,
+                      passages_per_sec=passages / elapsed if elapsed > 0 else 0.0,
+                      units_per_sec=units / elapsed if elapsed > 0 else 0.0,
+                      started=started, errors=errors, state=state)

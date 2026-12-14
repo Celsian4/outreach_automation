@@ -1,0 +1,472 @@
+from __future__ import annotations
+
+import random
+import signal
+import sqlite3
+import threading
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from crecsearch import index as index_mod
+from crecsearch import indexer
+from crecsearch.index import Index
+from crecsearch.indexer import Status, run
+from crecsearch.progress import Progress
+from tests.crecsearch import corpus
+from tests.crecsearch.fakes import FakeEmbedder
+
+SOURCES = ["FAKEA", "FAKEB"]
+N_UNITS = len(corpus.all_units())
+
+
+class Crash(BaseException):
+    """Stands in for a kill: not an Exception, so nothing in the indexer catches it."""
+
+
+def configure(home: Path, **settings) -> None:
+    with Index(home) as ix:
+        for k, v in settings.items():
+            ix.config.set(k, v)
+
+
+def build(home: Path, crash_after: int | None = None, *, monkeypatch=None, transport=None,
+          registry=None, stop=None, only=None, on_status=None, clock=None, batch_passages=7,
+          sources=SOURCES) -> Status | None:
+    """One run over the corpus. With crash_after, a Crash is raised at that numbered call into
+    the transport, Index.add, shard saves and commits, raw-file renames and progress marks
+    (counted before and after each call); returns None when it crashed."""
+    configure(home, batch_passages=batch_passages)
+    t = transport if transport is not None else corpus.transport()
+    kw = dict(sources=sources, start=corpus.START, end=corpus.END, stop=stop or threading.Event(),
+              registry=registry or corpus.registry(), on_status=on_status, only=only)
+    if clock is not None:
+        kw["clock"] = clock
+    if crash_after is None:
+        return run(home, corpus.client(t), FakeEmbedder(8), **kw)
+    lock = threading.Lock()
+    count = [0]
+
+    def hit():
+        with lock:
+            count[0] += 1
+            if count[0] == crash_after:
+                raise Crash(f"crash at call {crash_after}")
+
+    def wrap(fn):
+        def wrapped(*a, **k):
+            hit()
+            out = fn(*a, **k)
+            hit()
+            return out
+        return wrapped
+
+    with monkeypatch.context() as m:
+        m.setattr(Index, "add", wrap(Index.add))
+        m.setattr(Index, "_commit_shard", wrap(Index._commit_shard))
+        m.setattr(index_mod, "_atomic_save", wrap(index_mod._atomic_save))
+        m.setattr(Progress, "mark_downloaded", wrap(Progress.mark_downloaded))
+        m.setattr(Progress, "mark_indexed", wrap(Progress.mark_indexed))
+        m.setattr(indexer, "_replace", wrap(indexer._replace))
+        try:
+            run(home, corpus.client(wrap(t)), FakeEmbedder(8), **kw)
+        except Crash:
+            return None
+    raise AssertionError(f"no crash: the run made fewer than {crash_after} counted calls")
+
+
+def snapshot(home: Path) -> dict:
+    """Everything a search can see, keyed by stable ids (rowids and timing columns left out)."""
+    conn = sqlite3.connect(home / "record.db")
+    try:
+        conn.execute("INSERT INTO passages_fts(passages_fts) VALUES('integrity-check')")
+        out = {
+            "units": sorted(conn.execute(
+                "SELECT source, unit_id, package_id, date, year, edition, volume, title, page_first, "
+                "page_last FROM units")),
+            "debates": sorted(conn.execute(
+                "SELECT d.debate_id, d.unit_id, d.heading, d.ordinal, u.unit_id "
+                "FROM debates d JOIN units u ON u.id = d.unit")),
+            "passages": sorted(conn.execute(
+                "SELECT p.passage_id, p.debate_id, p.ordinal, p.text, p.citation, p.page_start, "
+                "p.page_end, p.year, d.debate_id FROM passages p JOIN debates d ON d.id = p.debate")),
+            "fts_rows": conn.execute("SELECT count(*) FROM passages_fts").fetchone()[0],
+            "fts_match": {w: sorted(r[0] for r in conn.execute(
+                "SELECT p.passage_id FROM passages_fts JOIN passages p ON p.id = passages_fts.rowid "
+                "WHERE passages_fts MATCH ?", (w,))) for w in ("tariff", "silver", "navy")},
+            "pending": conn.execute("SELECT count(*) FROM pending_vectors").fetchone()[0],
+        }
+        pid = dict(conn.execute("SELECT id, passage_id FROM passages"))
+        shards = {}
+        for source, year, rows, gen in conn.execute("SELECT source, year, rows, gen FROM shards"):
+            mat = np.load(home / "vectors" / source / f"{year}.npy")
+            ids = np.load(home / "vectors" / source / f"{year}.ids.npy")
+            assert len(mat) == len(ids) == rows and gen % 2 == 0
+            assert len(set(ids.tolist())) == rows  # no passage twice
+            shards[(source, year)] = sorted((pid[i], mat[k].tobytes()) for k, i in enumerate(ids.tolist()))
+        out["shards"] = shards
+    finally:
+        conn.close()
+    out["vector_tmp"] = list((home / "vectors").rglob("*.tmp"))  # none left behind
+    return out
+
+
+def stages(home: Path) -> dict[str, int]:
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        return dict(conn.execute("SELECT stage, count(*) FROM units GROUP BY stage"))
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def full(tmp_path_factory):
+    home = tmp_path_factory.mktemp("full")
+    status = build(home)
+    return home, snapshot(home), status
+
+
+def test_uninterrupted_build_indexes_the_whole_corpus(full):
+    home, snap, status = full
+    assert len(snap["units"]) == N_UNITS
+    assert set(snap["shards"]) == {("FAKEA", 2019), ("FAKEA", 2020), ("FAKEA", 2021),
+                                   ("FAKEB", 2020), ("FAKEB", 2021)}
+    assert sum(len(v) for v in snap["shards"].values()) == len(snap["passages"]) == snap["fts_rows"]
+    assert snap["pending"] == 0
+    assert stages(home) == {"indexed": N_UNITS}
+    assert status.state == "done"
+    assert status.counts["FAKEA 2010s"]["indexed"] == 4
+    assert status.counts["FAKEA 2020s"]["indexed"] == 8
+    assert status.counts["FAKEB 2020s"]["indexed"] == 4
+    assert status.passages_done == len(snap["passages"])
+    # raw kept compressed by default
+    assert (home / "raw" / "FAKEA" / "FAKEA-2019-01" / "FAKEA-2019-01-g1.json.gz").is_file()
+    assert (home / "raw" / "FAKEA" / "FAKEA-2019-01" / "FAKEA-2019-01-g1.htm.gz").is_file()
+
+
+def test_interrupt_anywhere_then_resume_equals_uninterrupted(tmp_path, full, monkeypatch):  # Review Focus 3
+    _, want, _ = full
+    for seed in range(20):
+        home = tmp_path / f"b{seed}"
+        assert build(home, crash_after=random.Random(seed).randint(1, 200), monkeypatch=monkeypatch) is None
+        build(home)  # resume
+        assert snapshot(home) == want, f"seed {seed}"
+        assert stages(home) == {"indexed": N_UNITS}
+
+
+def test_crash_between_index_commit_and_progress_mark_does_not_duplicate(tmp_path, full, monkeypatch):
+    _, want, _ = full
+    home = tmp_path / "h"
+
+    def boom(self, *a, **k):
+        raise Crash("killed after the index commit, before the progress mark")
+    with monkeypatch.context() as m:
+        m.setattr(Progress, "mark_indexed", boom)
+        with pytest.raises(Crash):
+            build(home)
+    with Index(home) as ix:
+        assert ix.conn.execute("SELECT count(*) FROM units").fetchone()[0] > 0
+    assert "indexed" not in stages(home)
+    build(home)
+    assert snapshot(home) == want
+
+
+def test_finished_run_resumes_without_requests(tmp_path, full):
+    home = tmp_path / "h"
+    build(home)
+    t = corpus.transport()
+    status = build(home, transport=t)
+    assert t.calls == []
+    assert status.state == "done" and snapshot(home) == full[1]
+
+
+def test_stop_event_finishes_current_batch_and_saves(tmp_path, full, monkeypatch):
+    home = tmp_path / "h"
+    stop = threading.Event()
+    added = []
+    real_add = Index.add
+
+    def add(self, unit, dps, vecs):
+        real_add(self, unit, dps, vecs)
+        added.append(unit.unit_id)
+        if len(added) == 3:
+            stop.set()
+    with monkeypatch.context() as m:
+        m.setattr(Index, "add", add)
+        m.setattr(indexer, "EMBED_GROUP", 1)  # one unit per embedding call
+        status = build(home, stop=stop, batch_passages=1000)
+    assert status.state == "paused"
+    assert 3 <= len(added) < N_UNITS
+    # everything embedded was saved: flushed to shards and marked indexed
+    with Index(home) as ix:
+        assert ix.conn.execute("SELECT count(*) FROM pending_vectors").fetchone()[0] == 0
+        stored = {r[0] for r in ix.conn.execute("SELECT unit_id FROM units")}
+        shard_rows = ix.conn.execute("SELECT coalesce(sum(rows), 0) FROM shards").fetchone()[0]
+        assert shard_rows == ix.conn.execute("SELECT count(*) FROM passages").fetchone()[0]
+    assert stored == set(added)
+    assert stages(home)["indexed"] == len(added)
+    build(home)
+    assert snapshot(home) == full[1]
+
+
+def test_pause_file_stops_the_run_and_is_cleared_at_start(tmp_path, full, monkeypatch):
+    home = tmp_path / "h"
+    home.mkdir()
+    (home / "PAUSE").write_text("")  # stale from an earlier pause: removed when a run starts
+    real_add = Index.add
+    calls = []
+
+    def add(self, unit, dps, vecs):
+        real_add(self, unit, dps, vecs)
+        calls.append(unit.unit_id)
+        if len(calls) == 2:
+            (home / "PAUSE").write_text("")
+    with monkeypatch.context() as m:
+        m.setattr(Index, "add", add)
+        m.setattr(indexer, "EMBED_GROUP", 1)
+        status = build(home)
+    assert status.state == "paused" and 2 <= len(calls) < N_UNITS
+    assert stages(home)["indexed"] == len(calls)
+    build(home)
+    assert not (home / "PAUSE").exists()
+    assert snapshot(home) == full[1]
+
+
+def test_sigint_once_sets_stop_twice_exits():
+    stop = threading.Event()
+    handler = indexer.sigint_handler(stop)
+    handler(signal.SIGINT, None)
+    assert stop.is_set()
+    with pytest.raises(KeyboardInterrupt):
+        handler(signal.SIGINT, None)
+
+
+def test_run_installs_and_restores_sigint_handler(tmp_path):
+    before = signal.getsignal(signal.SIGINT)
+    seen = []
+    build(tmp_path / "h", on_status=lambda s: seen.append(signal.getsignal(signal.SIGINT)))
+    assert seen and all(h is not before for h in seen)
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def _record_flushes(monkeypatch, home):
+    """Each flush: (passages added since the last flush, units then marked indexed before it)."""
+    log, since = [], [0]
+    real_add, real_flush = Index.add, Index.flush_shards
+
+    def add(self, unit, dps, vecs):
+        real_add(self, unit, dps, vecs)
+        since[0] += len(vecs)
+
+    def flush(self):
+        conn = sqlite3.connect(home / "progress.db")
+        unmarked = conn.execute("SELECT count(*) FROM units WHERE stage != 'indexed'").fetchone()[0]
+        conn.close()
+        log.append((since[0], unmarked))
+        since[0] = 0
+        return real_flush(self)
+    monkeypatch.setattr(Index, "add", add)
+    monkeypatch.setattr(Index, "flush_shards", flush)
+    return log
+
+
+def test_batch_commits_every_n_passages(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    log = _record_flushes(monkeypatch, home)
+    build(home, batch_passages=5, clock=Clock())
+    assert len(log) >= 4
+    assert all(n >= 5 for n, _ in log[:-1])        # never before 5 passages
+    assert all(n < 5 + 9 for n, _ in log[:-1])       # and as soon as a unit takes it past 5
+    total = sum(n for n, _ in log)
+    with Index(home) as ix:
+        assert total == ix.conn.execute("SELECT count(*) FROM passages").fetchone()[0]
+
+
+def test_batch_commits_every_t_seconds(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    clock = Clock()
+    log = _record_flushes(monkeypatch, home)
+    real_add = Index.add
+    adds = []
+
+    def add(self, unit, dps, vecs):
+        real_add(self, unit, dps, vecs)
+        adds.append(unit.unit_id)
+        clock.now += 25.0  # each unit "takes" 25 s; batch_seconds defaults to 60
+    monkeypatch.setattr(Index, "add", add)
+    monkeypatch.setattr(indexer, "EMBED_GROUP", 1)  # one unit per embedding call
+    build(home, batch_passages=100000, clock=clock)
+    # first unit at t=25 opens the batch; t>=25+60 is reached on the 4th unit
+    assert len(log) >= N_UNITS // 4
+    assert len(adds) == N_UNITS
+
+
+def test_progress_marked_only_after_flush(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    order = []
+    real_flush, real_mark = Index.flush_shards, Progress.mark_indexed
+
+    def flush(self):
+        order.append("flush")
+        return real_flush(self)
+
+    def mark(self, *a, **k):
+        order.append("mark")
+        return real_mark(self, *a, **k)
+    monkeypatch.setattr(Index, "flush_shards", flush)
+    monkeypatch.setattr(Progress, "mark_indexed", mark)
+    build(home)
+    assert order and order[0] == "flush"
+    for i, step in enumerate(order):
+        if step == "mark" and order[i - 1] != "mark":
+            assert order[i - 1] == "flush"
+
+
+def test_failed_unit_retried_then_marked_failed_run_continues(tmp_path, full):
+    home = tmp_path / "h"
+    bad_dl, bad_parse = "FAKEA-2021-01-g1", "FAKEB-2020-01-g2"
+    t = corpus.transport(missing_summaries=(bad_dl,))
+    status = build(home, transport=t, registry=corpus.registry(FAKEB=(bad_parse,)))
+    summary_calls = [c for c in t.calls if c[0].endswith(f"/granules/{bad_dl}/summary")]
+    assert len(summary_calls) == 3
+    conn = sqlite3.connect(home / "progress.db")
+    rows = dict(((r[0]), r[1:]) for r in conn.execute(
+        "SELECT unit_id, stage, attempts, last_error FROM units WHERE stage='failed'"))
+    conn.close()
+    assert set(rows) == {bad_dl, bad_parse}
+    assert rows[bad_dl][:2] == ("failed", 3) and "404" in rows[bad_dl][2]
+    assert rows[bad_parse][:2] == ("failed", 3) and "cannot parse" in rows[bad_parse][2]
+    assert stages(home) == {"indexed": N_UNITS - 2, "failed": 2}
+    assert status.state == "done"
+    assert status.counts["FAKEA 2020s"]["failed"] == 1
+    assert {(s, u) for s, u, _ in status.errors} == {("FAKEA", bad_dl), ("FAKEB", bad_parse)}
+    # the next run gives failed units a fresh chance; fixed now, they index
+    build(home)
+    assert stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]
+
+
+def test_download_only_then_embed_only(tmp_path, full):
+    home = tmp_path / "h"
+    status = build(home, only="download")
+    assert stages(home) == {"downloaded": N_UNITS}
+    with Index(home) as ix:
+        assert ix.conn.execute("SELECT count(*) FROM passages").fetchone()[0] == 0
+    assert status.counts["FAKEA 2020s"]["downloaded"] == 8
+
+    def offline(url, params, headers=None):
+        raise AssertionError("embed-only must not touch the network")
+    build(home, only="embed", transport=offline)
+    assert stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]
+
+
+def test_download_only_does_not_hold_the_index_lock(tmp_path):
+    home = tmp_path / "h"
+    configure(home)
+    seen = []
+
+    def on_status(s):
+        try:
+            Index(home).close()
+            seen.append("free")
+        except index_mod.IndexBusy:
+            seen.append("busy")
+    build(home, only="download", on_status=on_status)
+    assert seen and set(seen) == {"free"}
+
+
+def test_keep_raw_off_keeps_nothing_on_disk(tmp_path, full):
+    home = tmp_path / "h"
+    configure(home, keep_raw=0)
+    build(home)
+    assert not list((home / "raw").rglob("*.gz")) if (home / "raw").exists() else True
+    assert stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]
+    with pytest.raises(ValueError, match="keep_raw"):
+        build(home, only="download")
+
+
+def test_newest_year_first(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    years, fetched = [], []
+    real_add = Index.add
+
+    def add(self, unit, dps, vecs):
+        years.append(unit.date.year)
+        real_add(self, unit, dps, vecs)
+    monkeypatch.setattr(Index, "add", add)
+    t = corpus.transport()
+
+    def spy(url, params, headers=None):
+        if "/content/" in url:
+            fetched.append(int(url.rsplit("/", 1)[1].split("-")[1]))
+        return t(url, params, headers)
+    build(home, transport=spy)
+    assert years == sorted(years, reverse=True) and len(years) == N_UNITS
+    assert fetched == sorted(fetched, reverse=True)
+    assert years[0] == 2021 and years[-1] == 2019
+
+
+def test_unknown_source_is_an_error_before_any_work(tmp_path):
+    with pytest.raises(KeyError, match="NOPE"):
+        build(tmp_path / "h", sources=["NOPE"])
+
+
+def test_status_reports_rate_and_recent_errors(tmp_path):
+    home = tmp_path / "h"
+    p = Progress(home / "progress.db")
+    try:
+        p.add_listed("S", date(1990, 1, 1), date(1990, 12, 31),
+                     [("u1", "pkg", 1990), ("u2", "pkg", 1990), ("u3", "pkg", 1875)], today=date(2026, 1, 1))
+        p.mark_downloaded("S", "u1")
+        p.mark_indexed([("S", "u1")], passages=120, now=1000.0)
+        p.mark_failure("S", "u2", "boom", now=1001.0)
+        p.set_started(900.0)
+        s = p.status(now=1100.0)
+        assert s.counts == {"S 1870s": {"listed": 1, "downloaded": 0, "indexed": 0, "failed": 0},
+                            "S 1990s": {"listed": 1, "downloaded": 0, "indexed": 1, "failed": 0}}
+        assert s.passages_done == 120
+        assert s.passages_per_sec == pytest.approx(120 / 200)  # run is 200 s old (< 10 min)
+        assert s.started == 900.0
+        assert s.errors == [("S", "u2", "boom")]
+        later = p.status(now=900.0 + 3600)
+        assert later.passages_per_sec == 0.0  # the batch is older than the 10-minute window
+        assert p.is_listed("S", date(1990, 1, 1), date(1990, 12, 31), today=date(2026, 1, 1))
+        assert p.is_listed("S", date(1990, 3, 1), date(1990, 6, 30), today=date(2026, 1, 1))
+        assert not p.is_listed("S", date(1991, 1, 1), date(1991, 12, 31), today=date(2026, 1, 1))
+    finally:
+        p.close()
+
+
+def test_current_year_is_listed_again(tmp_path):
+    p = Progress(tmp_path / "progress.db")
+    try:
+        p.add_listed("S", date(2026, 1, 1), date(2026, 12, 31), [], today=date(2026, 6, 1))
+        assert not p.is_listed("S", date(2026, 1, 1), date(2026, 12, 31), today=date(2026, 6, 2))
+    finally:
+        p.close()
+
+
+def test_many_failures_in_a_row_stop_the_run_after_saving(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    monkeypatch.setattr(indexer, "EMBED_FAIL_LIMIT", 4)
+    good = {g for s, p, g, y in corpus.all_units() if y == 2021}
+    broken = {s: tuple(g for s2, p, g, y in corpus.all_units() if s2 == s and g not in good)
+              for s in corpus.YEARS}
+    with pytest.raises(RuntimeError, match="in a row"):
+        build(home, registry=corpus.registry(**broken), batch_passages=100000)
+    # the 2021 units embedded before the failures began were saved, not left for next time
+    with Index(home) as ix:
+        assert ix.conn.execute("SELECT count(*) FROM pending_vectors").fetchone()[0] == 0
+    assert stages(home)["indexed"] == len(good)

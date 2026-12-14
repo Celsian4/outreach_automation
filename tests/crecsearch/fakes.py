@@ -1,8 +1,12 @@
 """Test doubles for crecsearch: no network, no model."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from urllib.parse import urlparse
+
+import numpy as np
 
 from crecsearch.govinfo import Response
 
@@ -52,3 +56,32 @@ class FakeClock:
     def sleep(self, s: float) -> None:
         self.sleeps.append(s)
         self.now += s
+
+
+class FakeEmbedder:
+    """Deterministic stand-in for embed.Embedder: each word maps to a fixed random vector
+    (seeded by a hash of the word); a text is the normalised sum, so texts sharing words are near."""
+
+    def __init__(self, dims: int = 8):
+        self.dims = dims
+        self.calls: list[list[str]] = []
+
+    def _word(self, word: str) -> np.ndarray:
+        seed = int.from_bytes(hashlib.blake2b(word.encode(), digest_size=8).digest(), "little")
+        return np.random.default_rng(seed).standard_normal(self.dims)
+
+    def _one(self, text: str) -> np.ndarray:
+        v = np.zeros(self.dims)
+        for word in re.findall(r"\w+", text.lower()):
+            v += self._word(word)
+        n = np.linalg.norm(v)
+        return (v / n if n else v).astype(np.float32)
+
+    def documents(self, texts: list[str]) -> np.ndarray:
+        self.calls.append(list(texts))
+        if not texts:
+            return np.zeros((0, self.dims), dtype=np.float32)
+        return np.stack([self._one(t) for t in texts])
+
+    def query(self, text: str) -> np.ndarray:
+        return self._one(text)

@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+import textwrap
+import types
+
+import numpy as np
+import pytest
+
+from crecsearch import embed
+from crecsearch.embed import Embedder, quantize
+from tests.crecsearch.fakes import FakeEmbedder
+
+
+def test_quantize_round_trip_cosine_close():
+    rng = np.random.default_rng(0)
+    v = rng.standard_normal((50, 256)).astype(np.float32)
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    q = quantize(v)
+    assert q.dtype == np.int8 and q.shape == v.shape
+    back = q.astype(np.float32) / 127
+    cos = (v * back).sum(1) / (np.linalg.norm(v, axis=1) * np.linalg.norm(back, axis=1))
+    assert cos.min() > 0.99
+
+
+def test_quantize_rounds_and_clips():
+    q = quantize(np.array([[0.5, -0.5, 1.2, -3.0, 0.004, 1.0]], dtype=np.float32))
+    assert q.tolist() == [[64, -64, 127, -127, 1, 127]]
+
+
+def test_embedder_import_is_lazy(tmp_path):
+    # A stand-in sentence_transformers/torch that records being imported.
+    for mod in ("sentence_transformers", "torch"):
+        (tmp_path / f"{mod}.py").write_text(f"import builtins\nbuiltins._imported_{mod} = True\n")
+    code = textwrap.dedent(f"""
+        import builtins, sys
+        sys.path.insert(0, {str(tmp_path)!r})
+        import crecsearch.indexer, crecsearch.embed, crecsearch.progress
+        print(hasattr(builtins, "_imported_sentence_transformers"), hasattr(builtins, "_imported_torch"),
+              "torch" in sys.modules, "sentence_transformers" in sys.modules)
+    """)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                         cwd=str(__import__("pathlib").Path(__file__).resolve().parents[2]))
+    assert out.stdout.split() == ["False", "False", "False", "False"]
+
+
+class _Model:
+    """A stand-in SentenceTransformer recording how it is called."""
+
+    instances: list["_Model"] = []
+
+    def __init__(self, model_id, device=None, truncate_dim=None):
+        self.args = (model_id, device, truncate_dim)
+        self.calls: list[tuple] = []
+        _Model.instances.append(self)
+
+    def _vecs(self, texts):
+        rng = np.random.default_rng(len(texts))
+        return rng.standard_normal((len(texts), self.args[2])) * 3  # not normalised
+
+    def encode_query(self, texts, **kw):
+        self.calls.append(("encode_query", list(texts) if isinstance(texts, list) else texts, kw))
+        return self._vecs(texts if isinstance(texts, list) else [texts])
+
+    def encode_document(self, texts, **kw):
+        self.calls.append(("encode_document", list(texts), kw))
+        return self._vecs(texts)
+
+
+class _OldModel(_Model):
+    encode_query = None
+    encode_document = None
+
+    def encode(self, texts, prompt_name=None, **kw):
+        self.calls.append(("encode", list(texts), prompt_name))
+        return self._vecs(texts)
+
+
+def _fake_st(monkeypatch, cls):
+    mod = types.ModuleType("sentence_transformers")
+    mod.SentenceTransformer = cls
+    monkeypatch.setitem(sys.modules, "sentence_transformers", mod)
+    _Model.instances.clear()
+
+
+def test_embedder_uses_document_and_query_prompts_and_normalises(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    e = Embedder("some/model", 8, device="cpu")
+    m = _Model.instances[0]
+    assert m.args == ("some/model", "cpu", 8)
+    d = e.documents(["one", "two", "three"])
+    assert d.dtype == np.float32 and d.shape == (3, 8)
+    assert np.allclose(np.linalg.norm(d, axis=1), 1.0, atol=1e-5)
+    q = e.query("a question")
+    assert q.dtype == np.float32 and q.shape == (8,)
+    assert np.isclose(np.linalg.norm(q), 1.0, atol=1e-5)
+    assert [c[0] for c in m.calls] == ["encode_document", "encode_query"]
+    assert e.documents([]).shape == (0, 8)
+
+
+def test_embedder_falls_back_to_prompt_names(monkeypatch):
+    _fake_st(monkeypatch, _OldModel)
+    e = Embedder("old/model", 8)
+    e.documents(["x"])
+    e.query("y")
+    m = _Model.instances[0]
+    assert [(c[0], c[2]) for c in m.calls] == [("encode", "document"), ("encode", "query")]
+
+
+def test_embedder_truncates_wider_output(monkeypatch):
+    class Wide(_Model):
+        def _vecs(self, texts):
+            return np.ones((len(texts), 16))
+    _fake_st(monkeypatch, Wide)
+    v = Embedder("m", 8).documents(["x"])
+    assert v.shape == (1, 8) and np.isclose(np.linalg.norm(v[0]), 1.0)
+
+
+def test_fake_embedder_similar_texts_are_near():
+    e = FakeEmbedder(64)
+    a, b, c = e.documents(["silver coinage and the gold standard",
+                           "the gold standard and silver coinage debate",
+                           "lighthouse on the harbor river bridge"])
+    assert e.documents(["silver coinage"]).dtype == np.float32
+    assert np.isclose(np.linalg.norm(a), 1.0)
+    assert a @ b > 0.8 and a @ b > a @ c + 0.3
+    assert np.array_equal(FakeEmbedder(64).query("x y"), FakeEmbedder(64).query("x y"))
+
+
+@pytest.mark.skipif(importlib.util.find_spec("sentence_transformers") is None,
+                    reason="sentence_transformers not installed (runs on the Mac)")
+def test_real_model_query_nearer_its_document():  # pragma: no cover - needs the model
+    from crecsearch.config import DEFAULTS
+    e = Embedder(DEFAULTS["model"], int(DEFAULTS["dims"]))
+    docs = e.documents(["The Senate debated the tariff on imported wool.",
+                        "A bill to build a lighthouse at the mouth of the river."])
+    q = e.query("wool tariff")
+    assert docs.shape == (2, int(DEFAULTS["dims"]))
+    assert q @ docs[0] > q @ docs[1]
+
+
+def test_embed_module_exposes_no_model_at_import():
+    assert not hasattr(embed, "SentenceTransformer")
