@@ -680,3 +680,50 @@ def test_rewrite_of_mismatched_shard_names_a_usable_recovery(tmp_path):
     msg = str(excinfo.value)
     assert 'crecsearch index --rebuild' in msg and str(home / "vectors" / "MIX" / "2016") in msg
     assert "remove the source" not in msg
+
+
+def _plans(conn, run):
+    """EXPLAIN QUERY PLAN details of every SELECT that `run()` sends to `conn`."""
+    sqls: list[str] = []
+    conn.set_trace_callback(sqls.append)
+    try:
+        run()
+    finally:
+        conn.set_trace_callback(None)
+    plans = []
+    for sql in sqls:
+        if sql.lstrip().upper().startswith("SELECT"):
+            plans.append(" | ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql)))
+    return plans
+
+
+def test_debate_totals_counts_passages_in_one_indexed_query(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["a", "b", "c"], ["d"], [])
+    ix.add(u, dps, f.vectors_for(dps))
+    u2, dps2 = f.unit_with(f.unit("U2"), ["e", "f"])
+    ix.add(u2, dps2, f.vectors_for(dps2), )
+    assert ix.debate_totals(["U1-d0", "U1-d1", "U2-d0", "U1-d2", "nope"]) == {
+        "U1-d0": 3, "U1-d1": 1, "U2-d0": 2}
+    assert ix.debate_totals([]) == {}
+    plans = _plans(ix.conn, lambda: ix.debate_totals([f"U1-d{i}" for i in range(3)] + ["U2-d0"]))
+    assert len(plans) == 1
+    assert "SCAN p" not in plans[0] and "SCAN passages" not in plans[0]
+    assert "passages_debate" in plans[0]
+    many = [f"X{i}" for i in range(1200)] + ["U2-d0"]
+    assert ix.debate_totals(many) == {"U2-d0": 2}
+
+
+def test_passage_rowids_uses_an_index(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["a", "b", "c"])
+    ix.add(u, dps, f.vectors_for(dps))
+    ids = ix.passage_rowids("U1-d0")
+    assert [p.passage_id for p in ix.passages(ids)] == ["U1-d0-p0", "U1-d0-p1", "U1-d0-p2"]
+    plans = _plans(ix.conn, lambda: ix.passage_rowids("U1-d0"))
+    assert plans and all("SCAN p" not in p and "SCAN passages" not in p for p in plans)
+
+
+def test_fts_equal_scores_order_by_rowid(ix):
+    add(ix, f.unit("U1"), ["same wool text"] * 5)
+    hits = ix.fts(["wool"], ALL, 10)
+    assert [h[0] for h in hits] == sorted(h[0] for h in hits)
+    assert ix.fts(["wool"], ALL, 2) == hits[:2]

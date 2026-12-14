@@ -45,7 +45,8 @@ def ids(result: SearchResult) -> list[str]:
 
 def test_focused_debate_beats_single_strong_mention(tmp_path, emb):
     topic = "tariff duties on imported wool"
-    a = [f"{topic} {filler('a', i, 6)}" for i in range(6)] + [filler("ax", i) for i in range(2)]
+    # A's on-topic passages share most words with the query, so their meaning scores clear 60% of the best
+    a = [f"{topic} {filler('a', i, 1)}" for i in range(6)] + [filler("ax", i) for i in range(2)]
     b = [f"{topic} {topic} wool tariff"] + [filler("b", i) for i in range(19)]
     ix = build(tmp_path / "h", [(f.unit("A"), [a]), (f.unit("B"), [b])], emb)
     try:
@@ -172,8 +173,12 @@ def test_results_and_candidates_limits(tmp_path, emb):
         assert len(res.debates) == 4
         scores = [h.score for h in res.debates]
         assert scores == sorted(scores, reverse=True)
-        res = search(ix, emb, "wool tariff", filters=ALL, settings=SearchSettings(70, 3, 25, 50, 0))
+        # threshold 100: only rows tying the best meaning score extend the meaning ranking
+        res = search(ix, emb, "wool tariff", filters=ALL, settings=SearchSettings(70, 3, 25, 50, 100))
         assert 1 <= len(res.debates) <= 6  # at most 3 from each side
+        # threshold 0: every positive meaning row matches, so every debate is ranked
+        res = search(ix, emb, "wool tariff", filters=ALL, settings=SearchSettings(70, 3, 25, 50, 0))
+        assert len(res.debates) == 10
     finally:
         ix.close()
 
@@ -190,10 +195,40 @@ def test_query_syntax_is_plain_words(tmp_path, emb, query):
 
 
 def test_query_words():
+    # FTS operators, stopwords (any case) and one-character tokens are dropped
     assert search_mod.query_words('NEAR(x y) AND "wool" OR not § 1983 42 U.S.C. 🙂') == [
-        "x", "y", "wool", "not", "1983", "42", "U", "S", "C"]
+        "wool", "1983", "42"]
+    assert search_mod.query_words("Debates on the tariff of 1890 in The Senate") == [
+        "Debates", "tariff", "1890", "Senate"]
     assert search_mod.query_words("🙂 * (") == []
+    assert search_mod.query_words("what is the a of on") == []
     assert len(search_mod.query_words(" ".join(f"w{i}" for i in range(100)))) == 64
+    assert {"the", "on", "of", "and", "is", "what"} <= search_mod.STOPWORDS
+    assert 100 <= len(search_mod.STOPWORDS) <= 140
+
+
+def test_stopword_only_query_skips_keyword_side(tmp_path, emb, monkeypatch):
+    ix = build(tmp_path / "h", [(f.unit("A"), [["the debate on the tariff of the day"]])], emb)
+    calls = []
+    real = ix.fts
+    monkeypatch.setattr(ix, "fts", lambda *a, **k: calls.append(a) or real(*a, **k))
+    try:
+        search(ix, emb, "on the of a U S", filters=ALL, settings=SETTINGS)
+        assert calls == []
+        search(ix, emb, "on the tariff", filters=ALL, settings=SETTINGS)
+        assert [c[0] for c in calls] == [["tariff"]]
+    finally:
+        ix.close()
+
+
+def test_highlights_skip_stopwords_and_single_letters(tmp_path, emb):
+    ix = build(tmp_path / "h", [(f.unit("A"), [["the tariff on wool in the U S market"]])], emb)
+    try:
+        res = search(ix, emb, "the tariff on U S wool", filters=ALL, settings=SETTINGS)
+        p = res.debates[0].passages[0]
+        assert [p.passage.text[s:e] for s, e in p.highlight] == ["tariff", "wool"]
+    finally:
+        ix.close()
 
 
 def test_long_query_truncated(tmp_path, emb):
@@ -245,3 +280,110 @@ def test_defaults():
     s = SearchSettings()
     assert (s.meaning_pct, s.candidates, s.results, s.focus_pct, s.threshold_pct) == (70, 500, 25, 50, 60)
     assert Filters() == ALL
+
+
+class AxisEmbedder(FakeEmbedder):
+    """Meaning scores set by the text: a passage "s70 ..." has cosine 0.70 with every query."""
+
+    def _one(self, text: str) -> np.ndarray:
+        v = np.zeros(self.dims, dtype=np.float32)
+        tag = text.split()[0] if text.strip() else ""
+        sim = int(tag[1:]) / 100 if tag[:1] == "s" and tag[1:].isdigit() else 0.0
+        v[0], v[1] = sim, np.sqrt(1 - sim * sim)
+        return v
+
+    def query(self, text: str) -> np.ndarray:
+        v = np.zeros(self.dims, dtype=np.float32)
+        v[0] = 1.0
+        return v
+
+
+def _focus_corpus(tmp_path, emb):
+    """F: 25 passages, 20 on topic (cosine .70), best ranked 50th. S: one stray #1 hit (.95) in 20.
+    N0..N47: one .80 passage each in 20 (ranks 2-49)."""
+    off = [f"s10 {filler('o', i, 3)}" for i in range(19)]
+    units = [(f.unit("F"), [[f"s70 {filler('f', i, 3)}" for i in range(20)] + off[:5]]),
+             (f.unit("S"), [["s95 stray mention"] + off])]
+    units += [(f.unit(f"N{i}"), [[f"s80 {filler('n', i, 3)}"] + off]) for i in range(48)]
+    return build(tmp_path / "h", units, emb)
+
+
+@pytest.mark.parametrize("meaning_pct", [70, 100])
+def test_focused_debate_beyond_candidates_beats_stray_top_hit(tmp_path, meaning_pct):
+    emb = AxisEmbedder(DIMS)
+    ix = _focus_corpus(tmp_path, emb)
+    try:
+        res = search(ix, emb, "topic", filters=ALL, settings=SearchSettings(meaning_pct, 10, 5, 50, 60))
+        assert ids(res)[0] == "F-d0"
+        top = res.debates[0]
+        assert (top.matched, top.total) == (20, 25)
+        assert [p.passage.text.split()[0] for p in top.passages] == ["s70"] * 3
+        stray = next(h for h in res.debates if h.debate.debate_id == "S-d0")
+        assert (stray.matched, stray.total) == (1, 20)
+    finally:
+        ix.close()
+
+
+def test_matched_counts_whole_scan_against_best_meaning_score(tmp_path):
+    emb = AxisEmbedder(DIMS)
+    ix = _focus_corpus(tmp_path, emb)
+    try:
+        # threshold 80% of .95: .80 passes, .70 does not
+        res = search(ix, emb, "topic", filters=ALL, settings=SearchSettings(100, 10, 100, 50, 80))
+        got = {h.debate.debate_id: h.matched for h in res.debates}
+        assert got.get("F-d0", 0) == 0 and got["S-d0"] == 1 and got["N7-d0"] == 1
+        # threshold 5%: every positive passage counts
+        res = search(ix, emb, "topic", filters=ALL, settings=SearchSettings(100, 10, 100, 50, 5))
+        got = {h.debate.debate_id: (h.matched, h.total) for h in res.debates}
+        assert got["F-d0"] == (25, 25) and got["S-d0"] == (20, 20)
+    finally:
+        ix.close()
+
+
+def test_matched_respects_chamber_filter(tmp_path):
+    emb = AxisEmbedder(DIMS)
+    ix = build(tmp_path / "h", [
+        (f.unit("H", chamber="house"), [["s95 house stray"]]),
+        (f.unit("S", chamber="senate"), [["s50 a1 x", "s50 a2 x", "s10 a3 x"]]),
+    ], emb)
+    try:
+        # best meaning score within the Senate is .50, so .50 passages clear 60% of it
+        res = search(ix, emb, "topic", filters=Filters(None, None, {"senate"}, None),
+                     settings=SearchSettings(100, 1, 25, 50, 60))
+        assert [(h.debate.debate_id, h.matched, h.total) for h in res.debates] == [("S-d0", 2, 3)]
+    finally:
+        ix.close()
+
+
+def test_kept_rows_capped(tmp_path, monkeypatch):
+    emb = AxisEmbedder(DIMS)
+    ix = _focus_corpus(tmp_path, emb)
+    monkeypatch.setattr(search_mod, "MAX_KEPT_ROWS", 30)
+    try:
+        res = search(ix, emb, "topic", filters=ALL, settings=SearchSettings(100, 10, 100, 50, 60))
+        got = {h.debate.debate_id: h.matched for h in res.debates}
+        # the 30 best rows: S's .95, the 48 N's .80 trimmed to 29; F's .70 rows are past the cap
+        assert sum(got.values()) == 30
+        assert got.get("F-d0", 0) == 0
+    finally:
+        ix.close()
+
+
+def test_keyword_only_settings_count_keyword_list(tmp_path, emb):
+    ix = build(tmp_path / "h", [
+        (f.unit("A"), [["wool tariff one", "wool tariff two", filler("a", 1)]]),
+        (f.unit("B"), [["wool tariff three", filler("b", 1), filler("b", 2)]]),
+    ], emb)
+    try:
+        res = search(ix, emb, "wool tariff", filters=ALL, settings=SearchSettings(0, 500, 25, 50, 60))
+        assert [(h.debate.debate_id, h.matched, h.total) for h in res.debates] == [
+            ("A-d0", 2, 3), ("B-d0", 1, 3)]
+    finally:
+        ix.close()
+
+
+def test_top_k_ties_break_by_rowid():
+    scores = np.array([5, 9, 5, 5, 7], dtype=np.int64)
+    ids = np.array([40, 10, 30, 20, 50], dtype=np.int64)
+    s, i = search_mod._top(scores, ids, 3)
+    assert sorted(zip(i.tolist(), s.tolist())) == [(10, 9), (20, 5), (50, 7)]

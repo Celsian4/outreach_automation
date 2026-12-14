@@ -596,7 +596,7 @@ class Index:
                 values = sorted(values)
                 sql += f" AND p.{col} IN ({','.join('?' * len(values))})"
                 params += values
-        sql += " ORDER BY score LIMIT ?"
+        sql += " ORDER BY score, p.id LIMIT ?"
         params.append(limit)
         return [(rowid, -float(score)) for rowid, score in self.conn.execute(sql, params)]
 
@@ -625,9 +625,21 @@ class Index:
         return out
 
     def passage_rowids(self, debate_id: str) -> list[int]:
-        """Rowids of a debate's passages, in order."""
+        """Rowids of a debate's passages, in order (through the indexed `debate` column)."""
         return [r[0] for r in self.conn.execute(
-            "SELECT id FROM passages WHERE debate_id=? ORDER BY ordinal", (debate_id,))]
+            "SELECT p.id FROM debates d JOIN passages p ON p.debate = d.id "
+            "WHERE d.debate_id=? ORDER BY p.ordinal", (debate_id,))]
+
+    def debate_totals(self, debate_ids: Iterable[str]) -> dict[str, int]:
+        """{debate_id: number of passages}, one grouped indexed query per 500 ids; unknown ids left out."""
+        ids = list(dict.fromkeys(debate_ids))
+        out: dict[str, int] = {}
+        for start in range(0, len(ids), _CHUNK):
+            chunk = ids[start:start + _CHUNK]
+            out.update(self.conn.execute(
+                "SELECT d.debate_id, count(*) FROM debates d JOIN passages p ON p.debate = d.id "
+                f"WHERE d.debate_id IN ({','.join('?' * len(chunk))}) GROUP BY d.id", chunk).fetchall())
+        return out
 
     def debate(self, debate_id: str) -> tuple[Debate, Unit, list[Passage]]:
         row = self.conn.execute(
