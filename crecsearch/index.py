@@ -612,6 +612,18 @@ class Index:
                 found[row[0]] = _passage(row[1:])
         return [found[i] for i in ids if i in found]
 
+    def passage_facts(self, ids: Iterable[int]) -> dict[int, tuple[str, str]]:
+        """{passage rowid: (debate_id, chamber)}; unknown rowids are left out."""
+        ids = [int(i) for i in ids]
+        out: dict[int, tuple[str, str]] = {}
+        for start in range(0, len(ids), _CHUNK):
+            chunk = ids[start:start + _CHUNK]
+            for rowid, debate_id, chamber in self.conn.execute(
+                    f"SELECT id, debate_id, chamber FROM passages "
+                    f"WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                out[rowid] = (debate_id, chamber)
+        return out
+
     def passage_rowids(self, debate_id: str) -> list[int]:
         """Rowids of a debate's passages, in order."""
         return [r[0] for r in self.conn.execute(
