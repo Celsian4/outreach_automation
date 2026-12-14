@@ -32,6 +32,7 @@ from crecsearch.govinfo import GovInfo, GovInfoError  # noqa: E402
 KEY_FILE = Path("~/.config/crecsearch/govinfo_key").expanduser()
 MIN_CHARS = 2000
 CANDIDATES = 10
+PACKAGES = 10  # CREC-2025: packages of the month tried for a Senate granule with members
 NO_KEY = "Set GOVINFO_API_KEY to your api.data.gov key."
 ARTICLE_CLASSES = ("SENATE", "HOUSE", "EXTENSIONS")
 # era -> (collection, sample start, sample end)
@@ -63,48 +64,69 @@ def need(entry: dict, key: str, what: str):
     return entry[key]
 
 
-def pick_granule(listing: list[dict], section: str | None) -> dict | None:
-    """First granule of the given class (SENATE/HOUSE/...); None means any article class."""
-    for g in listing:
-        cls = (g.get("granuleClass") or "").upper()
-        if (section is None and cls in ARTICLE_CLASSES) or (section is not None and cls == section):
-            return g
+TITLE_PREFIXES = (("senate:", "SENATE"), ("house of representatives:", "HOUSE"),
+                  ("extensions of remarks:", "EXTENSIONS"), ("extension of remarks:", "EXTENSIONS"))
+
+
+def section_of(g: dict) -> str | None:
+    """SENATE/HOUSE/EXTENSIONS/DAILYDIGEST of a listing entry.
+
+    Old bound volumes (GPO-CRECB-<year>-pt<N>-v<vol>) label every granule CONTENT, so when the
+    class is not a section name the chamber comes from the title prefix ("Senate: March 4, 1873");
+    the day-level granule ("March 4, 1873") has no prefix and is None.
+    """
+    cls = (g.get("granuleClass") or "").upper()
+    if cls in ARTICLE_CLASSES or cls == "DAILYDIGEST":
+        return cls
+    title = (g.get("title") or "").strip().lower()
+    for prefix, section in TITLE_PREFIXES:
+        if title.startswith(prefix):
+            return section
     return None
 
 
-def pick_with_members(listing: list[dict], summary_of) -> dict | None:
-    """First Senate granule whose summary has a non-empty `members` list."""
-    for g in listing:
-        if (g.get("granuleClass") or "").upper() != "SENATE":
-            continue
-        if summary_of(need(g, "granuleId", "granule listing entry")).get("members"):
-            return g
-    return None
+def is_senate(g: dict) -> bool:
+    """Senate granule of the daily record: class SENATE, or an id with the -PgS page prefix.
+
+    Not the title: CREC-2025-09-23-pt1-PgH4491 is titled "Senate" but is a HOUSE granule.
+    """
+    return (g.get("granuleClass") or "").upper() == "SENATE" or "-PgS" in (g.get("granuleId") or "")
 
 
 def candidates_fn(listing: list[dict], section: str | None, n: int) -> list[dict]:
-    """The first n granules of the given class (None = any article class)."""
+    """The first n granules of the given section (None = any article section)."""
     out = []
     for g in listing:
-        cls = (g.get("granuleClass") or "").upper()
-        if (section is None and cls in ARTICLE_CLASSES) or (section is not None and cls == section):
+        sec = section_of(g)
+        if (section is None and sec in ARTICLE_CLASSES) or (section is not None and sec == section):
             out.append(g)
             if len(out) == n:
                 break
     return out
+
+
+def pick_granule(listing: list[dict], section: str | None) -> dict | None:
+    """First granule of the given section (SENATE/HOUSE/...); None means any article section."""
+    got = candidates_fn(listing, section, 1)
+    return got[0] if got else None
 
 
 def candidates_with_members(listing: list[dict], summary_of, n: int) -> list[dict]:
     """The first n Senate granules whose summary has a non-empty `members` list."""
     out = []
     for g in listing:
-        if (g.get("granuleClass") or "").upper() != "SENATE":
+        if not is_senate(g):
             continue
         if summary_of(need(g, "granuleId", "granule listing entry")).get("members"):
             out.append(g)
             if len(out) == n:
                 break
     return out
+
+
+def pick_with_members(listing: list[dict], summary_of) -> dict | None:
+    got = candidates_with_members(listing, summary_of, 1)
+    return got[0] if got else None
 
 
 def is_pt2(granule_id: str) -> bool:
@@ -119,10 +141,16 @@ def pick_pt2(listing: list[dict]) -> dict | None:
 
 
 def choose_link(download: dict) -> tuple[str, str] | None:
-    """(key, url) of the HTML link if offered, else the text link, else None."""
+    """(key, url) of the HTML link if offered, else the text link, else any other key whose name
+    contains "htm" or "txt" (not pdf; sorted, htm first), else None."""
     for key in ("htmLink", "txtLink"):
         if download.get(key):
             return key, download[key]
+    for word in ("htm", "txt"):
+        for key in sorted(download):
+            low = key.lower()
+            if word in low and "pdf" not in low and isinstance(download[key], str) and download[key]:
+                return key, download[key]
     return None
 
 
@@ -152,13 +180,15 @@ def _dump(path: Path, obj) -> None:
     path.write_text(json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def fetch_granule(gov: GovInfo, pkg: str, granule_id: str) -> tuple[dict, str, bytes] | None:
-    """(summary, link key, body) of a granule, or None (with a message) if it offers no html/text link."""
+def fetch_granule(gov: GovInfo, pkg: str, granule_id: str) -> tuple[dict, str | None, bytes | None]:
+    """(summary, link key, body); key and body are None (with the full download key list printed) if
+    the granule summary offers no html/text-ish link. The summary is returned either way."""
     summary = gov.summary(pkg, granule_id)
-    link = choose_link(summary.get("download") or {})
+    download = summary.get("download") or {}
+    link = choose_link(download)
     if link is None:
-        print(f"  {granule_id}: no html/text link in download {sorted(summary.get('download') or {})}")
-        return None
+        print(f"  {granule_id}: no html/text link; download keys: {sorted(download)}")
+        return summary, None, None
     return summary, link[0], gov.content(link[1])
 
 
@@ -187,58 +217,44 @@ def describe_listing(listing: list[dict]) -> None:
     print(f"  listing count: {len(listing)}")
 
 
-def record_era(gov: GovInfo, era: str, out_root: Path, candidates: int = CANDIDATES) -> dict:
-    """Record one era; the manifest's `ok` says whether its main (non-pt2) granule was recorded."""
+def first_packages(gov: GovInfo, collection: str, start: date, end: date, n: int) -> list[str]:
+    """The first n package ids published in start..end."""
+    return [need(p, "packageId", "published entry") for p in itertools.islice(gov.published(collection, start, end), n)]
+
+
+def record_era(gov: GovInfo, era: str, out_root: Path, candidates: int = CANDIDATES,
+               packages: int = PACKAGES) -> dict:
+    """Record one era; the manifest's `ok` says whether its main (non-pt2) granule was recorded.
+
+    CREC-2025 tries up to `packages` packages of the month until one has a Senate granule with members.
+    """
     collection, start, end = ERAS[era]
     out = out_root / era
     out.mkdir(parents=True, exist_ok=True)
     print(f"{era}: looking for a package in {start}..{end}")
-    pkg = first_package(gov, collection, start, end)
-    if pkg is None:
+    pkgs = first_packages(gov, collection, start, end, packages if era == "CREC-2025" else 1)
+    if not pkgs:
         print(f"{era}: FAILED, no package found in {start}..{end}")
         return {"era": era, "package": None, "ok": False, "granules": [], "link_keys": {}, "warnings": []}
-    print(f"{era}: package {pkg}")
-    _dump(out / "package-summary.json", gov.summary(pkg))
-    listing = list(itertools.islice(gov.granules(pkg), 1000))
-    _dump(out / "granules.json", {"granules": listing})
     links: dict = {}
     chosen: list[str] = []
     warnings: list[str] = []
-
-    def best(cands: list[dict], what: str, pkg_id: str) -> str | None:
-        """Record the candidate with the largest body; return its id, or None after diagnostics."""
-        got = []
-        for g in cands:
-            gid = need(g, "granuleId", "granule listing entry")
-            fetched = fetch_granule(gov, pkg_id, gid)
-            if fetched:
-                got.append((len(fetched[2]), gid, fetched))
-        if not got:
-            print(f"  FAILED: no {what} granule with a usable body among {len(cands)} candidates")
-            describe_listing(listing)
-            return None
-        size, gid, (summary, key, body) = max(got, key=lambda t: t[0])
-        write_granule(out, gid, summary, key, body, links)
-        for w in body_warnings(gid, body):
-            warnings.append(w)
-            print(f"  WARNING: {w}")
-        print(f"  {gid}: recorded via {key} ({size:,} bytes, largest of {len(got)})")
-        return gid
-
-    main_ok = False
-    if era == "CRECB-2005":
-        gid = best(candidates_fn(listing, None, candidates), "article", pkg)
-    elif era == "CRECB-1873":
-        gid = best(candidates_fn(listing, "SENATE", candidates), "Senate", pkg)
-    elif era == "CRECB-1935":
-        gid = best(candidates_fn(listing, "HOUSE", candidates), "House", pkg)
-    else:
-        gid = best(candidates_with_members(listing, lambda g: gov.summary(pkg, g), candidates),
-                   "Senate-with-members", pkg)
-    if gid:
-        chosen.append(gid)
-        main_ok = True
-    if era == "CREC-2025":
+    pkg = pkgs[0]
+    gid = None
+    for i, pkg in enumerate(pkgs):
+        print(f"{era}: package {pkg}")
+        pkg_summary = gov.summary(pkg)
+        _dump(out / "package-summary.json", pkg_summary)
+        listing = list(itertools.islice(gov.granules(pkg), 1000))
+        _dump(out / "granules.json", {"granules": listing})
+        gid = _record_main(gov, era, out, pkg, pkg_summary, listing, candidates, links, warnings)
+        if gid:
+            chosen.append(gid)
+            break
+        if i + 1 < len(pkgs):
+            print(f"  trying the next package of the month ({i + 2} of {len(pkgs)})")
+    main_ok = gid is not None
+    if era == "CREC-2025" and main_ok:
         found = find_pt2(gov, collection, start, pkg, listing)
         if found is None:
             print("  no pt2 granule within the first 30 days; skipped (optional)")
@@ -247,13 +263,67 @@ def record_era(gov: GovInfo, era: str, out_root: Path, candidates: int = CANDIDA
             if pkg2 != pkg:
                 print(f"  pt2 granule found in {pkg2}")
                 _dump(out / "package-summary.pt2.json", gov.summary(pkg2))
-            pid = best([g], "pt2", pkg2)
+            pid = _best(gov, out, [g], "pt2", pkg2, listing, links, warnings)
             if pid:
                 chosen.append(pid)
     manifest = {"era": era, "package": pkg, "recorded": date.today().isoformat(), "ok": main_ok,
                 "granules": chosen, "link_keys": links, "warnings": warnings}
     _dump(out / "manifest.json", manifest)
     return manifest
+
+
+def _best(gov: GovInfo, out: Path, cands: list[dict], what: str, pkg_id: str, listing: list[dict],
+          links: dict, warnings: list[str]) -> str | None:
+    """Record the candidate with the largest body; return its id, or None after diagnostics.
+
+    Every candidate's summary is saved when none has a body, so the next run shows the right download key.
+    """
+    got, summaries = [], []
+    for g in cands:
+        gid = need(g, "granuleId", "granule listing entry")
+        summary, key, body = fetch_granule(gov, pkg_id, gid)
+        summaries.append((gid, summary))
+        if body is not None:
+            got.append((len(body), gid, (summary, key, body)))
+    if not got:
+        print(f"  FAILED: no {what} granule with a usable body among {len(cands)} candidates")
+        describe_listing(listing)
+        for gid, summary in summaries:
+            _dump(out / f"{gid}.summary.json", summary)
+        return None
+    size, gid, (summary, key, body) = max(got, key=lambda t: t[0])
+    write_granule(out, gid, summary, key, body, links)
+    for w in body_warnings(gid, body):
+        warnings.append(w)
+        print(f"  WARNING: {w}")
+    print(f"  {gid}: recorded via {key} ({size:,} bytes, largest of {len(got)})")
+    return gid
+
+
+def _record_main(gov: GovInfo, era: str, out: Path, pkg: str, pkg_summary: dict, listing: list[dict],
+                 candidates: int, links: dict, warnings: list[str]) -> str | None:
+    """The era's main granule of this package, or None."""
+    if era == "CRECB-2005":
+        cands, what = candidates_fn(listing, None, candidates), "article"
+    elif era == "CRECB-1873":
+        cands, what = candidates_fn(listing, "SENATE", candidates), "Senate"
+    elif era == "CRECB-1935":
+        cands, what = candidates_fn(listing, "HOUSE", candidates), "House"
+    else:
+        cands = candidates_with_members(listing, lambda g: gov.summary(pkg, g), candidates)
+        what = "Senate-with-members"
+    gid = _best(gov, out, cands, what, pkg, listing, links, warnings)
+    if gid is None:
+        pdl = pkg_summary.get("download") or {}
+        print(f"  package summary download keys: {sorted(pdl)}")
+        link = choose_link(pdl) if cands else None
+        if link:
+            body = gov.content(link[1])
+            name = f"{pkg}.package.{'htm' if 'htm' in link[0].lower() else 'txt'}"
+            (out / name).write_bytes(body)
+            print(f"  saved the package-level {link[0]} as {name} ({len(body):,} bytes) for inspection; "
+                  f"not counted as a granule fixture")
+    return gid
 
 
 def main(argv=None) -> int:

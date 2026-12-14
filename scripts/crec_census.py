@@ -5,7 +5,7 @@ Usage (from the repo root, no install needed):
     GOVINFO_API_KEY=... python scripts/crec_census.py [--sample-pct 1] [--granule-sample 10] [--max-requests 20000]
 
 Per decade and collection it counts packages (via /published), samples --sample-pct percent
-of the packages to count granules, and measures the HTML size of --granule-sample percent of
+of the packages to count granules, and measures the HTML (else any htm/txt-named download key) size of --granule-sample percent of
 the granules of those packages (at least --min-sizes of them when that many exist; rows with
 fewer are flagged LOW). Totals are extrapolated: words = bytes / 6 and passages = words / 300.
 The key is read as in record_crec_fixtures.py. Exit 0 only if every decade completed; if the
@@ -98,6 +98,7 @@ def census_decade(gov: GovInfo, budget: Budget, collection: str, start: int, end
     sampled: list[str] = []
     granule_ids: list[tuple[str, str]] = []
     sizes: list[int] = []
+    unmatched: set[tuple[str, ...]] = set()  # download key lists of summaries with no html/text-ish link
     partial = None
     try:
         budget.spend()
@@ -111,8 +112,11 @@ def census_decade(gov: GovInfo, budget: Budget, collection: str, start: int, end
             granule_ids += [(pkg, need(g, "granuleId", "granule listing entry")) for g in gov.granules(pkg)]
         for pkg, gid in sample_at_least(granule_ids, granule_pct, min_sizes):
             budget.spend()
-            link = choose_link(gov.summary(pkg, gid).get("download") or {})
-            if link:
+            download = gov.summary(pkg, gid).get("download") or {}
+            link = choose_link(download)
+            if link is None:
+                unmatched.add(tuple(sorted(download)))
+            else:
                 budget.spend()
                 sizes.append(len(gov.content(link[1])))
     except (BudgetExceeded, GovInfoError) as e:
@@ -121,7 +125,8 @@ def census_decade(gov: GovInfo, budget: Budget, collection: str, start: int, end
     est = extrapolate(len(packages), len(sampled), len(granule_ids), mean)
     return {"collection": collection, "span": f"{start}-{end}", "packages": len(packages),
             "sampled_packages": len(sampled), "sizes": len(sizes), "granules": est.granules,
-            "mean_bytes": mean, "words": est.words, "passages": est.passages, "partial": partial}
+            "mean_bytes": mean, "words": est.words, "passages": est.passages, "partial": partial,
+            "unmatched_keys": sorted(unmatched)}
 
 
 def format_table(rows: list[dict], min_sizes: int = MIN_SIZES, not_run: list[str] | None = None) -> str:
@@ -169,6 +174,9 @@ def main(argv=None) -> int:
         print(f"{collection} {start}-{end} (requests so far: {budget.used})")
         rows.append(census_decade(gov, budget, collection, start, end, args.sample_pct,
                                   args.granule_sample, args.min_sizes))
+        if rows[-1]["unmatched_keys"]:
+            print(f"  no html/text link in {len(rows[-1]['unmatched_keys'])} distinct download key set(s), "
+                  f"{rows[-1]['sizes']} sizes measured; keys seen: {rows[-1]['unmatched_keys']}")
         if rows[-1]["partial"]:
             print(f"INTERRUPTED in {collection} {start}-{end}: {rows[-1]['partial']}", file=sys.stderr)
             not_run = [f"{c} {s}-{e}" for c, s, e in spans[n + 1:]]

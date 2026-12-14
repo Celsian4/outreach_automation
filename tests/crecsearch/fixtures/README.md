@@ -30,5 +30,10 @@ The recorder keeps the largest body among the first 10 granules of the wanted cl
 exits non-zero (3) if any era recorded no granule; the census exits non-zero (2) if a decade
 was interrupted (its TOTAL line then says PARTIAL).
 
+Old bound volumes (package ids `GPO-CRECB-<year>-pt<N>-v<vol>`) label every granule `CONTENT`, so the
+recorder picks Senate/House/Extensions granules by title prefix; CREC-2025 tries up to 10 packages of
+the month. If a granule summary has no html/text link the recorder prints the `download` keys, saves
+the granule summaries and (last resort) the package-level body as `<package>.package.*`.
+
 The API key is never written to these files. `scripts/crec_census.py` estimates
 corpus size and is not a fixture source.

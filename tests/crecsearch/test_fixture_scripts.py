@@ -430,3 +430,141 @@ def test_census_main_zero_when_complete(monkeypatch):
     monkeypatch.setattr(census, "COLLECTIONS", (("CREC", 1990),))
     monkeypatch.setattr(census, "GovInfo", lambda key: _gov(_decade_routes()))
     assert census.main(["--last-year", "1999"]) == 0
+
+
+# -- fix round 2: shapes seen in the real govinfo listings ---------------
+OLD_LISTING = [  # GPO-CRECB-1873-pt1-v1: every granule is CONTENT, chamber only in the title
+    {"dateIssued": "1873-03-04", "granuleClass": "CONTENT", "granuleId": "GPO-CRECB-1873-pt1-v1-1",
+     "granuleLink": "l", "title": "March 4, 1873"},
+    {"dateIssued": "1873-03-04", "granuleClass": "CONTENT", "granuleId": "GPO-CRECB-1873-pt1-v1-1-1",
+     "granuleLink": "l", "title": "Senate: March 4, 1873"},
+    {"dateIssued": "1873-03-04", "granuleClass": "CONTENT", "granuleId": "GPO-CRECB-1873-pt1-v1-1-2",
+     "granuleLink": "l", "title": "House of Representatives: March 4, 1873"},
+    {"dateIssued": "1873-03-04", "granuleClass": "CONTENT", "granuleId": "GPO-CRECB-1873-pt1-v1-1-3",
+     "granuleLink": "l", "title": "Extensions of Remarks: March 4, 1873"},
+]
+
+
+def test_section_of_old_content_granules_uses_title_prefix():
+    assert [rec.section_of(g) for g in OLD_LISTING] == [None, "SENATE", "HOUSE", "EXTENSIONS"]
+    assert rec.section_of({"granuleId": "x"}) is None
+    assert rec.section_of({"granuleClass": "SENATE", "title": "Whatever"}) == "SENATE"
+
+
+def test_pick_old_granule_skips_day_level_one():
+    assert rec.pick_granule(OLD_LISTING, "SENATE")["granuleId"] == "GPO-CRECB-1873-pt1-v1-1-1"
+    assert rec.pick_granule(OLD_LISTING, "HOUSE")["granuleId"] == "GPO-CRECB-1873-pt1-v1-1-2"
+    assert rec.pick_granule(OLD_LISTING, None)["granuleId"] == "GPO-CRECB-1873-pt1-v1-1-1"
+
+
+def test_is_senate_by_class_or_page_prefix_not_title():
+    assert rec.is_senate({"granuleClass": "SENATE", "granuleId": "a"})
+    assert rec.is_senate({"granuleClass": "HOUSE", "granuleId": "CREC-2025-09-23-pt1-PgS7609"})
+    assert not rec.is_senate({"granuleClass": "HOUSE", "granuleId": "CREC-2025-09-23-pt1-PgH4491",
+                              "title": "Senate"})
+
+
+def test_choose_link_falls_back_to_htm_or_txt_named_keys():
+    assert rec.choose_link({"pdfLink": "p", "otherHtmlLink": "h"}) == ("otherHtmlLink", "h")
+    assert rec.choose_link({"pdfLink": "p", "fulltxtLink": "t"}) == ("fulltxtLink", "t")
+    assert rec.choose_link({"pdfLink": "p", "txtPdfLink": "x"}) is None
+
+
+def test_record_old_bound_volume_1873_picks_senate_by_title(tmp_path):
+    pkg = "GPO-CRECB-1873-pt1-v1"
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg]),
+              f"/packages/{pkg}/summary": ok({"packageId": pkg}),
+              f"/packages/{pkg}/granules": ok({"granules": OLD_LISTING, "count": 4, "nextPage": None})}
+    for g in OLD_LISTING:
+        routes[f"/packages/{pkg}/granules/{g['granuleId']}/summary"] = ok(
+            {"download": {"txtLink": f"https://api.govinfo.gov/c/{g['granuleId']}"}})
+        routes[f"/c/{g['granuleId']}"] = _resp(BIG)
+    m = rec.record_era(_gov(routes), "CRECB-1873", tmp_path)
+    assert m["ok"] is True and m["granules"] == ["GPO-CRECB-1873-pt1-v1-1-1"]
+
+
+def test_no_link_prints_download_keys_and_saves_summaries(tmp_path, capsys):
+    pkg = "GPO-CRECB-1935-pt4-v79"
+    listing = [{"granuleClass": "CONTENT", "granuleId": "GPO-CRECB-1935-pt4-v79-1-2",
+                "title": "House of Representatives: March 13, 1935"}]
+    routes = {"/published/1935-03-01/1935-03-31": page([pkg]),
+              f"/packages/{pkg}/summary": ok({"packageId": pkg, "download": {"pdfLink": "p", "zipLink": "z"}}),
+              f"/packages/{pkg}/granules": ok({"granules": listing, "nextPage": None}),
+              f"/packages/{pkg}/granules/GPO-CRECB-1935-pt4-v79-1-2/summary": ok(
+                  {"title": "t", "download": {"pdfLink": "p", "premisLink": "x"}})}
+    m = rec.record_era(_gov(routes), "CRECB-1935", tmp_path)
+    out = capsys.readouterr().out
+    assert m["ok"] is False
+    assert "['pdfLink', 'premisLink']" in out and "['pdfLink', 'zipLink']" in out
+    assert (tmp_path / "CRECB-1935" / "GPO-CRECB-1935-pt4-v79-1-2.summary.json").is_file()
+
+
+def test_package_level_text_link_saved_for_inspection(tmp_path):
+    pkg = "GPO-CRECB-1935-pt4-v79"
+    gid = "GPO-CRECB-1935-pt4-v79-1-2"
+    routes = {"/published/1935-03-01/1935-03-31": page([pkg]),
+              f"/packages/{pkg}/summary": ok({"download": {"txtLink": "https://api.govinfo.gov/c/pkg"}}),
+              f"/packages/{pkg}/granules": ok({"granules": [
+                  {"granuleClass": "CONTENT", "granuleId": gid, "title": "House of Representatives: x"}],
+                  "nextPage": None}),
+              f"/packages/{pkg}/granules/{gid}/summary": ok({"download": {"pdfLink": "p"}}),
+              "/c/pkg": _resp(b"whole volume")}
+    m = rec.record_era(_gov(routes), "CRECB-1935", tmp_path)
+    assert m["ok"] is False
+    assert (tmp_path / "CRECB-1935" / f"{pkg}.package.txt").read_bytes() == b"whole volume"
+
+
+def test_crec_2025_tries_next_packages_and_senate_by_page_prefix(tmp_path, capsys):
+    # real shape: first package's "Senate"-titled granule is class HOUSE, id -PgH
+    p1, p2 = "CREC-2025-09-23", "CREC-2025-09-22"
+    routes = {"/published/2025-09-01/2025-09-30": page([p1, p2])}
+    routes[f"/packages/{p1}/summary"] = ok({"packageId": p1})
+    routes[f"/packages/{p1}/granules"] = ok({"granules": [
+        {"granuleId": "CREC-2025-09-23-pt1-PgD1", "granuleClass": "DAILYDIGEST", "title": "Daily Digest"},
+        {"granuleId": "CREC-2025-09-23-pt1-PgH4491", "granuleClass": "HOUSE", "title": "Senate"},
+        {"granuleId": "CREC-2025-09-23-pt1-PgE1", "granuleClass": "EXTENSIONS", "title": "E"}],
+        "nextPage": None})
+    sid = "CREC-2025-09-22-pt1-PgS7609"  # class missing: Senate by id
+    routes[f"/packages/{p2}/summary"] = ok({"packageId": p2})
+    routes[f"/packages/{p2}/granules"] = ok({"granules": [{"granuleId": sid, "title": "Senate"}],
+                                             "nextPage": None})
+    routes[f"/packages/{p2}/granules/{sid}/summary"] = ok(
+        {"members": [{"memberName": "X"}], "download": {"htmLink": f"https://api.govinfo.gov/c/{sid}"}})
+    routes[f"/c/{sid}"] = _resp(BIG)
+    _empty_days(routes)
+    m = rec.record_era(_gov(routes), "CREC-2025", tmp_path)
+    assert m["ok"] is True and m["package"] == p2 and m["granules"] == [sid]
+    assert "trying the next package" in capsys.readouterr().out
+
+
+def test_crec_2025_gives_up_after_package_limit(tmp_path):
+    pkgs = [f"CREC-2025-09-{d:02d}" for d in (23, 22, 19)]
+    routes = {"/published/2025-09-01/2025-09-30": page(pkgs)}
+    for p in pkgs:
+        routes[f"/packages/{p}/summary"] = ok({})
+        routes[f"/packages/{p}/granules"] = ok({"granules": [
+            {"granuleId": f"{p}-pt1-PgH1", "granuleClass": "HOUSE"}], "nextPage": None})
+    m = rec.record_era(_gov(routes), "CREC-2025", tmp_path, packages=2)
+    assert m["ok"] is False and m["package"] == "CREC-2025-09-22"  # the 3rd package was never opened
+
+
+def test_census_falls_back_to_htm_txt_keys_and_reports_unmatched():
+    routes = _decade_routes(granules_per=4)
+    routes["/packages/P0/granules/g0/summary"] = ok({"download": {"fulltxtLink": "https://api.govinfo.gov/c/g0"}})
+    routes["/packages/P0/granules/g1/summary"] = ok({"download": {"pdfLink": "p", "premisLink": "x"}})
+    row = census.census_decade(_gov(routes), census.Budget(1000), "CREC", 1990, 1999, 1.0,
+                               granule_pct=10.0, min_sizes=30)
+    assert row["sizes"] == 3  # g0 via fallback key, g2 and g3 via htmLink; g1 has none
+    assert row["unmatched_keys"] == [("pdfLink", "premisLink")]
+
+
+def test_census_main_prints_download_keys_when_none_match(monkeypatch, capsys):
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(census, "COLLECTIONS", (("CREC", 1990),))
+    routes = _decade_routes(granules_per=2)
+    for i in ("g0", "g1"):
+        routes[f"/packages/P0/granules/{i}/summary"] = ok({"download": {"pdfLink": "p"}})
+    monkeypatch.setattr(census, "GovInfo", lambda key: _gov(routes))
+    assert census.main(["--last-year", "1999"]) == 0
+    out = capsys.readouterr().out
+    assert "[('pdfLink',)]" in out and "0 sizes measured" in out
