@@ -485,3 +485,198 @@ def test_reader_during_unfinished_rewrite_gets_consistent_rows(tmp_path, monkeyp
         [r for r in ids.tolist() if ro.passages([r])], ro.passages(ids.tolist()))}
     assert same(got, expect)  # the deleted row's id no longer resolves
     ro.close()
+
+
+# ---- review fixes: readonly open racing swap_in, single writer, small checks ---------------
+
+def _two_indexes(tmp_path):
+    """`current` (one OLD passage) and `incoming` (two NEW passages), both flushed."""
+    record = tmp_path / "record"
+    record.mkdir()
+    current, incoming = record / "current", record / "incoming-1"
+    w = Index(current)
+    old_expect = add(w, f.unit("OLD"), ["silver old"], seed=1)
+    w.flush_shards()
+    w.close()
+    w = Index(incoming)
+    new_expect = add(w, f.unit("NEW"), ["silver new one", "silver new two"], seed=2)
+    w.flush_shards()
+    w.close()
+    return current, incoming, old_expect, new_expect
+
+
+def _consistent(ix: Index, old_expect, new_expect) -> str:
+    """Which index the handle reads ("old" or "new"); fails if db and shards are mixed."""
+    vecs = shard_map(ix)
+    hits = {p.passage_id for p in ix.passages([r for r, _ in ix.fts(["silver"], ALL, 10)])}
+    if same(vecs, old_expect) and hits == set(old_expect):
+        return "old"
+    if same(vecs, new_expect) and hits == set(new_expect):
+        return "new"
+    raise AssertionError(f"mixed index: vectors {sorted(vecs)}, hits {sorted(hits)}")
+
+
+@pytest.mark.parametrize("hook", ["os.open", "sqlite3.connect"])
+def test_readonly_open_racing_swap_is_never_mixed(tmp_path, monkeypatch, hook):
+    current, incoming, old_expect, new_expect = _two_indexes(tmp_path)
+    conns = []
+    real_open, real_connect = os.open, sqlite3.connect
+    swapped = []
+
+    def swap_once():
+        if not swapped:
+            swapped.append(swap_in(incoming, current))
+
+    def fake_open(path, flags, *a, **k):
+        if os.fspath(path) == os.fspath(current):
+            swap_once()
+        return real_open(path, flags, *a, **k)
+
+    def fake_connect(*a, **k):
+        swap_once()
+        conn = real_connect(*a, **k)
+        conns.append(conn)
+        return conn
+
+    if hook == "os.open":
+        monkeypatch.setattr(index_mod.os, "open", fake_open)
+    else:
+        monkeypatch.setattr(index_mod.sqlite3, "connect", fake_connect)
+    ro = Index(current, readonly=True)
+    monkeypatch.undo()
+    assert swapped
+    assert _consistent(ro, old_expect, new_expect) in ("old", "new")
+    for conn in conns:  # a connection given up on during open is closed
+        if conn is not ro.conn:
+            with pytest.raises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+    ro.close()
+
+
+def test_readonly_open_bridges_the_gap_between_the_two_renames(tmp_path, monkeypatch):
+    current, incoming, old_expect, new_expect = _two_indexes(tmp_path)
+    aside = current.parent / "current.old-1"
+    real_connect = sqlite3.connect
+    calls = []
+
+    def fake_connect(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            os.rename(current, aside)  # first rename done, second not yet
+            try:
+                return real_connect(*a, **k)
+            finally:
+                os.rename(incoming, current)
+        return real_connect(*a, **k)
+
+    monkeypatch.setattr(index_mod.sqlite3, "connect", fake_connect)
+    ro = Index(current, readonly=True)
+    monkeypatch.undo()
+    assert _consistent(ro, old_expect, new_expect) == "new"
+    ro.close()
+
+
+def test_readonly_open_when_index_vanishes_is_index_missing(tmp_path, monkeypatch):
+    current, _incoming, _old, _new = _two_indexes(tmp_path)
+    real_connect = sqlite3.connect
+
+    def fake_connect(*a, **k):
+        if current.exists():
+            os.rename(current, current.parent / "gone")
+        return real_connect(*a, **k)
+
+    monkeypatch.setattr(index_mod.sqlite3, "connect", fake_connect)
+    with pytest.raises(IndexMissing):
+        Index(current, readonly=True)
+
+
+def test_second_writer_is_refused_until_the_first_closes(tmp_path):
+    home = tmp_path / "home"
+    first = Index(home)
+    with pytest.raises(index_mod.IndexBusy, match="Another crecsearch process is writing this index"):
+        Index(home)
+    ro = Index(home, readonly=True)  # readers are not blocked
+    ro.close()
+    first.close()
+    second = Index(home)
+    second.close()
+
+
+def test_busy_writer_does_not_touch_the_first_writers_files(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("U1"), ["one"])
+    tmp = home / "vectors" / "CREC" / "2020.npy.tmp"
+    tmp.parent.mkdir(parents=True)
+    tmp.write_bytes(b"being written by the first writer")
+    with pytest.raises(index_mod.IndexBusy):
+        Index(home)
+    assert tmp.exists()
+    ix.close()
+
+
+def test_failed_writable_open_releases_the_lock(tmp_path):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("U1"), ["one"])
+    ix.flush_shards()
+    ix.close()
+    for p in (home / "vectors" / "CREC").iterdir():
+        p.unlink()
+    with pytest.raises(RuntimeError):
+        Index(home)
+    with pytest.raises(RuntimeError):  # not IndexBusy: the failed open let go of the lock
+        Index(home)
+
+
+def test_add_rejects_debates_or_passages_from_another_source(ix):
+    import dataclasses
+    u, dps = f.unit_with(f.unit("U1"), ["one", "two"])
+    d, ps = dps[0]
+    other_debate = [(dataclasses.replace(d, source="CRECB"), ps)]
+    other_passage = [(d, [ps[0], dataclasses.replace(ps[1], source="CRECB")])]
+    for bad in (other_debate, other_passage):
+        with pytest.raises(ValueError, match="source"):
+            ix.add(u, bad, f.vectors_for(bad))
+    assert ix.coverage() == {}
+
+
+def _damage_message(excinfo, home) -> None:
+    msg = str(excinfo.value)
+    assert 'crecsearch index --rebuild' in msg
+    assert str(home / "vectors" / "CREC" / "2020") in msg
+    assert "remove" not in msg.lower()
+
+
+def test_damaged_shard_messages_name_a_usable_recovery(tmp_path):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("U1"), ["one", "two"])
+    ix.flush_shards()
+    ix.close()
+    mat_path = home / "vectors" / "CREC" / "2020.npy"
+    np.save(mat_path, np.load(mat_path)[:1])  # fewer rows than committed
+    with pytest.raises(RuntimeError) as excinfo:
+        Index(home)
+    _damage_message(excinfo, home)
+    mat_path.unlink()  # files missing
+    with pytest.raises(RuntimeError) as excinfo:
+        Index(home)
+    _damage_message(excinfo, home)
+
+
+def test_rewrite_of_mismatched_shard_names_a_usable_recovery(tmp_path):
+    home = tmp_path / "home"
+    ix, _expect = _mixed(home)
+    ix.close()
+    mat_path = home / "vectors" / "MIX" / "2016.npy"
+    np.save(mat_path, np.load(mat_path)[:1])
+    con = sqlite3.connect(home / "record.db")
+    con.execute("UPDATE shards SET gen=1")
+    con.commit()
+    con.close()
+    with pytest.raises(RuntimeError) as excinfo:
+        Index(home)
+    msg = str(excinfo.value)
+    assert 'crecsearch index --rebuild' in msg and str(home / "vectors" / "MIX" / "2016") in msg
+    assert "remove the source" not in msg

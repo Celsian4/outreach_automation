@@ -10,6 +10,7 @@ truncates shards that ran ahead of the database and drops leftover temporary fil
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import sqlite3
@@ -25,8 +26,10 @@ from crecsearch.config import DEFAULTS, Config
 from crecsearch.model import Debate, Passage, Unit
 
 DB_NAME = "record.db"
+LOCK_NAME = ".writer.lock"
 OLD_AFTER_SECONDS = 600
 _READ_TRIES = 5
+_OPEN_TRIES = 5
 _CHUNK = 500
 
 _SCHEMA = """
@@ -80,6 +83,14 @@ class IndexMissing(Exception):
 
 class ReadOnlyIndex(Exception):
     """A write was attempted on an index opened read-only."""
+
+
+class IndexBusy(Exception):
+    """Another process has this index open for writing."""
+
+
+class _Moved(Exception):
+    """The index folder was swapped while it was being opened."""
 
 
 @dataclass(frozen=True)
@@ -197,34 +208,90 @@ class Index:
     def __init__(self, home: Path, *, readonly: bool = False):
         self.home = Path(home)
         self.readonly = readonly
-        db = self.home / DB_NAME
         self.config: Config | None = None
+        self.conn: sqlite3.Connection | None = None
+        # Shards are read relative to this directory handle, so a reader opened before
+        # `swap_in` keeps reading the index it opened.
+        self._dir_fd: int | None = None
+        self._lock_fd: int | None = None
         if readonly:
-            if not db.is_file():
-                raise IndexMissing(f"no Record index at {self.home}")
-            self.conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True,
-                                        isolation_level=None, check_same_thread=False, timeout=30)
-            if not self._has_table("passages"):
-                self.conn.close()
-                raise IndexMissing(f"no Record index at {self.home}")
-        else:
+            self._open_readonly()
+            return
+        try:
             self.home.mkdir(parents=True, exist_ok=True)
+            self._lock_writer()
             (self.home / "vectors").mkdir(exist_ok=True)
-            self.conn = sqlite3.connect(db, isolation_level=None, check_same_thread=False,
-                                        timeout=30)
+            self.conn = sqlite3.connect(self.home / DB_NAME, isolation_level=None,
+                                        check_same_thread=False, timeout=30)
             self.conn.executescript(_SCHEMA)
             self.config = Config(self.conn)
             self._recover()
-        # Shards are read relative to this directory handle, so a reader opened before
-        # `swap_in` keeps reading the index it opened.
-        self._dir_fd = os.open(self.home, os.O_RDONLY)
+            self._dir_fd = os.open(self.home, os.O_RDONLY)
+        except BaseException:
+            self.close()
+            raise
+
+    def _lock_writer(self) -> None:
+        """One writer per index: recovery deletes files a second writer may be writing."""
+        fd = os.open(self.home / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise IndexBusy(f"Another crecsearch process is writing this index ({self.home}).") from None
+        self._lock_fd = fd
+
+    def _open_readonly(self) -> None:
+        """Open db and folder handle from the same index folder, even while `swap_in` runs.
+
+        The folder handle is taken first, then the database by path; both are checked to
+        still be what `home` names. A swap in between is retried; an index that is gone
+        (or not there yet) is IndexMissing, never a raw OS or SQLite error.
+        """
+        db = self.home / DB_NAME
+        for attempt in range(_OPEN_TRIES):
+            dir_fd = conn = None
+            try:
+                dir_fd = os.open(self.home, os.O_RDONLY)
+                db_ino = os.stat(DB_NAME, dir_fd=dir_fd).st_ino
+                conn = sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True,
+                                       isolation_level=None, check_same_thread=False, timeout=30)
+                has_passages = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='passages'").fetchone() is not None
+                # The connection now holds the db open. `home` still names the folder we hold
+                # and the db we opened is the one in it. (A folder only comes back to `home`
+                # when swap_in rolls back, and then `home` was empty in between, so the
+                # connect or a stat above failed.)
+                if (os.stat(self.home).st_ino != os.fstat(dir_fd).st_ino
+                        or os.stat(db).st_ino != db_ino):
+                    raise _Moved
+                if not has_passages:
+                    raise IndexMissing(f"no Record index at {self.home}")
+                self.conn, self._dir_fd = conn, dir_fd
+                return
+            except BaseException as exc:
+                if conn is not None:
+                    conn.close()
+                if dir_fd is not None:
+                    os.close(dir_fd)
+                if not isinstance(exc, (_Moved, IndexMissing, FileNotFoundError,
+                                        NotADirectoryError, sqlite3.DatabaseError)):
+                    raise
+                if isinstance(exc, IndexMissing) or attempt == _OPEN_TRIES - 1:
+                    raise IndexMissing(f"no Record index at {self.home}") from exc
+                time.sleep(0.01)  # a swap is under way; it takes a moment
 
     # ---- lifecycle -------------------------------------------------------------------
     def close(self) -> None:
-        self.conn.close()
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
         if self._dir_fd is not None:
             os.close(self._dir_fd)
             self._dir_fd = None
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)  # releases the writer lock
+            self._lock_fd = None
 
     def __enter__(self) -> "Index":
         return self
@@ -262,6 +329,9 @@ class Index:
         for d, ps in debates_passages:
             if d.unit_id != unit.unit_id or any(p.debate_id != d.debate_id for p in ps):
                 raise ValueError(f"debate {d.debate_id} does not belong to unit {unit.unit_id}")
+            if d.source != unit.source or any(p.source != unit.source for p in ps):
+                raise ValueError(f"debate {d.debate_id} or its passages have a source other "
+                                 f"than the unit's ({unit.source})")
         if self.has_unit(unit.source, unit.unit_id):
             raise ValueError(f"unit already indexed: {unit.source} {unit.unit_id}")
         year = unit.date.year
@@ -404,8 +474,7 @@ class Index:
             mat = mat[mask]
         elif mat is None or len(mat) != int(mask.sum()):
             # the vector file was replaced and the ids file not: mat is already filtered
-            raise RuntimeError(f"shard {source}/{year} is damaged: {mat_path} and {ids_path} "
-                               "do not match; remove the source for that year and re-index it")
+            raise self._damaged(source, year, f"{mat_path.name} and {ids_path.name} do not match")
         ids = ids[mask]
         if len(ids) == 0:
             self.conn.execute("DELETE FROM shards WHERE source=? AND year=?", (source, year))
@@ -431,11 +500,12 @@ class Index:
                 self._rewrite(source, year)
                 continue
             if not (mat_path.exists() and ids_path.exists()):
-                raise RuntimeError(f"shard {source}/{year} is missing its files")
+                raise self._damaged(source, year, "its files are missing")
             for path in (mat_path, ids_path):
                 arr = np.load(path, mmap_mode="r")
                 if len(arr) < rows:
-                    raise RuntimeError(f"{path} holds {len(arr)} rows; the index expects {rows}")
+                    raise self._damaged(source, year,
+                                        f"{path.name} holds {len(arr)} rows; the index expects {rows}")
                 if len(arr) > rows:
                     _atomic_save(path, np.array(arr[:rows]))
                 del arr
@@ -565,12 +635,11 @@ class Index:
         if self.readonly:
             raise ReadOnlyIndex(f"the index at {self.home} is open read-only")
 
-    def _has_table(self, name: str) -> bool:
-        try:
-            return self.conn.execute("SELECT 1 FROM sqlite_master WHERE name=?",
-                                     (name,)).fetchone() is not None
-        except sqlite3.DatabaseError:
-            return False
+    def _damaged(self, source: str, year: int, why: str) -> RuntimeError:
+        stem = self.home / "vectors" / source / str(year)
+        return RuntimeError(
+            f"The vector shard {source}/{year} is damaged: {why}. Delete {stem}.npy and "
+            f"{stem}.ids.npy, then run \"crecsearch index --rebuild\" to rebuild the index.")
 
     def _paths(self, source: str, year: int) -> tuple[Path, Path]:
         base = self.home / "vectors" / source
