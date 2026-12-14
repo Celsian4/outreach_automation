@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException
 
 from crecsearch import search as search_mod
 from crecsearch.config import DEFAULTS as INDEX_DEFAULTS
+from crecsearch.embed import ModelNotInstalled
 from crecsearch.index import Index, IndexMissing
 from crecsearch.search import Filters, SearchSettings, query_words
 
@@ -32,6 +33,8 @@ from . import db
 NOT_INDEXED = "The Record index isn't on this server yet. Run crecsearch sync from the Mac."
 SCANNED_LABEL = "Scanned text: check the PDF before quoting."
 MODEL_UNAVAILABLE = "The search model couldn't be loaded, so searching is unavailable. Try again later."
+MODEL_NOT_INSTALLED = ("Search model not installed on this server, so searching is unavailable. "
+                       "Whoever runs the site: see \"Search model\" in docs/record-search.md.")
 MODEL_MISMATCH = "The search model doesn't match the index, so searching is unavailable until the index is rebuilt."
 SEARCH_FAILED = "The search hit an unexpected problem and couldn't finish. Try again, or tell whoever runs this site."
 MODEL_RETRY_SECONDS = 60
@@ -126,7 +129,7 @@ class _Embedders:
         self._lock = threading.Lock()
         self._key = None
         self._embedder = None
-        self._failed: tuple | None = None  # (key, monotonic time) of the last load failure
+        self._failed: tuple | None = None  # (key, monotonic time, not installed?) of the last failure
         self.query_lock = threading.Lock()  # one query embedding at a time (tokenizers aren't re-entrant)
 
     def get(self, index: Index):
@@ -135,6 +138,8 @@ class _Embedders:
             if self._embedder is None or self._key != (model, dims):
                 if self._failed and self._failed[0] == (model, dims) \
                         and time.monotonic() - self._failed[1] < MODEL_RETRY_SECONDS:
+                    if self._failed[2]:
+                        raise ModelNotInstalled(model)
                     raise RuntimeError("model load failed recently")
                 factory = self.factory
                 if factory is None:
@@ -142,9 +147,13 @@ class _Embedders:
                     factory = Embedder
                 try:
                     self._embedder, self._key = factory(model, dims), (model, dims)
+                except ModelNotInstalled as exc:
+                    log.error("Record search: %s", exc)
+                    self._failed = ((model, dims), time.monotonic(), True)
+                    raise
                 except Exception:
                     log.exception("Record search: the embedding model failed to load")
-                    self._failed = ((model, dims), time.monotonic())
+                    self._failed = ((model, dims), time.monotonic(), False)
                     raise
                 self._failed = None
             return _Locked(self._embedder, self.query_lock)
@@ -218,6 +227,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
         try:
             try:
                 emb = embedders.get(ix)
+            except ModelNotInstalled:
+                raise _Problem(MODEL_NOT_INSTALLED, 503) from None
             except Exception:
                 raise _Problem(MODEL_UNAVAILABLE, 503) from None
             try:

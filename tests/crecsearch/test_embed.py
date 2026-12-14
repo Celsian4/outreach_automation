@@ -143,3 +143,44 @@ def test_real_model_query_nearer_its_document():  # pragma: no cover - needs the
 
 def test_embed_module_exposes_no_model_at_import():
     assert not hasattr(embed, "SentenceTransformer")
+
+
+# --- a model that isn't installed (Task 11 fix round) --------------------------------------
+
+def _fake_hub(monkeypatch, cached: dict[str, str]):
+    hub = types.ModuleType("huggingface_hub")
+    hub.try_to_load_from_cache = lambda repo_id, filename: cached.get(f"{repo_id}/{filename}")
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+
+def test_missing_model_offline_is_model_not_installed(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    _fake_hub(monkeypatch, {})
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    with pytest.raises(embed.ModelNotInstalled) as info:
+        Embedder("org/absent", 8)
+    assert "Search model not installed" in str(info.value) and "org/absent" in str(info.value)
+    assert isinstance(info.value, RuntimeError)
+    assert _Model.instances == []  # it didn't try (and fail obscurely) to load it
+
+
+def test_cached_model_offline_loads(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    _fake_hub(monkeypatch, {"org/here/modules.json": "/srv/models/hub/x/modules.json"})
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    Embedder("org/here", 8)
+    assert len(_Model.instances) == 1
+
+
+def test_online_does_not_check_the_cache(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    _fake_hub(monkeypatch, {})
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    Embedder("org/any", 8)
+    assert len(_Model.instances) == 1
+
+
+def test_missing_model_library_is_model_not_installed(monkeypatch):
+    monkeypatch.setitem(sys.modules, "sentence_transformers", None)  # import fails
+    with pytest.raises(embed.ModelNotInstalled, match="Search model not installed"):
+        Embedder("org/any", 8)

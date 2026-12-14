@@ -116,7 +116,8 @@ SETTING_LABELS = {
     "search_match_threshold_pct": "Record search: a passage matches at this percent of the best score",
     "search_year_from": "Record search: first year offered in the form",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
-    "update_hour": "Hour of day (0-23) the nightly Record update runs",
+    "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
+                   "(a change takes effect after running update.sh on the server)",
 }
 
 

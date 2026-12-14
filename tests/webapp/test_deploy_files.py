@@ -277,8 +277,8 @@ def test_dockerfile_installs_cpu_torch_then_search_extra_and_bakes_the_model():
     assert cpu < dockerfile.index('".[search]"')
     assert re.search(r"^ARG MODEL_ID=" + re.escape(DEFAULTS["model"]) + "$", dockerfile, re.M)
     assert "HF_HOME=/srv/models" in dockerfile
-    assert dockerfile.index("SentenceTransformer") < dockerfile.index("HF_HUB_OFFLINE=1")
-    assert dockerfile.index("USER app") > dockerfile.index("SentenceTransformer")
+    assert dockerfile.index("fetch-model.py") < dockerfile.index("HF_HUB_OFFLINE=1")
+    assert dockerfile.index("USER app") > dockerfile.index("fetch-model.py")
 
 
 def test_search_requirements_are_separate_and_unpinned():
@@ -299,7 +299,10 @@ def test_update_timer_is_nightly_and_persistent():
     service = _text(DEPLOY / "crecsearch-update.service")
     exec_line = [ln for ln in service.splitlines() if ln.startswith("ExecStart=")][0]
     args = shlex.split(exec_line[len("ExecStart="):])
-    assert args[1:] == ["run", "--rm", "--no-deps", "-T", "indexer"]
+    # the host lock the swap wrapper also takes (a swap never lands mid-update)
+    assert args[:2] == ["/usr/bin/flock", "/run/crecsearch.lock"]
+    assert args[2] == "/opt/templatemerge/compose.sh"
+    assert args[3:] == ["run", "--rm", "--no-deps", "-T", "indexer"]
     assert "Type=oneshot" in service
 
 
@@ -310,7 +313,7 @@ def test_scripts_install_the_update_timer_from_the_update_hour_setting(script):
     helper = _text(DEPLOY / "install-search-timer.sh")
     assert "update_hour" in helper and "crecsearch-update.timer" in helper
     assert "systemctl enable --now crecsearch-update.timer" in helper
-    assert "|| hour=3" in helper or "hour=3" in helper  # default when the site isn't up
+    assert "|| hour=3" in helper  # default when the site isn't up
 
 
 def test_setup_asks_for_the_key_once_and_writes_it_to_env():
@@ -338,3 +341,344 @@ def test_docs_cover_sync_setup_and_the_mac_guide():
                    "crecsearch sources add", "crecsearch sources remove", "crecsearch config",
                    "GOVINFO_API_KEY", "Another crecsearch process is writing", "is damaged"):
         assert needle in guide, needle
+
+
+# --- Task 11 fix round 1 ------------------------------------------------------------------
+
+import os  # noqa: E402
+import stat  # noqa: E402
+import sys  # noqa: E402
+
+needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+
+
+def _stub(path: Path, body: str) -> Path:
+    path.write_text("#!/usr/bin/env bash\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+def _copy_script(name: str, tmp_path: Path, replace: dict[str, str]) -> Path:
+    """deploy/NAME with its fixed paths pointed into tmp_path (each line must exist)."""
+    text = _text(DEPLOY / name)
+    for old, new in replace.items():
+        assert old in text, old
+        text = text.replace(old, new)
+    out = tmp_path / name
+    out.write_text(text)
+    return out
+
+
+# I1: the model download never stops the website build; an optional token is a build secret.
+
+def test_dockerfile_downloads_the_model_with_a_build_secret_and_a_warning():
+    dockerfile = _text(ROOT / "Dockerfile")
+    assert dockerfile.startswith("# syntax=docker/dockerfile:1")
+    run = [ln for ln in dockerfile.splitlines() if "fetch-model.py" in ln and ln.startswith("RUN")]
+    assert len(run) == 1
+    assert "--mount=type=secret,id=hf_token" in run[0] and "required=false" in run[0]
+    assert '"$MODEL_ID"' in run[0]
+    # never a build argument or an ENV: those end up in the image
+    assert not re.search(r"^(ARG|ENV)\b.*(HF_TOKEN|hf_token|TOKEN)", dockerfile, re.M)
+    assert "SentenceTransformer(sys.argv[1])" not in dockerfile  # the bare download is gone
+    assert dockerfile.index("fetch-model.py") < dockerfile.index("HF_HUB_OFFLINE=1")
+
+
+def test_compose_passes_the_token_file_only_as_a_build_secret():
+    app = _app()
+    build = _block(app, "build:", 4)
+    assert re.search(r"^\s+secrets:\n\s+- hf_token$", build, re.M), build
+    secrets = _block(_compose(), "secrets:", 0)
+    assert re.search(r"^  hf_token:\n    file: \$\{TEMPLATEMERGE_HF_TOKEN_FILE:-/dev/null\}$",
+                     secrets, re.M), secrets
+    assert "HF_TOKEN" not in app.replace("TEMPLATEMERGE_HF_TOKEN_FILE", "")
+    assert "HF_TOKEN" not in _indexer()
+
+
+def _fake_st_dir(tmp_path: Path, behaviour: str) -> Path:
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    (mods / "sentence_transformers.py").write_text(
+        "import os\n"
+        "class SentenceTransformer:\n"
+        "    def __init__(self, model_id, token=None, **kw):\n"
+        "        open(os.environ['ST_LOG'], 'w').write(repr((model_id, token)))\n"
+        + behaviour)
+    return mods
+
+
+def _fetch(tmp_path: Path, mods: Path, token: str | None):
+    token_file = tmp_path / "hf_token"
+    if token is not None:
+        token_file.write_text(token + "\n")
+    env = dict(os.environ, PYTHONPATH=str(mods), ST_LOG=str(tmp_path / "st.log"),
+               HF_HOME=str(tmp_path / "models"))
+    return subprocess.run([sys.executable, str(DEPLOY / "fetch-model.py"), "org/some-model",
+                           "--token-file", str(token_file)],
+                          capture_output=True, text=True, env=env)
+
+
+def test_fetch_model_failure_warns_once_and_lets_the_build_go_on(tmp_path):
+    secret = "hf_SECRETtoken123"
+    mods = _fake_st_dir(tmp_path, f"        raise OSError('401 gated repo; token {secret} refused')\n")
+    (tmp_path / "models/hub/models--org--some-model").mkdir(parents=True)  # a partial download
+    r = _fetch(tmp_path, mods, secret)
+    assert r.returncode == 0
+    assert r.stdout == ""
+    lines = [ln for ln in r.stderr.splitlines() if ln.strip()]
+    assert len(lines) == 1, r.stderr
+    line = lines[0]
+    assert line.startswith("WARNING")
+    for needle in ("MODEL_ID=org/some-model", "crecsearch/config.py", "Search model not installed",
+                   "HF_TOKEN", "/opt/templatemerge/.env"):
+        assert needle in line, needle
+    assert secret not in r.stderr
+    assert eval((tmp_path / "st.log").read_text()) == ("org/some-model", secret)
+    # nothing half-downloaded stays behind to look like an installed model
+    assert not (tmp_path / "models/hub/models--org--some-model").exists()
+
+
+def test_fetch_model_success_is_quiet_and_works_without_a_token(tmp_path):
+    mods = _fake_st_dir(tmp_path, "        pass\n")
+    r = _fetch(tmp_path, mods, None)
+    assert r.returncode == 0 and "WARNING" not in r.stderr
+    assert eval((tmp_path / "st.log").read_text()) == ("org/some-model", None)
+    r = _fetch(tmp_path, mods, "")  # empty secret file (no HF_TOKEN in .env) = no token
+    assert eval((tmp_path / "st.log").read_text()) == ("org/some-model", None)
+
+
+@needs_bash
+def test_build_image_hands_the_token_to_compose_as_a_temporary_root_only_file(tmp_path):
+    secret = "hf_SECRETtoken123"
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / ".env").write_text(f"TEMPLATEMERGE_SECRET=x\nHF_TOKEN={secret}\n")
+    log = tmp_path / "compose.log"
+    _stub(base / "compose.sh",
+          f'f=$TEMPLATEMERGE_HF_TOKEN_FILE\n'
+          f'echo "args=$*" > {log}\n'
+          f'echo "content=$(cat "$f")" >> {log}\n'
+          f'echo "mode=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" >> {log}\n'
+          f'echo "file=$f" >> {log}\n')
+    script = _copy_script("build-image.sh", tmp_path, {"BASE=/opt/templatemerge": f"BASE={base}"})
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert secret not in r.stdout + r.stderr
+    got = dict(ln.split("=", 1) for ln in log.read_text().splitlines())
+    assert got["args"] == "build --pull"
+    assert got["content"] == secret and got["mode"] == "600"
+    assert not Path(got["file"]).exists()  # removed after the build
+    # no HF_TOKEN line: an empty secret file, still removed
+    (base / ".env").write_text("TEMPLATEMERGE_SECRET=x\n")
+    assert subprocess.run(["bash", str(script)], capture_output=True).returncode == 0
+    got = dict(ln.split("=", 1) for ln in log.read_text().splitlines())
+    assert got["content"] == "" and not Path(got["file"]).exists()
+
+
+@pytest.mark.parametrize("script", ["setup.sh", "update.sh"])
+def test_setup_and_update_build_through_build_image(script):
+    text = _text(DEPLOY / script)
+    assert "deploy/build-image.sh" in text
+    assert not re.search(r'"\$COMPOSE" build', text)
+
+
+def test_docs_explain_the_model_token_and_the_missing_model_message():
+    guide = _text(ROOT / "docs/record-search.md")
+    for needle in ("HF_TOKEN", "/opt/templatemerge/.env", "Search model not installed",
+                   "crecsearch/config.py", "MODEL_ID"):
+        assert needle in guide, needle
+    assert "HF_TOKEN" in _text(DEPLOY / ".env.example")
+    assert "Search model not installed" in _text(ROOT / "docs/web-setup.md")
+
+
+# I2, M2, M6: the swap wrapper.
+
+def _wrapper(tmp_path: Path, compose_exit: int = 0):
+    base = tmp_path / "base"
+    record = base / "data" / "record"
+    (record / "incoming-1").mkdir(parents=True)
+    (record / "incoming-1" / "record.db").write_text("")
+    log = tmp_path / "calls.log"
+    _stub(base / "compose.sh", f'echo "compose $*" >> {log}\nexit {compose_exit}\n')
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _stub(bindir / "chown", f'echo "chown $*" >> {log}\n')
+    script = _copy_script("crecsearch-swap-in", tmp_path, {
+        "BASE=/opt/templatemerge": f"BASE={base}",
+        "LOCK=/run/crecsearch.lock": f"LOCK={tmp_path}/crecsearch.lock",
+        '[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"': ":",
+    })
+
+    def run(*args):
+        env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}")
+        r = subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env)
+        calls = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return r, calls
+
+    return record, run
+
+
+@needs_bash
+def test_swap_wrapper_swaps_then_gives_the_new_index_to_the_app_user(tmp_path):
+    record, run = _wrapper(tmp_path)
+    r, calls = run("--incoming", f"{record}/incoming-1", "--current", f"{record}/current")
+    assert r.returncode == 0, r.stderr
+    assert calls == [
+        "compose run --rm --no-deps -T indexer python -m crecsearch swap-in "
+        "--incoming /data/record/incoming-1 --current /data/record/current",
+        f"chown -R 10001:10001 {record}/current",
+    ]
+
+
+@needs_bash
+def test_failed_swap_leaves_the_copy_owned_by_the_ssh_user_for_a_retry(tmp_path):
+    record, run = _wrapper(tmp_path, compose_exit=1)
+    r, calls = run("--incoming", f"{record}/incoming-1", "--current", f"{record}/current")
+    assert r.returncode != 0
+    assert calls[0].startswith("compose run")
+    assert not [c for c in calls if c.startswith("chown")]  # rsync can still write the copy
+
+
+@needs_bash
+@pytest.mark.skipif(shutil.which("flock") is None, reason="needs flock")
+def test_swap_wrapper_refuses_while_the_nightly_update_holds_the_lock(tmp_path):
+    record, run = _wrapper(tmp_path)
+    holder = subprocess.Popen(["flock", str(tmp_path / "crecsearch.lock"), "sleep", "30"])
+    try:
+        import time
+        for _ in range(50):
+            if subprocess.run(["flock", "-n", str(tmp_path / "crecsearch.lock"), "true"]).returncode:
+                break
+            time.sleep(0.05)
+        r, calls = run("--incoming", f"{record}/incoming-1", "--current", f"{record}/current")
+    finally:
+        holder.kill()
+        holder.wait()
+    assert r.returncode != 0 and calls == []
+    assert "nightly Record update is running" in r.stderr
+    assert "crecsearch sync again" in r.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize("args", [
+    ["--incoming", "{r}/incoming-1/../incoming-1", "--current", "{r}/current"],
+    ["--incoming", "{r}/../record/incoming-1", "--current", "{r}/current"],
+    ["--incoming", "/tmp/incoming-1", "--current", "{r}/current"],
+    ["--incoming", "{r}/current.old-1", "--current", "{r}/current"],
+    ["--incoming", "{r}/incoming-missing", "--current", "{r}/current"],
+    ["--incoming", "{r}/incoming-1", "--current", "{r}/other"],
+    ["--incoming", "{r}/incoming-1", "--current", "{r}/current/"],
+    ["--incoming", "{r}/incoming-1", "--current", "{r}/incoming-1"],
+    ["--incoming", "{r}/incoming-1", "--incoming", "{r}/incoming-1", "--current", "{r}/current"],
+    ["--incoming", "{r}/incoming-1", "--current", "{r}/current", "--current", "{r}/current"],
+    ["--incoming", "{r}/incoming-1"],
+    ["--current", "{r}/current"],
+    ["--incoming"],
+    ["--other", "x"],
+])
+def test_swap_wrapper_rejects_bad_arguments(tmp_path, args):
+    record, run = _wrapper(tmp_path)
+    r, calls = run(*[a.replace("{r}", str(record)) for a in args])
+    assert r.returncode == 2, (args, r.stderr)
+    assert calls == []  # neither compose nor chown ran
+
+
+# M3: the indexer has its own network.
+
+def test_indexer_has_its_own_egress_only_network():
+    indexer = _indexer()
+    nets = _list_items(indexer, "networks")
+    assert nets == ["indexer"], nets
+    assert "web" not in nets and "ipv4_address" not in indexer
+    top = _block(_compose(), "networks:", 0)
+    assert re.search(r"^  indexer: \{\}$", top, re.M)  # a plain bridge: it must reach govinfo
+    assert "internal: true" not in top
+
+
+# M4: the timer's zone and hour.
+
+def _timer_install(tmp_path: Path, env_lines: str, compose_body: str, zones=("Europe/London",)):
+    base = tmp_path / "base"
+    (base / "src" / "deploy").mkdir(parents=True)
+    for name in ("crecsearch-update.service", "crecsearch-update.timer"):
+        shutil.copy(DEPLOY / name, base / "src" / "deploy" / name)
+    (base / ".env").write_text(env_lines)
+    _stub(base / "compose.sh", compose_body)
+    units = tmp_path / "units"
+    units.mkdir()
+    zoneinfo = tmp_path / "zoneinfo"
+    for z in zones:
+        (zoneinfo / z).parent.mkdir(parents=True, exist_ok=True)
+        (zoneinfo / z).write_text("")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    _stub(bindir / "systemctl", "exit 0\n")
+    script = _copy_script("install-search-timer.sh", tmp_path, {
+        "BASE=/opt/templatemerge": f"BASE={base}",
+        "UNIT_DIR=/etc/systemd/system": f"UNIT_DIR={units}",
+        "ZONEINFO=/usr/share/zoneinfo": f"ZONEINFO={zoneinfo}",
+    })
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}")
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    timer = (units / "crecsearch-update.timer").read_text()
+    return re.search(r"^OnCalendar=(.*)$", timer, re.M).group(1), r.stdout
+
+
+@needs_bash
+def test_timer_uses_the_update_hour_in_the_site_time_zone(tmp_path):
+    cal, out = _timer_install(tmp_path, "TEMPLATEMERGE_TZ=Europe/London\n", 'echo " 5"\n')
+    assert cal == "*-*-* 05:00 Europe/London"
+    assert "05:00 Europe/London" in out
+
+
+@needs_bash
+def test_timer_falls_back_to_3_and_utc(tmp_path):
+    cal, _ = _timer_install(tmp_path, "TEMPLATEMERGE_SECRET=x\n", "exit 1\n")
+    assert cal == "*-*-* 03:00 UTC"
+
+
+@needs_bash
+@pytest.mark.parametrize("tz", ["Mars/Olympus", "../../etc/passwd", "UTC; rm -rf /"])
+def test_timer_ignores_an_unknown_or_odd_zone(tmp_path, tz):
+    cal, _ = _timer_install(tmp_path, f"TEMPLATEMERGE_TZ={tz}\n", 'echo 4\n')
+    assert cal == "*-*-* 04:00 UTC"
+
+
+def test_update_hour_label_names_the_zone_and_update_sh():
+    from webapp.app import SETTING_LABELS
+    label = SETTING_LABELS["update_hour"]
+    assert "time zone" in label and "update.sh" in label
+
+
+# M7: SUDO_GID.
+
+@pytest.mark.parametrize("script", ["setup.sh", "update.sh"])
+def test_scripts_warn_when_sudo_gid_is_unset(script):
+    text = _text(DEPLOY / script)
+    assert "if [[ -z ${SUDO_GID:-} ]]" in text
+    assert "Warning: SUDO_GID is not set" in text
+
+
+# M1, Ruling G, M8: docs.
+
+def test_mac_guide_shows_both_key_routes_without_echoing_the_key():
+    guide = _text(ROOT / "docs/record-search.md")
+    file_at, export_at = guide.index("~/.config/crecsearch/govinfo_key"), guide.index(
+        "export GOVINFO_API_KEY=")
+    assert file_at < export_at
+    assert not re.search(r"echo .*(KEY|key)", guide)
+    decisions = _text(ROOT / "docs/build-decisions.md")
+    assert ("Search Task 11: Ruling: the govinfo key may also be read from "
+            "~/.config/crecsearch/govinfo_key on the Mac (never in the repo or Settings); the "
+            "server uses GOVINFO_API_KEY in .env — cost if wrong: remove load_key's file fallback "
+            "and one doc section.") in decisions
+
+
+def test_docs_use_one_ssh_login_placeholder():
+    guide = _text(ROOT / "docs/record-search.md")
+    web = _text(ROOT / "docs/web-setup.md")
+    logins = set(re.findall(r"\b(\w+)@203\.0\.113\.10", guide + web))
+    assert logins == {"ubuntu"}, logins
+    assert "sudoers" in guide and "ubuntu ALL=(root)" in web

@@ -102,8 +102,9 @@ timer, and install the swap command described below.
    `ssh ubuntu@203.0.113.10` works without a password prompt. (Otherwise add the Mac's
    `~/.ssh/id_ed25519.pub` line to `~/.ssh/authorized_keys` on the server.)
 3. **Let that login run the swap command, and only that.** On the server:
-   `sudo visudo -f /etc/sudoers.d/crecsearch` and put exactly one line in the file (change
-   `ubuntu` to your login if different):
+   `sudo visudo -f /etc/sudoers.d/crecsearch` and put exactly one line in the file. It names
+   the login that `crecsearch sync` uses (`ubuntu`, as in `ubuntu@203.0.113.10` here and in
+   `docs/record-search.md`); change `ubuntu` to your login if different:
 
    ```
    ubuntu ALL=(root) NOPASSWD: /usr/local/bin/crecsearch-swap-in
@@ -115,14 +116,22 @@ timer, and install the swap command described below.
 4. **First sync** (on the Mac, after `crecsearch index`):
    `crecsearch sync ubuntu@203.0.113.10:/opt/templatemerge/data/record`
 
-The nightly update runs at the site's **update_hour** setting (default 3 = 03:00 server
-time), through `crecsearch-update.timer`. The hour is read when `setup.sh`/`update.sh` runs, so
-after changing it in Settings run `update.sh` again. It does nothing until the first sync.
+The nightly update runs at the site's **update_hour** setting (default 3 = 03:00) in the
+site's time zone (`TEMPLATEMERGE_TZ` in `/opt/templatemerge/.env`; UTC if that is missing),
+through `crecsearch-update.timer`. Both are read when `setup.sh`/`update.sh` runs, so after
+changing either run `update.sh` again. It does nothing until the first sync.
 Check it: `systemctl list-timers crecsearch-update.timer`, and its last run:
 `journalctl -u crecsearch-update.service -e`. Run it by hand:
 `sudo systemctl start crecsearch-update.service`. It uses one CPU core
 (`CRECSEARCH_CPUS=2` in `/opt/templatemerge/.env` changes that, then run `update.sh`) and up
-to 2 GB of memory.
+to 2 GB of memory. While it runs, `crecsearch sync` from the Mac refuses to swap (it says
+"The nightly Record update is running on the server"); run the sync again afterwards.
+
+If the Record search page says **"Search model not installed"**, the model download failed
+when the image was built (the build printed a `WARNING: the Record search model MODEL_ID=...`
+line); the rest of the site works. A gated model needs `HF_TOKEN=...` in
+`/opt/templatemerge/.env` and another `update.sh`: see "Search model" in
+`docs/record-search.md`.
 
 ## Later
 

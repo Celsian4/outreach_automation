@@ -9,6 +9,10 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      # Optional Hugging Face token for the model download (deploy/build-image.sh); a build
+      # secret only, never in the image or the containers' environment.
+      secrets:
+        - hf_token
     image: templatemerge-web:local
     restart: unless-stopped
     environment:
@@ -46,6 +50,7 @@ services:
   # The Record search's nightly update. Not started by "up -d" (profile "indexer"); the
   # crecsearch-update.timer runs it with "compose.sh run --rm --no-deps -T indexer". It gets
   # the index folder read-write, nothing else, and needs the network only for api.govinfo.gov.
+  # deploy/crecsearch-swap-in also runs it (for "crecsearch swap-in"); both hold a host lock.
   indexer:
     profiles: ["indexer"]
     image: templatemerge-web:local
@@ -67,8 +72,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Its own network: outbound to api.govinfo.gov only, no route to the app or Caddy.
     networks:
-      - web
+      - indexer
     logging: *logging
 
   caddy:
@@ -107,6 +113,12 @@ networks:
     ipam:
       config:
         - subnet: 10.77.0.0/24
+  # The nightly indexer's own bridge (not internal: it must reach api.govinfo.gov).
+  indexer: {}
+
+secrets:
+  hf_token:
+    file: ${TEMPLATEMERGE_HF_TOKEN_FILE:-/dev/null}
 
 volumes:
   caddy_data:

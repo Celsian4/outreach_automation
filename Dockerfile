@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # The website (webapp) for deploy/docker-compose.yml. Build from the repository root.
 FROM python:3.13-slim
 
@@ -36,10 +37,15 @@ RUN pip install ".[search]" \
 # The embedding model is downloaded now, at build time, so the site and the nightly indexer
 # never fetch it at run time. MODEL_ID must be the index's model (crecsearch/config.py
 # DEFAULTS["model"]); build with --build-arg MODEL_ID=... if the index uses another.
+# If the download fails the build still succeeds, without the model: fetch-model.py prints one
+# WARNING line and Record search then says "Search model not installed". A token for a gated
+# model comes only as the BuildKit secret "hf_token" (deploy/build-image.sh passes HF_TOKEN from
+# the server's .env), so it is in no image layer.
 ARG MODEL_ID=google/embeddinggemma-2-text
 ENV HF_HOME=/srv/models
-RUN python -c "import sys; from sentence_transformers import SentenceTransformer; SentenceTransformer(sys.argv[1])" "$MODEL_ID" \
- && chmod -R a+rX /srv/models
+COPY deploy/fetch-model.py ./deploy/
+RUN --mount=type=secret,id=hf_token,required=false python deploy/fetch-model.py "$MODEL_ID" \
+ && mkdir -p /srv/models && chmod -R a+rX /srv/models
 ENV HF_HUB_OFFLINE=1
 
 USER app

@@ -405,3 +405,16 @@ def test_govinfo_error_is_one_line(env, capsys):
     env.deps.make_client = boom
     assert env("index", "--source", "FAKEA") == 1
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_missing_model_is_reported_plainly(tmp_path, capsys):
+    from crecsearch.embed import ModelNotInstalled
+    e = Env(tmp_path)
+
+    def no_model(cfg):
+        raise ModelNotInstalled(cfg.get("model"))
+
+    e.deps.make_embedder = no_model
+    assert e("index", "--source", "FAKEA") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Search model not installed") and "Traceback" not in err

@@ -100,6 +100,11 @@ chown "$APP_UID:$APP_UID" "$BASE/data"
 # incoming-* copy folders in it: so group-writable for that user's group (the data folder
 # above is 711: others can pass through but not list it).
 install -d -m 2775 "$BASE/data/record"
+if [[ -z ${SUDO_GID:-} ]]; then
+    echo "Warning: SUDO_GID is not set (this was run as root, not with sudo from your login), so" >&2
+    echo "  $BASE/data/record gets the app's group and 'crecsearch sync' from the Mac will fail" >&2
+    echo "  with 'Permission denied'. Fix: sudo chgrp YOUR-SSH-LOGIN $BASE/data/record" >&2
+fi
 chown "$APP_UID:${SUDO_GID:-$APP_UID}" "$BASE/data/record"
 
 step "Writing the server secret to $BASE/.env"
@@ -127,7 +132,7 @@ EOF
 chmod 755 "$COMPOSE"
 
 step "Building and starting the website"
-"$COMPOSE" build --pull
+bash "$BASE/src/deploy/build-image.sh"
 "$COMPOSE" up -d
 ready=no
 for _ in $(seq 60); do

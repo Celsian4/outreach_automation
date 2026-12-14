@@ -384,6 +384,24 @@ def test_model_failure_logged_and_cached_for_a_minute(data_dir, clock, indexed, 
     assert len(calls) == 1 and "model missing" in caplog.text
 
 
+def test_model_not_installed_says_so_and_stays_cached(data_dir, clock, indexed):
+    from crecsearch.embed import ModelNotInstalled
+    from webapp.search import MODEL_NOT_INSTALLED
+    calls = []
+
+    def factory(model, dims):
+        calls.append(1)
+        raise ModelNotInstalled(model)
+
+    c = signed_in_client(make_app(data_dir, clock, indexed, factory))
+    for _ in range(2):
+        r = results(c)
+        assert r.status_code == 503
+        assert "Search model not installed" in html.unescape(r.text)
+        assert MODEL_NOT_INSTALLED in html.unescape(r.text)
+    assert len(calls) == 1
+
+
 def test_dims_mismatch_message_is_fixed_text(data_dir, clock, indexed):
     c = signed_in_client(make_app(data_dir, clock, indexed, lambda m, d: FakeEmbedder(DIMS + 1)))
     r = results(c)

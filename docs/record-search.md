@@ -31,19 +31,31 @@ Check it: `crecsearch --help` lists the commands.
 The Record comes from the government's govinfo service, which needs a free key.
 
 1. Go to <https://api.data.gov/signup/> and ask for a key. It arrives by email.
-2. Save it where `crecsearch` finds it by itself:
+2. Give it to `crecsearch` in one of two ways. Both start the same: select the key in the
+   email and copy it (Command-C). The commands below take it from the clipboard (`pbpaste`),
+   so the key never shows on screen and never lands in Terminal's history.
+
+   **A. Save it in a file (once; every new window finds it by itself).**
 
    ```
    mkdir -p ~/.config/crecsearch
-   echo 'PASTE-YOUR-KEY-HERE' > ~/.config/crecsearch/govinfo_key
-   chmod 600 ~/.config/crecsearch/govinfo_key
+   (umask 077; pbpaste | tr -d '[:space:]' > ~/.config/crecsearch/govinfo_key)
    ```
 
-   (Instead, you can type `export GOVINFO_API_KEY=PASTE-YOUR-KEY-HERE` in the window before
-   a command; the variable `GOVINFO_API_KEY` wins over the file. It lasts until you close the
-   window.)
+   The file `~/.config/crecsearch/govinfo_key` is readable only by you. To check it's there
+   without showing the key: `wc -c ~/.config/crecsearch/govinfo_key` (about 40 characters).
 
-Never put the key in the project folder or send it to anyone.
+   **B. Only for this Terminal window** (lasts until you close it):
+
+   ```
+   export GOVINFO_API_KEY="$(pbpaste | tr -d '[:space:]')"
+   ```
+
+   If both are set, `GOVINFO_API_KEY` wins over the file.
+
+Never put the key in the project folder or on the website's Settings page, and never send it
+to anyone. (The server keeps its own copy as `GOVINFO_API_KEY` in `/opt/templatemerge/.env`;
+`setup.sh` asks for it.)
 
 ## 3. Build the index
 
@@ -97,10 +109,12 @@ One-time server preparation is in `docs/web-setup.md` ("Record search on the ser
 that's done and the index has been built:
 
 ```
-crecsearch sync carter@203.0.113.10:/opt/templatemerge/data/record
+crecsearch sync ubuntu@203.0.113.10:/opt/templatemerge/data/record
 ```
 
-Use your own server login and address. It copies the index (not the big raw files) with
+`ubuntu@203.0.113.10` is the same server login and address as in `docs/web-setup.md`: use
+yours. The one-time `sudoers` line from `docs/web-setup.md` names that same login (`ubuntu`
+there); if you log in as someone else, both must say your login. It copies the index (not the big raw files) with
 `rsync`, then tells the server to switch to the new copy in one step, so people searching
 never see a half-copied index. If the connection drops, run the same command again: it
 carries on with the same copy. When it prints "Synced; the server is using the new index."
@@ -126,8 +140,42 @@ You can't sync while an index run is going: pause it first.
 * **A run ends with "Finished, but not everything was indexed"** and a list of reasons
   (govinfo was busy or a file was missing). Run `crecsearch index` again to retry only those.
 * **"rsync failed" or "swapping it in failed"** when syncing: the message says which step.
-  Check you can connect with `ssh carter@203.0.113.10`, then run the same sync command again.
-  "Swapping it in failed" means the copy is already on the server; the retry only repeats the
-  switch. A "sudo: a password is required" message means the one-time `sudoers` line from
-  `docs/web-setup.md` is missing.
+  Check you can connect with `ssh ubuntu@203.0.113.10`, then run the same sync command again.
+  "Swapping it in failed" means the copy is already on the server; the retry copies only
+  what changed since and repeats the switch. A "sudo: a password is required" message means
+  the one-time `sudoers` line from `docs/web-setup.md` is missing, or names another login
+  than the one in your sync command.
+* **"The nightly Record update is running on the server"** when syncing: the server is
+  updating its index right now (it runs once a night and can take a while). Run the same
+  sync command again later; check with `ssh ubuntu@203.0.113.10 systemctl is-active
+  crecsearch-update.service` (it says `inactive` when done).
+* **"Search model not installed"** on the website or in the nightly update's log: see
+  *Search model* below.
 * **The website says "The Record index isn't on this server yet."** Run `crecsearch sync`.
+
+## 8. Search model (on the server)
+
+The server's website image carries the embedding model, downloaded once when the image is
+built (`setup.sh`/`update.sh`); nothing downloads it later. It must be the same model the
+index was built with: the `MODEL_ID` line in the `Dockerfile` must equal `DEFAULTS["model"]` in
+`crecsearch/config.py` (and the index's `model` setting, `crecsearch config` on the Mac).
+
+If the download fails, the website is still built and runs; the build prints one line
+starting `WARNING: the Record search model MODEL_ID=...` and the Record search page (and the
+nightly update's log) says **"Search model not installed"**. Usual causes and fixes:
+
+* **The model is gated on Hugging Face** (you must accept its licence there). Accept it with
+  your Hugging Face account, create a *read* token at <https://huggingface.co/settings/tokens>,
+  and add one line to `/opt/templatemerge/.env` on the server
+  (`sudo nano /opt/templatemerge/.env`):
+
+  ```
+  HF_TOKEN=hf_...
+  ```
+
+  Then run `sudo bash /opt/templatemerge/src/deploy/update.sh`. The token is optional, read
+  only by `setup.sh`/`update.sh`, and handed to the build as a BuildKit secret: it is never a
+  build argument, never stored in the image, and never printed.
+* **A wrong `MODEL_ID`.** Fix it in `crecsearch/config.py` and the `Dockerfile`, then
+  `update.sh`.
+* **No network during the build.** Run `update.sh` again later.

@@ -9,7 +9,9 @@ ConditionPathExists=/opt/templatemerge/data/record/current
 
 [Service]
 Type=oneshot
-ExecStart=/opt/templatemerge/compose.sh run --rm --no-deps -T indexer
+# The host lock deploy/crecsearch-swap-in also takes: while this runs, a sync's swap is refused
+# (the Mac's sync says so and can simply be run again); this waits for a swap in progress.
+ExecStart=/usr/bin/flock /run/crecsearch.lock /opt/templatemerge/compose.sh run --rm --no-deps -T indexer
 # A first catch-up after a long gap can take hours; the timer won't start a second run
 # while this one is going.
 TimeoutStartSec=12h

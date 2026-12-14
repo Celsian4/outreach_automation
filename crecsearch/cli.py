@@ -23,6 +23,7 @@ from typing import Callable, Mapping, Sequence
 
 from crecsearch import govinfo, indexer
 from crecsearch.config import DEFAULTS, REBUILD_SETTINGS, Config
+from crecsearch.embed import ModelNotInstalled
 from crecsearch.index import DB_NAME, Index, IndexBusy, IndexMissing, remove_old, swap_in
 from crecsearch.progress import Progress, Status
 from crecsearch.sources import DEFAULT_REGISTRY, Registry
@@ -645,6 +646,9 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
         _err(str(exc))
         return 1
     except IndexMissing as exc:
+        _err(str(exc))
+        return 1
+    except ModelNotInstalled as exc:
         _err(str(exc))
         return 1
     except KeyboardInterrupt:

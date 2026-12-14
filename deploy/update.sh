@@ -21,10 +21,15 @@ fi
 install -m 644 deploy/templatemerge-cleanup.service deploy/templatemerge-cleanup.timer /etc/systemd/system/
 systemctl daemon-reload
 
-"$COMPOSE" build --pull
+bash deploy/build-image.sh
 install -d -m 711 "$BASE/data"
 if [[ ! -d "$BASE/data/record" ]]; then  # first update after the Record search was added
     install -d -m 2775 "$BASE/data/record"
+    if [[ -z ${SUDO_GID:-} ]]; then
+        echo "Warning: SUDO_GID is not set (this was run as root, not with sudo from your login), so" >&2
+        echo "  $BASE/data/record gets the app's group and 'crecsearch sync' from the Mac will fail" >&2
+        echo "  with 'Permission denied'. Fix: sudo chgrp YOUR-SSH-LOGIN $BASE/data/record" >&2
+    fi
     chown "10001:${SUDO_GID:-10001}" "$BASE/data/record"
 fi
 bash deploy/ask-govinfo-key.sh
