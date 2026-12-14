@@ -164,3 +164,14 @@ def test_should_stop_interrupts_a_rate_limit_wait():
 
 def test_stopped_is_not_a_govinfo_error():
     assert not issubclass(Stopped, GovInfoError)
+
+
+def test_load_key_prefers_env_then_file_then_none(tmp_path):
+    from crecsearch.govinfo import load_key
+    f = tmp_path / "key"
+    f.write_text("filekey\nsecond\n")
+    assert load_key({"GOVINFO_API_KEY": " abc "}, f) == "abc"
+    assert load_key({}, f) == "filekey"
+    assert load_key({}, tmp_path / "none") is None
+    f.write_text("")
+    assert load_key({}, f) is None

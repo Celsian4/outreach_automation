@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from crecsearch import cli
+from crecsearch.index import Index
+from crecsearch.progress import Progress
+from tests.crecsearch import corpus
+from tests.crecsearch.fakes import FakeEmbedder
+
+TODAY = date(2021, 12, 31)
+
+
+class Env:
+    """Fake dependencies for cli.main: corpus transport, fake embedder, recording runner."""
+
+    def __init__(self, tmp_path, *, key="k", transport=None, platform="linux", env=None):
+        self.home = tmp_path / "home"
+        self.transport = transport if transport is not None else corpus.transport()
+        self.commands: list[list[str]] = []
+        self.execs: list[tuple[list[str], dict]] = []
+        self.answers: list[str] = []
+        self.embedders = 0
+        env = {"GOVINFO_API_KEY": key} if env is None and key else (env or {})
+        self.deps = cli.Deps(
+            env=env, registry=corpus.registry(), platform=platform, today=lambda: TODAY,
+            run=self._run, make_client=lambda k, share: corpus.client(self.transport),
+            make_embedder=self._embedder, execv=lambda argv, env: self.execs.append((argv, env)),
+            ask=self._ask)
+        self.prompts: list[str] = []
+
+    def _ask(self, prompt):
+        self.prompts.append(prompt)
+        return self.answers.pop(0) if self.answers else ""
+
+    def _run(self, argv):
+        self.commands.append(list(argv))
+        return 0
+
+    def _embedder(self, cfg):
+        self.embedders += 1
+        return FakeEmbedder(8)
+
+    def __call__(self, *args, home=True):
+        argv = list(args) + (["--home", str(self.home)] if home else [])
+        return cli.main(argv, self.deps)
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+def passages(home) -> int:
+    with Index(home, readonly=True) as ix:
+        return sum(sum(v.values()) for v in ix.coverage().values())
+
+
+def test_pause_file_created(env):
+    assert env("pause") == 0
+    assert (env.home / "PAUSE").is_file()
+
+
+def test_status_prints_counts_per_decade(env, capsys):
+    env.home.mkdir()
+    p = Progress(env.home / "progress.db")
+    p.add_listed("FAKEA", date(2019, 1, 1), date(2019, 12, 31), [("g1", "p1", 2019), ("g2", "p1", 2019)])
+    p.add_listed("FAKEA", date(2021, 1, 1), date(2021, 12, 31), [("g3", "p2", 2021)])
+    p.mark_downloaded("FAKEA", "g1")
+    p.mark_failure("FAKEA", "g3", "boom")
+    p.close()
+    assert env("status") == 0
+    out = capsys.readouterr().out
+    assert "FAKEA 2020s" in out and "FAKEA 2010s" in out
+    line = [x for x in out.splitlines() if x.startswith("FAKEA 2010s")][0]
+    assert "listed 1" in line and "downloaded 1" in line and "indexed 0" in line
+    assert "boom" in out and "passages/s" in out
+
+
+def test_status_without_progress(env, capsys):
+    assert env("status") == 0
+    assert "Nothing indexed yet" in capsys.readouterr().out
+
+
+def test_index_runs_and_reports_done(env, capsys):
+    assert env("index", "--source", "FAKEA") == 0
+    assert passages(env.home) > 0
+    assert not (env.home / "RUNNING").exists()
+    assert env.embedders == 1
+
+
+def test_index_incomplete_exits_3_with_reasons(tmp_path, capsys):
+    bad = corpus.granules(corpus.packages("FAKEA", 2020)[0])[0]
+    e = Env(tmp_path, transport=corpus.transport(missing_summaries=(bad,)))
+    assert e("index", "--source", "FAKEA") == 3
+    assert "failed" in capsys.readouterr().out
+
+
+def test_index_unknown_source_lists_available(env, capsys):
+    assert env("index", "--source", "NOPE") == 2
+    assert "FAKEA, FAKEB" in capsys.readouterr().err
+
+
+def test_index_refuses_second_run(env, capsys):
+    env.home.mkdir()
+    (env.home / "RUNNING").write_text(str(os.getppid()))
+    assert env("index", "--source", "FAKEA") == 1
+    assert "already running" in capsys.readouterr().err
+
+
+def test_index_ignores_stale_running_file(env):
+    env.home.mkdir()
+    (env.home / "RUNNING").write_text("999999999")
+    assert env("index", "--source", "FAKEA", "--to", "2019") == 0
+
+
+def test_missing_api_key_message(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("crecsearch.govinfo.KEY_FILE", tmp_path / "nokey")
+    e = Env(tmp_path, key=None, env={})
+    assert e("index", "--source", "FAKEA") == 1
+    assert capsys.readouterr().err.strip() == "Set GOVINFO_API_KEY to your api.data.gov key."
+    assert e.embedders == 0 and "Traceback" not in capsys.readouterr().err
+
+
+def test_sources_list_add_remove_validate_names(env, capsys):
+    assert env("sources", "add", "NOPE") == 2
+    err = capsys.readouterr().err
+    assert "FAKEA, FAKEB" in err
+    assert env("sources", "remove", "NOPE") == 2
+    assert env("sources", "add", "FAKEA", "--from", "2020", "--to", "2021") == 0
+    capsys.readouterr()
+    assert env("sources") == 0
+    out = capsys.readouterr().out
+    assert "FAKEA" in out and "2020-2021" in out and "FAKEB" in out and "not enabled" in out
+
+
+def test_sources_remove_needs_confirmation(env, capsys):
+    assert env("index", "--source", "FAKEA") == 0
+    before = passages(env.home)
+    env.answers = ["n"]
+    assert env("sources", "remove", "FAKEA") == 0
+    assert env.prompts == [f"Remove {before} passages from FAKEA? [y/N] "]
+    assert passages(env.home) == before
+    env.answers = ["y"]
+    assert env("sources", "remove", "FAKEA") == 0
+    assert passages(env.home) == 0
+    assert "FAKEA" not in cli.indexer._read_config(env.home).sources_enabled
+
+
+def test_sources_remove_yes_and_year_range(env):
+    assert env("index", "--source", "FAKEA") == 0
+    assert env("sources", "add", "FAKEA", "--from", "2019") == 0
+    before = passages(env.home)
+    assert env("sources", "remove", "FAKEA", "--from", "2019", "--to", "2019", "--yes") == 0
+    with Index(env.home, readonly=True) as ix:
+        assert 2019 not in ix.coverage()["FAKEA"] and 2020 in ix.coverage()["FAKEA"]
+    assert cli.indexer._read_config(env.home).sources_enabled["FAKEA"] == [2020, None]
+    assert passages(env.home) < before
+    assert env("sources", "remove", "FAKEA", "--from", "2021", "--to", "2021", "--yes") == 1  # middle
+
+
+def test_config_lists_and_sets(env, capsys):
+    assert env("config", "set", "batch_seconds", "30") == 0
+    assert "restart" not in capsys.readouterr().out
+    assert env("config") == 0
+    out = capsys.readouterr().out
+    assert "batch_seconds" in out and "30" in out and "passage_words" in out
+    assert env("config", "set", "batch_seconds", "x") == 1
+    assert env("config", "set", "nope", "1") == 1
+
+
+def test_config_set_rebuild_warning(env, capsys):
+    assert env("config", "set", "passage_words", "250") == 0
+    assert ('This changes how the index is built; run "crecsearch index --rebuild" to apply it.'
+            in capsys.readouterr().out)
+
+
+def test_sync_excludes_raw_and_refuses_while_running(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    (env.home / "RUNNING").write_text(str(os.getppid()))
+    assert env("sync", "carter@host:/opt/data/record") == 1
+    assert env.commands == [] and "in progress" in capsys.readouterr().err
+    (env.home / "RUNNING").unlink()
+    assert env("sync", "carter@host:/opt/data/record") == 0
+    rsync, ssh = env.commands
+    assert rsync[:3] == ["rsync", "-a", "--partial"]
+    for ex in ("raw/", ".writer.lock", "PAUSE", "RUNNING"):
+        assert f"--exclude={ex}" in rsync
+    dest = rsync[-1]
+    assert dest.startswith("carter@host:/opt/data/record/incoming-") and dest.endswith("/")
+    assert rsync[-2] == str(env.home) + "/"
+    incoming = dest.split(":", 1)[1].rstrip("/")
+    assert ssh[:2] == ["ssh", "carter@host"]
+    assert ssh[2:] == ["python -m crecsearch swap-in --incoming " + incoming
+                       + " --current /opt/data/record/current"]
+
+
+def test_sync_stops_when_rsync_fails(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    env.deps.run = lambda argv: env.commands.append(argv) or 23
+    assert env("sync", "h:/d") == 1
+    assert len(env.commands) == 1 and "rsync failed" in capsys.readouterr().err
+
+
+def test_sync_needs_host_and_index(env, capsys):
+    assert env("sync", "/just/a/path") == 2
+    assert env("sync", "h:/d") == 1  # no index in home
+    assert "No Record index" in capsys.readouterr().err
+
+
+def test_swap_in_command(tmp_path, env, capsys):
+    new, cur = tmp_path / "incoming-1", tmp_path / "current"
+    for d, marker in ((new, "new"), (cur, "old")):
+        with Index(d) as ix:
+            pass
+        (d / "marker").write_text(marker)
+    assert env("swap-in", "--incoming", str(new), "--current", str(cur), home=False) == 0
+    assert (cur / "marker").read_text() == "new" and not new.exists()
+    assert env("swap-in", "--incoming", str(new), "--current", str(cur), home=False) == 1
+
+
+def test_update_indexes_recent_years_without_keeping_raw(tmp_path, capsys):
+    e = Env(tmp_path)
+    assert e("index", "--source", "FAKEA", "--source", "FAKEB") == 0
+    old = e.home.parent / "home.old-1"
+    old.mkdir()
+    (old / "x").write_text("x")
+    e.transport = corpus.transport()
+    e.deps.make_client = lambda k, share: corpus.client(e.transport)
+    e.answers.clear()
+    assert e("sources", "add", "FAKEA") == 0 and e("sources", "add", "FAKEB") == 0
+    assert e("update") == 0
+    lists = {c[0].split("/published/")[1] for c in e.transport.calls if "/published/" in c[0]}
+    assert lists == {"2020-01-01/2020-12-31", "2021-01-01/2021-12-31"}  # both re-listed, 2019 not
+    with Index(e.home, readonly=True) as ix:
+        assert ix.setting("keep_raw") == "0"
+    assert not old.exists()  # remove_old swept the aged-out folder
+
+
+def test_update_without_index_says_so(env, capsys):
+    assert env("update") == 1
+    assert "No Record index" in capsys.readouterr().err
+
+
+def test_rebuild_uses_kept_raw_and_swaps_in(env, capsys):
+    assert env("index", "--source", "FAKEA", "--source", "FAKEB") == 0
+    assert env("sources", "add", "FAKEA") == 0 and env("sources", "add", "FAKEB") == 0
+    before = passages(env.home)
+    assert env("config", "set", "passage_words", "250") == 0
+    env.transport = corpus.transport()
+    env.deps.make_client = lambda k, share: corpus.client(env.transport)
+    assert env("index", "--rebuild") == 0
+    assert not [c for c in env.transport.calls if "/content/" in c[0] or "/summary" in c[0]]
+    with Index(env.home, readonly=True) as ix:
+        assert ix.setting("passage_words") == "250"
+        assert sum(sum(v.values()) for v in ix.coverage().values()) > 0
+    assert (env.home / "raw").is_dir() and not (env.home / "raw").is_symlink()
+    assert len(list(env.home.parent.glob("home.old-*"))) == 1
+    assert not list(env.home.parent.glob("home.rebuild-*"))
+    db = sqlite3.connect(env.home / "progress.db")
+    assert db.execute("SELECT count(*) FROM units WHERE stage='indexed'").fetchone()[0] == len(
+        corpus.all_units())
+
+
+def test_rebuild_without_raw_files(env, capsys):
+    assert env("config", "set", "keep_raw", "0") == 0
+    assert env("index", "--source", "FAKEA") == 0
+    assert env("index", "--rebuild") == 1
+    assert "raw" in capsys.readouterr().err
+    assert not list(env.home.parent.glob("home.rebuild-*"))
+
+
+def test_rebuild_rejects_other_options(env):
+    assert env("index", "--rebuild", "--source", "FAKEA") == 2
+
+
+def test_index_reexecs_under_caffeinate_on_mac(tmp_path):
+    e = Env(tmp_path, platform="darwin")
+    assert e("index", "--source", "FAKEA") == 0
+    argv, env_ = e.execs[0]
+    assert argv[:2] == ["caffeinate", "-i"] and argv[-2:] == ["--home", str(e.home)]
+    assert "-m" in argv and "crecsearch" in argv and env_["CRECSEARCH_CAFFEINATED"] == "1"
+    e2 = Env(tmp_path, platform="darwin", env={"GOVINFO_API_KEY": "k", "CRECSEARCH_CAFFEINATED": "1"})
+    assert e2("index", "--source", "FAKEA", "--to", "2019") == 0
+    assert e2.execs == []
+    e3 = Env(tmp_path / "x", platform="linux")
+    assert e3("index", "--source", "FAKEA", "--to", "2019") == 0 and e3.execs == []
+
+
+def test_other_commands_work_without_sentence_transformers():
+    code = ("import sys, tempfile\nfrom crecsearch import cli\n"
+            "d = tempfile.mkdtemp()\n"
+            "assert cli.main(['status', '--home', d]) == 0\n"
+            "assert cli.main(['config', '--home', d]) == 0\n"
+            "assert cli.main(['pause', '--home', d]) == 0\n"
+            "assert 'sentence_transformers' not in sys.modules and 'torch' not in sys.modules\n")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                       cwd=Path(__file__).resolve().parents[2])
+    assert r.returncode == 0, r.stderr
+
+
+def test_usage_errors_exit_2(env):
+    assert env("nonsense") == 2
+    assert env() == 2

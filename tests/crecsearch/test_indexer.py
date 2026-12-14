@@ -778,3 +778,25 @@ def test_graceful_stop_does_not_wait_for_a_stuck_download(tmp_path, full, monkey
     build(home)
     assert stages(home) == {"indexed": N_UNITS}
     assert snapshot(home) == full[1]
+
+
+def test_relist_years_lists_a_finished_year_again(tmp_path):
+    """A year listed after it ended is never listed again, unless named in relist_years."""
+    home = tmp_path / "h"
+    build(home)
+
+    def listing_calls(t, year):
+        return [c for c in t.calls if c[0].endswith(f"/published/{year}-01-01/{year}-12-31")]
+
+    t = corpus.transport()
+    build(home, transport=t)
+    assert listing_calls(t, 2020) == [] and listing_calls(t, 2021) == []
+
+    t = corpus.transport()
+    configure(home, batch_passages=7)
+    status = run(home, corpus.client(t), FakeEmbedder(8), sources=SOURCES, start=corpus.START,
+                 end=corpus.END, stop=threading.Event(), registry=corpus.registry(),
+                 relist_years={2020})
+    assert status.state == "done"
+    assert len(listing_calls(t, 2020)) == 2 and listing_calls(t, 2019) == []
+    assert stages(home) == {"indexed": N_UNITS}  # known units keep their stage

@@ -32,7 +32,7 @@ templatemerge = "templatemerge.cli:main"
 crecsearch = "crecsearch.cli:main"
 
 [tool.setuptools]
-packages = ["templatemerge", "webapp", "crecsearch"]
+packages = ["templatemerge", "webapp", "crecsearch", "crecsearch.sources"]
 
 [tool.setuptools.package-data]
 webapp = ["templates/*.html", "static/*"]

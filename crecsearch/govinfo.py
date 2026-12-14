@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Callable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 BASE = "https://api.govinfo.gov"
+KEY_FILE = Path("~/.config/crecsearch/govinfo_key").expanduser()
+NO_KEY = "Set GOVINFO_API_KEY to your api.data.gov key."
 PAGE_SIZE = 1000
 # (window seconds, govinfo's requests per window)
 LIMITS = ((1.0, 40), (60.0, 1200), (3600.0, 36000))
@@ -167,3 +171,14 @@ def _retry_after(headers: dict) -> float | None:
             except (TypeError, ValueError):
                 return None
     return None
+
+
+def load_key(env=None, key_file: Path | None = None) -> str | None:
+    """The api key from $GOVINFO_API_KEY, else the first line of the key file; None if neither."""
+    env = os.environ if env is None else env
+    key = (env.get("GOVINFO_API_KEY") or "").strip()
+    path = Path(key_file) if key_file is not None else KEY_FILE
+    if not key and path.is_file():
+        lines = path.read_text().splitlines()
+        key = lines[0].strip() if lines else ""
+    return key or None

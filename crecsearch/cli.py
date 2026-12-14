@@ -1,0 +1,623 @@
+"""`crecsearch` command line: index, pause, status, sources, config, sync, update.
+
+Exit codes: 0 ok, 1 error (a message, no traceback), 2 usage, 3 `index` finished incomplete.
+Everything that touches the world (environment, registry, govinfo client, embedder, rsync/ssh,
+re-exec, prompts, today's date) is in `Deps`, so tests run with fakes. The embedding model is
+only built by `index` and `update`, so the other commands work without sentence_transformers.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Callable, Mapping, Sequence
+
+from crecsearch import govinfo, indexer
+from crecsearch.config import DEFAULTS, REBUILD_SETTINGS, Config
+from crecsearch.index import DB_NAME, Index, IndexBusy, IndexMissing, remove_old, swap_in
+from crecsearch.progress import Progress, Status
+from crecsearch.sources import DEFAULT_REGISTRY, Registry
+
+__all__ = ["main", "Deps"]
+
+RUNNING_NAME = "RUNNING"
+CAFFEINATED = "CRECSEARCH_CAFFEINATED"
+DEFAULT_HOME = "~/CRECSearch"
+RELIST_BACK_DAYS = 7
+FIRST_DAY = date(1800, 1, 1)
+REBUILD_REMOTE = "python -m crecsearch swap-in"
+
+
+class CliError(Exception):
+    """A problem to report as one line; `code` is the exit code (1 error, 2 usage)."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+def _run(argv: Sequence[str]) -> int:
+    return subprocess.run(list(argv)).returncode
+
+
+def _make_client(key: str, rate_share: float):
+    return govinfo.GovInfo(key, rate_share=rate_share)
+
+
+def _make_embedder(cfg: Config):
+    """The real model (imported only now, so other commands don't need torch)."""
+    from crecsearch.embed import Embedder
+
+    cores = cfg.int("cpu_cores")
+    try:
+        import torch
+        torch.set_num_threads(cores if cores > 0 else max(1, (os.cpu_count() or 2) - 1))
+    except Exception:
+        pass
+    return Embedder(cfg.get("model"), cfg.int("dims"))
+
+
+def _execv(argv: list[str], env: dict) -> None:
+    os.execvpe(argv[0], argv, env)
+
+
+@dataclass
+class Deps:
+    env: Mapping[str, str] = field(default_factory=lambda: os.environ)
+    registry: Registry = DEFAULT_REGISTRY
+    platform: str = sys.platform
+    today: Callable[[], date] = date.today
+    run: Callable[[Sequence[str]], int] = _run
+    make_client: Callable = _make_client
+    make_embedder: Callable = _make_embedder
+    execv: Callable = _execv
+    ask: Callable[[str], str] = input
+
+
+def _err(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+# ---- helpers -------------------------------------------------------------------------------
+def _home(args, deps: Deps) -> Path:
+    return Path(args.home or deps.env.get("CRECSEARCH_HOME") or DEFAULT_HOME).expanduser()
+
+
+def _config(home: Path) -> Config:
+    """The index settings, read without opening the Index writable."""
+    return indexer._read_config(home)
+
+
+def _has_index(home: Path) -> bool:
+    return (home / DB_NAME).is_file()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _running_pid(home: Path) -> int | None:
+    try:
+        pid = int((home / RUNNING_NAME).read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return pid if _alive(pid) else None
+
+
+class _Running:
+    """`home/RUNNING` holds the pid of the index run in progress (sync refuses while it lives)."""
+
+    def __init__(self, home: Path):
+        self.home = home
+        self.path = home / RUNNING_NAME
+
+    def __enter__(self):
+        self.home.mkdir(parents=True, exist_ok=True)
+        pid = _running_pid(self.home)
+        if pid is not None and pid != os.getpid():
+            raise CliError(f"An index run is already running here (pid {pid}).")
+        self.path.write_text(str(os.getpid()))
+        return self
+
+    def __exit__(self, *exc):
+        self.path.unlink(missing_ok=True)
+
+
+def _available_message(deps: Deps) -> str:
+    return "Available sources: " + ", ".join(deps.registry.available())
+
+
+def _check_sources(names: Sequence[str], deps: Deps) -> None:
+    for name in names:
+        if name not in deps.registry.available():
+            raise CliError(f"Unknown source {name!r}. {_available_message(deps)}", 2)
+
+
+def _key(deps: Deps) -> str:
+    key = govinfo.load_key(deps.env, govinfo.KEY_FILE)
+    if not key:
+        raise CliError(govinfo.NO_KEY)
+    return key
+
+
+def _duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "unknown"
+    seconds = int(seconds)
+    h, rest = divmod(seconds, 3600)
+    return f"{h}h {rest // 60}m" if h else f"{rest // 60}m {rest % 60}s"
+
+
+def _print_status_line(status: Status) -> None:
+    done = sum(c["indexed"] for c in status.counts.values())
+    print(f"[{status.state}] {done} units indexed, {status.remaining} to go, "
+          f"{status.passages_done} passages, {status.passages_per_sec:.1f} passages/s, "
+          f"finish in {_duration(status.eta_seconds)}", flush=True)
+
+
+def _finish_run(status: Status) -> int:
+    if status.state == "paused":
+        print("Paused. Run the same command to resume.")
+        return 0
+    if status.state == "incomplete":
+        print("Finished, but not everything was indexed:")
+        for reason in status.reasons:
+            print(f"  {reason}")
+        print("Run the same command again to retry.")
+        return 3
+    print("Done.")
+    return 0
+
+
+def _enabled_names(cfg: Config, deps: Deps) -> list[str]:
+    return [n for n in sorted(cfg.sources_enabled) if n in deps.registry.available()]
+
+
+def _end_for(to_year: int | None, today: date) -> date:
+    return today if to_year is None else min(date(to_year, 12, 31), today)
+
+
+# ---- index / update --------------------------------------------------------------------------
+def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, only=None,
+        relist_years=()) -> Status:
+    """Run the indexer with the real client and embedder for the settings stored at `home`."""
+    cfg = _config(home)
+    key = _key(deps)
+    client = deps.make_client(key, cfg.int("rate_share_pct") / 100)
+    embedder = deps.make_embedder(cfg) if only != "download" else None
+    return indexer.run(home, client, embedder, sources=sources, start=start, end=end,
+                       stop=threading.Event(), on_status=_print_status_line, only=only,
+                       registry=deps.registry, relist_years=relist_years)
+
+
+def _under_caffeinate(argv: Sequence[str], deps: Deps) -> None:
+    """On a Mac, restart this command under `caffeinate -i` so sleep doesn't stop the run."""
+    if deps.platform != "darwin" or deps.env.get(CAFFEINATED):
+        return
+    env = dict(deps.env)
+    env[CAFFEINATED] = "1"
+    deps.execv(["caffeinate", "-i", sys.executable, "-m", "crecsearch", *argv], env)
+
+
+def cmd_index(args, deps: Deps, argv: Sequence[str]) -> int:
+    home = _home(args, deps)
+    if args.rebuild:
+        if args.source or args.from_year is not None or args.to_year is not None or args.only:
+            raise CliError("--rebuild takes no --source, --from, --to or --only.", 2)
+    _check_sources(args.source or [], deps)
+    _key(deps)  # fail before restarting under caffeinate or loading a model
+    _under_caffeinate(argv, deps)
+    if args.rebuild:
+        return _rebuild(home, deps)
+    cfg = _config(home)
+    names = args.source or _enabled_names(cfg, deps)
+    if not names:
+        raise CliError(f"No enabled sources are available. {_available_message(deps)}\n"
+                       "Add one with: crecsearch sources add NAME")
+    start = date(args.from_year, 1, 1) if args.from_year is not None else FIRST_DAY
+    end = _end_for(args.to_year, deps.today())
+    if start > end:
+        raise CliError("--from is after --to.", 2)
+    with _Running(home):
+        return _finish_run(_go(home, deps, sources=names, start=start, end=end, only=args.only))
+
+
+def _last_indexed(home: Path) -> date | None:
+    conn = sqlite3.connect((home / DB_NAME).absolute().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        row = conn.execute("SELECT max(date) FROM units").fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    return date.fromisoformat(row[0]) if row and row[0] else None
+
+
+def cmd_update(args, deps: Deps, argv: Sequence[str]) -> int:
+    """The server's nightly run: new issues since a week before the last indexed day, and a
+    fresh listing of this and last year (late bound volumes), without keeping raw files."""
+    home = _home(args, deps)
+    if not _has_index(home):
+        raise CliError(f"No Record index at {home}; run crecsearch sync from the Mac first.")
+    today = deps.today()
+    last = _last_indexed(home)
+    start = date(today.year - 1, 1, 1)
+    if last is not None:
+        start = min(start, last - timedelta(days=RELIST_BACK_DAYS))
+    names = _enabled_names(_config(home), deps)
+    if not names:
+        raise CliError(f"No enabled sources are available. {_available_message(deps)}")
+    with _Running(home):
+        with Index(home) as ix:
+            if ix.config.get("keep_raw") != "0":
+                ix.config.set("keep_raw", 0)
+        status = _go(home, deps, sources=names, start=start, end=today,
+                     relist_years={today.year, today.year - 1})
+        remove_old(home)
+        return _finish_run(status)
+
+
+# ---- rebuild -----------------------------------------------------------------------------------
+def _rebuild_dirs(home: Path) -> list[Path]:
+    return sorted(home.parent.glob(f"{home.name}.rebuild-*"))
+
+
+def _prepare_rebuild(home: Path, new: Path) -> None:
+    """Make `new` a fresh index with home's settings and progress, every unit with raw files
+    ready to embed (the rest to download); it shares home's raw files through a symlink."""
+    raw = home / indexer.RAW_DIR
+    new.mkdir(parents=True)
+    rows = []
+    if _has_index(home):
+        src = sqlite3.connect((home / DB_NAME).absolute().as_uri() + "?mode=ro", uri=True, timeout=30)
+        try:
+            rows = src.execute("SELECT name, value FROM meta").fetchall()
+        finally:
+            src.close()
+    with Index(new) as ix:
+        ix.conn.executemany("INSERT OR REPLACE INTO meta(name, value) VALUES (?, ?)", rows)
+    old_progress = home / indexer.PROGRESS_NAME
+    if old_progress.is_file():
+        src = sqlite3.connect(old_progress, timeout=30)
+        dst = sqlite3.connect(new / indexer.PROGRESS_NAME)
+        try:
+            src.backup(dst)
+        finally:
+            src.close()
+    else:
+        dst = sqlite3.connect(new / indexer.PROGRESS_NAME)
+        dst.close()
+        Progress(new / indexer.PROGRESS_NAME).close()
+        dst = sqlite3.connect(new / indexer.PROGRESS_NAME)
+    try:
+        units = dst.execute("SELECT source, unit_id, package_id FROM units").fetchall()
+        reset = []
+        for source, unit_id, package_id in units:
+            try:
+                js, htm = indexer.raw_paths(home, indexer.UnitRef(source, package_id, unit_id))
+                stage = "downloaded" if js.is_file() and htm.is_file() else "listed"
+            except ValueError:
+                stage = "listed"
+            reset.append((stage, time.time(), source, unit_id))
+        dst.executemany("UPDATE units SET stage=?, attempts=0, last_error=NULL, updated=? "
+                        "WHERE source=? AND unit_id=?", reset)
+        dst.execute("DELETE FROM batches")
+        dst.execute("DELETE FROM errors")
+        dst.execute("DELETE FROM meta WHERE name='run_started'")
+        dst.commit()
+    finally:
+        dst.close()
+    os.symlink(raw.absolute(), new / indexer.RAW_DIR)
+
+
+def _rebuild(home: Path, deps: Deps) -> int:
+    raw = home / indexer.RAW_DIR
+    existing = _rebuild_dirs(home)
+    if not existing and not (raw.is_dir() and any(raw.iterdir())):
+        raise CliError(f"A rebuild needs the raw files kept in {raw}, and there are none "
+                       "(keep_raw was 0). Run crecsearch index from the start instead.")
+    if existing:
+        new = existing[-1]
+        print(f"Resuming the rebuild in {new}")
+    else:
+        new = home.parent / f"{home.name}.rebuild-{int(time.time())}"
+        try:
+            _prepare_rebuild(home, new)
+        except BaseException:
+            import shutil
+            shutil.rmtree(new, ignore_errors=True)
+            raise
+        print(f"Rebuilding into {new}")
+    names = _enabled_names(_config(new), deps)
+    if not names:
+        raise CliError(f"No enabled sources are available. {_available_message(deps)}")
+    with _Running(home):
+        status = _go(new, deps, sources=names, start=FIRST_DAY, end=deps.today())
+        if status.state != "done":
+            return _finish_run(status)
+        _swap_rebuilt(home, new)
+    print(f"The rebuilt index is now in {home}; the old one is kept as {home.name}.old-<time> "
+          "beside it. Delete it when you're satisfied.")
+    return 0
+
+
+def _swap_rebuilt(home: Path, new: Path) -> None:
+    """Give `new` the raw files (a move on the same disk), then swap it in for `home`."""
+    link = new / indexer.RAW_DIR
+    raw = home / indexer.RAW_DIR
+    moved = raw.is_dir()
+    if link.is_symlink():
+        link.unlink()
+    if moved:
+        os.rename(raw, link)
+    try:
+        old = swap_in(new, home)
+    except BaseException:
+        if moved:
+            os.rename(link, raw)
+            os.symlink(raw.absolute(), link)
+        raise
+    if old is not None:
+        (old / RUNNING_NAME).unlink(missing_ok=True)
+
+
+# ---- pause / status ------------------------------------------------------------------------------
+def cmd_pause(args, deps: Deps, argv) -> int:
+    home = _home(args, deps)
+    for d in [home, *_rebuild_dirs(home)]:
+        if d.is_dir() or d == home:
+            d.mkdir(parents=True, exist_ok=True)
+            (d / indexer.PAUSE_NAME).write_text("")
+    print("Pausing: a running index stops after its current batch and saves.")
+    return 0
+
+
+def cmd_status(args, deps: Deps, argv) -> int:
+    home = _home(args, deps)
+    target = (_rebuild_dirs(home) or [home])[-1]
+    if not (target / indexer.PROGRESS_NAME).is_file():
+        print(f"Nothing indexed yet (no progress in {home}).")
+        return 0
+    progress = Progress(target / indexer.PROGRESS_NAME)
+    try:
+        status = progress.status()
+    finally:
+        progress.close()
+    pid = _running_pid(home)
+    print(f"Index: {target}")
+    print(f"Run: {'running (pid %d)' % pid if pid else 'not running'}")
+    for key, c in status.counts.items():
+        print(f"{key}: listed {c['listed']}, downloaded {c['downloaded']}, "
+              f"indexed {c['indexed']}, failed {c['failed']}")
+    print(f"Passages saved: {status.passages_done}; {status.passages_per_sec:.1f} passages/s "
+          f"over the last 10 minutes")
+    print(f"Units to go: {status.remaining}; estimated finish in {_duration(status.eta_seconds)}")
+    if status.errors:
+        print("Most recent failures:")
+        for source, unit_id, message in status.errors[:10]:
+            print(f"  {source} {unit_id}: {message}")
+    return 0
+
+
+# ---- sources -----------------------------------------------------------------------------------
+def _range_text(rng) -> str:
+    return f"{rng[0]}-{rng[1] if rng[1] is not None else 'present'}"
+
+
+def cmd_sources(args, deps: Deps, argv) -> int:
+    home = _home(args, deps)
+    action = args.action
+    if action is None:
+        enabled = _config(home).sources_enabled
+        for name in deps.registry.available():
+            if name in enabled:
+                print(f"{name}: enabled {_range_text(enabled[name])}")
+            else:
+                print(f"{name}: not enabled")
+        for name in sorted(set(enabled) - set(deps.registry.available())):
+            print(f"{name}: enabled {_range_text(enabled[name])} (not available in this version)")
+        return 0
+    _check_sources([args.name], deps)
+    if args.from_year is not None and args.to_year is not None and args.to_year < args.from_year:
+        raise CliError("--to is before --from.", 2)
+    if action == "add":
+        src = deps.registry.get(args.name)
+        lo = args.from_year if args.from_year is not None else src.years[0]
+        with Index(home) as ix:
+            enabled = ix.config.sources_enabled
+            enabled[args.name] = [lo, args.to_year]
+            ix.config.set_sources_enabled(enabled)
+        print(f"{args.name} enabled for {_range_text([lo, args.to_year])}. "
+              "Run crecsearch index to fetch it.")
+        return 0
+    return _sources_remove(home, args, deps)
+
+
+def _sources_remove(home: Path, args, deps: Deps) -> int:
+    name = args.name
+    with Index(home) as ix:
+        enabled = ix.config.sources_enabled
+        by_year = ix.coverage().get(name, {})
+        lo_req = args.from_year
+        hi_req = args.to_year
+        whole = lo_req is None and hi_req is None
+        new_range = None  # the enabled range left after removal (None: no longer enabled)
+        if name in enabled and not whole:
+            lo, hi = enabled[name]
+            a = lo_req if lo_req is not None else lo
+            if a <= lo:
+                new_range = [hi_req + 1, hi] if hi_req is not None else None
+                if new_range and hi is not None and new_range[0] > hi:
+                    new_range = None
+            elif hi_req is None or (hi is not None and hi_req >= hi):
+                new_range = [lo, a - 1]
+            else:
+                raise CliError("Can't remove years from the middle of a source's range; "
+                               "remove from one end (or all of it).")
+        years = None if whole else (lo_req if lo_req is not None else 0,
+                                    hi_req if hi_req is not None else 9999)
+        n = sum(v for y, v in by_year.items() if years is None or years[0] <= y <= years[1])
+        if n:
+            answer = "y" if args.yes else deps.ask(f"Remove {n} passages from {name}? [y/N] ")
+            if answer.strip().lower() not in ("y", "yes"):
+                print("Nothing removed.")
+                return 0
+            ix.remove_source(name, years)
+        if name in enabled:
+            if new_range is None:
+                del enabled[name]
+            else:
+                enabled[name] = new_range
+            ix.config.set_sources_enabled(enabled)
+    print(f"Removed {n} passages from {name}.")
+    return 0
+
+
+# ---- config --------------------------------------------------------------------------------------
+def cmd_config(args, deps: Deps, argv) -> int:
+    home = _home(args, deps)
+    if args.action is None:
+        cfg = _config(home)
+        for name in DEFAULTS:
+            value = cfg.get(name)
+            note = "" if value == DEFAULTS[name] else f" (default {DEFAULTS[name]})"
+            print(f"{name} = {value}{note}")
+        return 0
+    if args.name not in DEFAULTS:
+        raise CliError(f"Unknown setting {args.name!r}. Settings: {', '.join(DEFAULTS)}")
+    with Index(home) as ix:
+        try:
+            ix.config.set(args.name, args.value)
+        except ValueError as exc:
+            raise CliError(str(exc)) from None
+    print(f"{args.name} = {args.value}")
+    if args.name in REBUILD_SETTINGS:
+        print('This changes how the index is built; run "crecsearch index --rebuild" to apply it.')
+    return 0
+
+
+# ---- sync / swap-in ------------------------------------------------------------------------------
+def cmd_sync(args, deps: Deps, argv) -> int:
+    home = _home(args, deps)
+    host, sep, path = args.dest.partition(":")
+    if not sep or not host or not path or "/" in host:
+        raise CliError("DEST must look like user@host:/path/to/record", 2)
+    if not _has_index(home):
+        raise CliError(f"No Record index at {home}; nothing to sync.")
+    pid = _running_pid(home)
+    if pid is not None:
+        raise CliError(f"An index run is in progress (pid {pid}); pause it (crecsearch pause) "
+                       "and wait for it to stop before syncing.")
+    base = path.rstrip("/")
+    incoming = f"{base}/incoming-{int(time.time())}"
+    rsync = ["rsync", "-a", "--partial", "--exclude=raw/", "--exclude=.writer.lock",
+             "--exclude=PAUSE", "--exclude=RUNNING", f"{home}/", f"{host}:{incoming}/"]
+    if deps.run(rsync) != 0:
+        raise CliError("rsync failed; nothing was swapped in. Run the same command to resume it.")
+    remote = (f"{REBUILD_REMOTE} --incoming {shlex.quote(incoming)} "
+              f"--current {shlex.quote(base + '/current')}")
+    if deps.run(["ssh", host, remote]) != 0:
+        raise CliError(f"The copy is on the server in {incoming}, but swapping it in failed.")
+    print("Synced; the server is using the new index.")
+    return 0
+
+
+def cmd_swap_in(args, deps: Deps, argv) -> int:
+    try:
+        old = swap_in(Path(args.incoming), Path(args.current))
+    except (FileNotFoundError, OSError) as exc:
+        raise CliError(str(exc)) from None
+    print(f"Swapped in {args.incoming}" + (f"; the old index is {old}" if old else ""))
+    return 0
+
+
+# ---- parser ------------------------------------------------------------------------------------
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise CliError(message, 2)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = _Parser(prog="crecsearch", description="Build and maintain the Congressional Record index.")
+    sub = p.add_subparsers(dest="command", parser_class=_Parser)
+
+    def command(name, func, help=None, home=True):
+        sp = sub.add_parser(name, help=help)
+        if home:
+            sp.add_argument("--home", metavar="DIR", help="index folder (default $CRECSEARCH_HOME or ~/CRECSearch)")
+        sp.set_defaults(func=func)
+        return sp
+
+    sp = command("index", cmd_index, "build or resume the index")
+    sp.add_argument("--source", action="append", metavar="NAME")
+    sp.add_argument("--from", dest="from_year", type=int, metavar="YEAR")
+    sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
+    sp.add_argument("--only", choices=["download", "embed"])
+    sp.add_argument("--rebuild", action="store_true", help="re-split and re-embed the kept raw files")
+    command("pause", cmd_pause, "stop a running index after its current batch")
+    command("status", cmd_status, "show progress")
+    sp = command("sources", cmd_sources, "list, add or remove record sources")
+    ssub = sp.add_subparsers(dest="action", parser_class=_Parser)
+    for action in ("add", "remove"):
+        s = ssub.add_parser(action)
+        s.add_argument("name")
+        s.add_argument("--home", metavar="DIR", default=argparse.SUPPRESS)
+        s.add_argument("--from", dest="from_year", type=int, metavar="YEAR")
+        s.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
+        if action == "remove":
+            s.add_argument("--yes", action="store_true")
+    sp = command("config", cmd_config, "show or change index settings")
+    csub = sp.add_subparsers(dest="action", parser_class=_Parser)
+    s = csub.add_parser("set")
+    s.add_argument("name")
+    s.add_argument("value")
+    s.add_argument("--home", metavar="DIR", default=argparse.SUPPRESS)
+    sp = command("sync", cmd_sync, "copy the index to the server and swap it in")
+    sp.add_argument("dest", metavar="DEST")
+    command("update", cmd_update, "nightly update (server)")
+    sp = command("swap-in", cmd_swap_in, home=False)
+    sp.add_argument("--incoming", required=True)
+    sp.add_argument("--current", required=True)
+    return p
+
+
+def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    deps = deps or Deps()
+    try:
+        args = build_parser().parse_args(argv)
+        if not getattr(args, "func", None):
+            raise CliError("Give a command: index, pause, status, sources, config, sync, update.", 2)
+        if not hasattr(args, "home"):
+            args.home = None
+        return args.func(args, deps, argv)
+    except CliError as exc:
+        _err(str(exc))
+        return exc.code
+    except IndexBusy as exc:
+        _err(str(exc))
+        return 1
+    except IndexMissing as exc:
+        _err(str(exc))
+        return 1
+    except KeyboardInterrupt:
+        _err("Stopped.")
+        return 1
+    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as exc:
+        _err(f"Error: {exc}")
+        return 1

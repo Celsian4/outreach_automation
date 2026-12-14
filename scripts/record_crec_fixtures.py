@@ -27,13 +27,12 @@ from pathlib import Path
 # without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crecsearch.govinfo import GovInfo, GovInfoError  # noqa: E402
+from crecsearch.govinfo import KEY_FILE, NO_KEY, GovInfo, GovInfoError  # noqa: E402
+from crecsearch.govinfo import load_key as _load_key  # noqa: E402
 
-KEY_FILE = Path("~/.config/crecsearch/govinfo_key").expanduser()
 MIN_CHARS = 2000
 CANDIDATES = 10
 PACKAGES = 10  # CREC-2025: packages of the month tried for a Senate granule with members
-NO_KEY = "Set GOVINFO_API_KEY to your api.data.gov key."
 ARTICLE_CLASSES = ("SENATE", "HOUSE", "EXTENSIONS")
 # era -> (collection, sample start, sample end)
 ERAS = {
@@ -46,10 +45,7 @@ ERAS = {
 
 def load_key(env, key_file: Path = KEY_FILE) -> str:
     """The api key from the environment, else the first line of key_file; exit 1 if neither."""
-    key = (env.get("GOVINFO_API_KEY") or "").strip()
-    if not key and Path(key_file).is_file():
-        lines = Path(key_file).read_text().splitlines()
-        key = lines[0].strip() if lines else ""
+    key = _load_key(env, key_file)
     if not key:
         print(NO_KEY, file=sys.stderr)
         raise SystemExit(1)

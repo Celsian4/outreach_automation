@@ -37,7 +37,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
@@ -171,7 +171,8 @@ class _Prepared:
 class _Run:
     def __init__(self, home: Path, client, embedder, srcs: dict[str, Source], ranges, start: date,
                  end: date, stop: threading.Event, on_status, only, index: Index | None,
-                 cfg: Config, progress: Progress, clock):
+                 cfg: Config, progress: Progress, clock, relist_years=frozenset()):
+        self.relist = set(relist_years)  # years listed again even if listed after they ended
         self.home, self.client, self.embedder, self.srcs = home, client, embedder, srcs
         self.ranges, self.start, self.end = ranges, start, end
         self.stop, self.on_status, self.only = stop, on_status, only
@@ -320,7 +321,7 @@ class _Run:
     def _list(self, name: str, year: int) -> None:
         first = max(self.start, date(year, 1, 1))
         last = min(self.end, date(year, 12, 31))
-        if self.progress.is_listed(name, first, last):
+        if year not in self.relist and self.progress.is_listed(name, first, last):
             return
         src = self.srcs[name]
         tries = 0
@@ -631,10 +632,13 @@ def _ranges(srcs: dict[str, Source], cfg: Config, start: date, end: date) -> dic
 def run(home: Path, client, embedder, *, sources: list[str], start: date, end: date,
         stop: threading.Event, on_status: Callable[[Status], None] | None = None,
         only: str | None = None, registry: Registry | None = None,
+        relist_years: Iterable[int] = (),
         clock: Callable[[], float] = time.monotonic) -> Status:
     """Index `sources` for issues dated start..end into the index at `home`, resuming any
     earlier run. Returns the final Status: "done"; "paused" when stopped on request; or
-    "incomplete" when a listing or units failed (`Status.reasons`; the next run retries them)."""
+    "incomplete" when a listing or units failed (`Status.reasons`; the next run retries them).
+    Years in `relist_years` are listed again even if they were listed after they ended (the
+    nightly update uses this to pick up late-published volumes); known units keep their stage."""
     if only not in (None, "download", "embed"):
         raise ValueError(f'only must be "download" or "embed", not {only!r}')
     if start > end:
@@ -651,7 +655,7 @@ def run(home: Path, client, embedder, *, sources: list[str], start: date, end: d
             raise ValueError("Downloading alone needs keep_raw=1 (downloads are kept only on disk).")
         progress = Progress(home / PROGRESS_NAME)
         return _Run(home, client, embedder, srcs, _ranges(srcs, cfg, start, end), start, end, stop,
-                    on_status, only, index, cfg, progress, clock).go()
+                    on_status, only, index, cfg, progress, clock, relist_years).go()
     finally:
         if index is not None:
             index.close()
