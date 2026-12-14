@@ -72,26 +72,26 @@ End Function
 
 ' A value's raw form (kind & text), matching vba_cases.encode_value.
 Public Function EncRaw(ByVal v As Variant) As String
-    Dim i As Long, s As String, item As Variant, c As Collection, m As TMMap
+    Dim i As Long, s As String, item As Variant, c As Collection, m As TMMap, o As Object
     If IsObject(v) Then
-        Select Case TypeName(v)
-        Case "Collection"
-            Set c = v
+        Set o = v
+        If TypeOf o Is Collection Then
+            Set c = o
             i = 0
             For Each item In c
                 s = s & EncItem(CStr(i), EncRaw(item))
                 i = i + 1
             Next item
             EncRaw = "l" & s
-        Case "TMMap"
-            Set m = v
+        ElseIf TypeOf o Is TMMap Then
+            Set m = o
             For i = 1 To m.Count
                 s = s & EncItem(m.KeyAt(i), EncRaw(m.Item(m.KeyAt(i))))
             Next i
             EncRaw = "r" & s
-        Case Else
-            EncRaw = EncObject(v)
-        End Select
+        Else
+            EncRaw = EncObject(o)
+        End If
     ElseIf VarType(v) = vbBoolean Then
         If v Then EncRaw = "s1" Else EncRaw = "s0"
     Else
@@ -117,6 +117,14 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         r = TM_Util.NormaliseName(a.Item("name"))
     Case "resolve_path"
         r = TM_Util.ResolvePath(a.Item("folder"), a.Item("text"))
+    Case "split_list"
+        Set r = TM_Overrides.SplitList(a.Item("text"))
+    Case "apply_list"
+        Dim std As Collection
+        Set std = a.Item("standard")
+        Set r = TM_Overrides.ApplyList(std, a.Item("cell"), Flag(a.Item("allow_add")), Flag(a.Item("allow_none")), e)
+    Case "section_action"
+        r = TM_Overrides.SectionAction(a.Item("cell"))
     Case Else
         mNotWired = True
     End Select
