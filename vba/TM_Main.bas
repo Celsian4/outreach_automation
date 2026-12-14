@@ -1,16 +1,12 @@
 Attribute VB_Name = "TM_Main"
-' Entry macros and the window's actions. TemplateMerge opens the window (TMForm);
-' TemplateMerge_SelfTest replays the golden cases. Put TemplateMerge on the Quick Access Toolbar.
+' The window's actions and the self-test entry. TemplateMerge (in TM_Start) opens the window;
+' TemplateMerge_SelfTest replays the golden cases.
 ' Nothing here sends email: the Outlook adapter only saves files and discards every item.
 Option Explicit
 
 Private Const APP_NAME As String = "TemplateMerge"
 
 ' ---------------------------------------------------------------- entry macros
-
-Public Sub TemplateMerge()
-    VBA.UserForms.Add("TMForm").Show
-End Sub
 
 Public Sub TemplateMerge_SelfTest()
     MsgBox SelfTestSummary(RunSelfTest()), vbInformation, APP_NAME & " self-test"

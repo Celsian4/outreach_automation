@@ -24,7 +24,7 @@ the first time.
    **Ctrl+A**, **Ctrl+C**). Inserting a UserForm also adds the "Microsoft Forms 2.0" library
    the window needs.
 3. **Import the modules.** In File Explorer open the `vba` folder, select every `.bas` and
-   `.cls` file (22 files), and drag them onto `Project1` in the Project pane. Do the same with
+   `.cls` file (23 files), and drag them onto `Project1` in the Project pane. Do the same with
    the 13 `.bas`/`.cls` files in `vba\tests`. If dragging doesn't work on your PC, use
    **File > Import File...** (**Ctrl+M**) once per file.
    Don't import `TMForm.txt`, `cases.txt`, the `.xlsx` or the `.md` files.
