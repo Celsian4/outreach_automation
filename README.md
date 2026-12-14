@@ -199,6 +199,14 @@ small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, 
 [docs/smoke-test.md](docs/smoke-test.md). Accounts are managed on the server with
 `python -m webapp.cli` (`add-user`, `reset-password`, `set-totp`, `remove-user`, `cleanup`).
 
+## Outlook macro (VBA)
+
+For a PC that can't run Python, the same merge runs as a macro inside classic Outlook, with a
+small window (Check, Build, Stop, New workbook, Open output folder, Self-test) on a Quick
+Access Toolbar button. Same template syntax, workbook tabs, Settings and report; nothing is
+sent. The code is in `vba/`; install it with [docs/vba-install.md](docs/vba-install.md) and
+check it with [docs/vba-smoke-test.md](docs/vba-smoke-test.md).
+
 ---
 
 ## For developers
@@ -211,3 +219,9 @@ python -m pytest
 Only `templatemerge/outlook.py` talks to Outlook; everything else is plain
 Python and is tested on any OS against `tests/fakes.py`. The design and the
 implementation plan are in `docs/`.
+
+The VBA port treats the Python engine as the reference: `scripts/export_vba_cases.py` writes
+golden cases to `vba/tests/cases.txt` and `TM_Tests.RunGolden` replays them. On Linux,
+`scripts/check_vba.sh [python]` regenerates the cases, runs pytest, and replays them in
+headless LibreOffice (VBA-compatibility mode); in Outlook the window's Self-test runs them
+plus the Excel checks.
