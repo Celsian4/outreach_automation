@@ -21,5 +21,14 @@ One folder per era, each holding:
 | `CRECB-2005` | CRECB (born digital) | 2005-03 | one article | TBD |
 | `CREC-2025` | CREC (daily) | 2025-09 | a Senate article with `members`; a `pt2` granule if one exists in the first 30 days (then also `package-summary.pt2.json`) | TBD |
 
+Run from the repo root, no install needed (the scripts add the repo root to `sys.path`):
+
+    GOVINFO_API_KEY=... python scripts/record_crec_fixtures.py
+    GOVINFO_API_KEY=... python scripts/crec_census.py
+
+The recorder keeps the largest body among the first 10 granules of the wanted class and
+exits non-zero (3) if any era recorded no granule; the census exits non-zero (2) if a decade
+was interrupted (its TOTAL line then says PARTIAL).
+
 The API key is never written to these files. `scripts/crec_census.py` estimates
 corpus size and is not a fixture source.

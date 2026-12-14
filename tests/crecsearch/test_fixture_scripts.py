@@ -133,7 +133,10 @@ def test_budget_cap():
 
 # -- end to end with a fake transport ----------------------------------
 def _gov(routes):
-    return GovInfo("k", transport=FakeTransport(routes), clock=lambda: 0.0, sleep=lambda s: None)
+    from tests.crecsearch.fakes import FakeClock
+
+    clock = FakeClock()  # sleeping advances the clock, so the rate limiter terminates
+    return GovInfo("k", transport=FakeTransport(routes), clock=clock, sleep=clock.sleep)
 
 
 def test_record_era_writes_files(tmp_path):
@@ -164,7 +167,266 @@ def test_census_decade_extrapolates():
     routes["/packages/P0/granules"] = ok({"granules": [{"granuleId": "a"}, {"granuleId": "b"}], "nextPage": None})
     routes["/packages/P0/granules/a/summary"] = ok({"download": {"htmLink": "https://api.govinfo.gov/c/a"}})
     routes["/c/a"] = Response(200, {}, b"x" * 600)
+    routes["/packages/P0/granules/b/summary"] = ok({"download": {"htmLink": "https://api.govinfo.gov/c/b"}})
+    routes["/c/b"] = Response(200, {}, b"x" * 600)
     row = census.census_decade(_gov(routes), census.Budget(100), "CREC", 1990, 1999, 1.0)
     # 100 packages, 1 sampled with 2 granules -> 200 granules; 1 sample of 600 bytes
     assert row["packages"] == 100 and row["granules"] == 200 and row["mean_bytes"] == 600
     assert "TOTAL" in census.format_table([row])
+
+
+# -- review fixes: loud failures ----------------------------------------
+def _resp(body: bytes):
+    from tests.crecsearch.fakes import Response
+
+    return Response(200, {}, body)
+
+
+BIG = b"<html><pre>" + b"word " * 600 + b"</pre></html>"  # > 2,000 chars
+
+
+def _era_routes(pkg, granules, bodies, listing_extra=None):
+    """Routes for one package: granules is a list of (id, class); bodies maps id -> bytes or None."""
+    routes = {
+        f"/packages/{pkg}/summary": ok({"packageId": pkg}),
+        f"/packages/{pkg}/granules": ok({"granules": [
+            {"granuleId": i, "granuleClass": c} for i, c in granules], "nextPage": None}),
+    }
+    for i, _ in granules:
+        if bodies.get(i) is not None:
+            routes[f"/packages/{pkg}/granules/{i}/summary"] = ok(
+                {"download": {"htmLink": f"https://api.govinfo.gov/c/{i}"}})
+            routes[f"/c/{i}"] = _resp(bodies[i])
+    return routes
+
+
+def test_prefers_largest_body_among_candidates(tmp_path):
+    pkg = "CRECB-1873-pt1"
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg])}
+    routes.update(_era_routes(pkg, [("G1", "SENATE"), ("G2", "SENATE"), ("G3", "SENATE")],
+                              {"G1": b"<html>Prayer.</html>", "G2": BIG, "G3": b"<html>tiny</html>"}))
+    m = rec.record_era(_gov(routes), "CRECB-1873", tmp_path)
+    assert m["granules"] == ["G2"] and m["ok"] is True and m["warnings"] == []
+    assert (tmp_path / "CRECB-1873" / "G2.htm").read_bytes() == BIG
+    assert not (tmp_path / "CRECB-1873" / "G1.htm").exists()
+
+
+def test_only_first_n_candidates_considered(tmp_path):
+    pkg = "CRECB-1873-pt1"
+    gr = [(f"G{i}", "SENATE") for i in range(1, 4)]
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg])}
+    routes.update(_era_routes(pkg, gr, {"G1": b"<html>a</html>", "G2": b"<html>bb</html>", "G3": BIG}))
+    m = rec.record_era(_gov(routes), "CRECB-1873", tmp_path, candidates=2)
+    assert m["granules"] == ["G2"]
+
+
+def test_warns_when_chosen_body_short_or_not_html(tmp_path, capsys):
+    pkg = "CRECB-1873-pt1"
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg])}
+    routes.update(_era_routes(pkg, [("G1", "SENATE")], {"G1": b"plain words only"}))
+    m = rec.record_era(_gov(routes), "CRECB-1873", tmp_path)
+    assert m["ok"] is True
+    assert any("2,000" in w for w in m["warnings"]) and any("HTML" in w for w in m["warnings"])
+    assert "WARNING" in capsys.readouterr().out
+
+
+def test_failed_pick_prints_diagnostics_and_not_ok(tmp_path, capsys):
+    pkg = "CRECB-1935-pt1"
+    routes = {"/published/1935-03-01/1935-03-31": page([pkg])}
+    routes.update(_era_routes(pkg, [("D1", "DAILYDIGEST"), ("S1", "SENATE")], {}))
+    m = rec.record_era(_gov(routes), "CRECB-1935", tmp_path)
+    out = capsys.readouterr().out
+    assert m["ok"] is False and m["granules"] == []
+    assert "['DAILYDIGEST', 'SENATE']" in out
+    assert "['granuleClass', 'granuleId']" in out
+    assert "listing count: 2" in out
+
+
+def test_no_package_is_not_ok(tmp_path):
+    gov = _gov({"/published/1873-03-01/1873-03-31": ok({"packages": [], "nextPage": None})})
+    m = rec.record_era(gov, "CRECB-1873", tmp_path)
+    assert m["ok"] is False and m["package"] is None
+
+
+def test_record_era_no_html_link_is_not_ok(tmp_path, capsys):
+    pkg = "CRECB-1873-pt1"
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg]),
+              f"/packages/{pkg}/summary": ok({}),
+              f"/packages/{pkg}/granules": ok({"granules": [{"granuleId": "G1", "granuleClass": "SENATE"}],
+                                              "nextPage": None}),
+              f"/packages/{pkg}/granules/G1/summary": ok({"download": {"pdfLink": "p"}})}
+    m = rec.record_era(_gov(routes), "CRECB-1873", tmp_path)
+    assert m["ok"] is False
+    assert "no html/text link" in capsys.readouterr().out
+
+
+def _empty_days(routes):
+    for d in range(2, 32):
+        routes[f"/published/2025-09-{d:02d}/2025-09-{d:02d}"] = ok({"packages": [], "nextPage": None})
+    routes.setdefault("/published/2025-10-01/2025-10-01", ok({"packages": [], "nextPage": None}))
+
+
+def test_crec_2025_members_and_pt2(tmp_path):
+    pkg, pkg_b = "CREC-2025-09-01", "CREC-2025-09-02"
+    routes = {"/published/2025-09-01/2025-09-30": page([pkg, pkg_b]),
+              "/published/2025-09-02/2025-09-02": page([pkg_b])}
+    routes.update(_era_routes(pkg, [("S1", "SENATE"), ("S2", "SENATE")], {"S1": b"<pre>x</pre>", "S2": BIG}))
+    for gid in ("S1", "S2"):
+        routes[f"/packages/{pkg}/granules/{gid}/summary"] = ok(
+            {"members": [{"memberName": "X"}], "download": {"htmLink": f"https://api.govinfo.gov/c/{gid}"}})
+    routes.update(_era_routes(pkg_b, [("CREC-2025-09-02-pt2-PgS1", "SENATE")],
+                              {"CREC-2025-09-02-pt2-PgS1": BIG}))
+    m = rec.record_era(_gov(routes), "CREC-2025", tmp_path)
+    assert m["ok"] is True and m["granules"] == ["S2", "CREC-2025-09-02-pt2-PgS1"]
+    assert (tmp_path / "CREC-2025" / "package-summary.pt2.json").is_file()
+
+
+def test_crec_2025_missing_members_is_not_ok(tmp_path):
+    pkg = "CREC-2025-09-01"
+    routes = {"/published/2025-09-01/2025-09-30": page([pkg])}
+    routes.update(_era_routes(pkg, [("S1", "SENATE")], {"S1": BIG}))
+    _empty_days(routes)
+    m = rec.record_era(_gov(routes), "CREC-2025", tmp_path)
+    assert m["ok"] is False  # no Senate granule with members
+
+
+def test_crec_2025_pt2_missing_is_still_ok(tmp_path):
+    pkg = "CREC-2025-09-01"
+    routes = {"/published/2025-09-01/2025-09-30": page([pkg])}
+    routes.update(_era_routes(pkg, [("S1", "SENATE")], {"S1": BIG}))
+    routes[f"/packages/{pkg}/granules/S1/summary"] = ok(
+        {"members": [{"m": 1}], "download": {"htmLink": "https://api.govinfo.gov/c/S1"}})
+    _empty_days(routes)
+    m = rec.record_era(_gov(routes), "CREC-2025", tmp_path)
+    assert m["ok"] is True and m["granules"] == ["S1"]
+
+
+def test_main_exits_nonzero_when_an_era_recorded_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(rec, "ERAS", {"CRECB-1873": rec.ERAS["CRECB-1873"]})
+    gov = _gov({"/published/1873-03-01/1873-03-31": ok({"packages": [], "nextPage": None})})
+    monkeypatch.setattr(rec, "GovInfo", lambda key: gov)
+    assert rec.main(["--out", str(tmp_path)]) == 3
+    assert "CRECB-1873" in capsys.readouterr().err
+
+
+def test_main_zero_when_all_ok(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(rec, "ERAS", {"CRECB-1873": rec.ERAS["CRECB-1873"]})
+    pkg = "CRECB-1873-pt1"
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg])}
+    routes.update(_era_routes(pkg, [("G1", "SENATE")], {"G1": BIG}))
+    gov = _gov(routes)
+    monkeypatch.setattr(rec, "GovInfo", lambda key: gov)
+    assert rec.main(["--out", str(tmp_path)]) == 0
+
+
+def test_missing_package_id_key_names_keys_present(tmp_path):
+    gov = _gov({"/published/1873-03-01/1873-03-31": ok({"packages": [{"id": "x", "title": "t"}],
+                                                       "nextPage": None})})
+    with pytest.raises(SystemExit) as e:
+        rec.first_package(gov, "CRECB", date(1873, 3, 1), date(1873, 3, 31))
+    assert "packageId" in str(e.value) and "['id', 'title']" in str(e.value)
+
+
+def test_missing_granule_id_key_names_keys_present(tmp_path):
+    pkg = "CRECB-1873-pt1"
+    routes = {"/published/1873-03-01/1873-03-31": page([pkg]),
+              f"/packages/{pkg}/summary": ok({}),
+              f"/packages/{pkg}/granules": ok({"granules": [{"id": "G1", "granuleClass": "SENATE"}],
+                                              "nextPage": None})}
+    with pytest.raises(SystemExit) as e:
+        rec.record_era(_gov(routes), "CRECB-1873", tmp_path)
+    assert "granuleId" in str(e.value) and "['granuleClass', 'id']" in str(e.value)
+
+
+def test_scripts_runnable_from_repo_root_without_install():
+    import subprocess
+
+    root = SCRIPTS.parent
+    for name in ("record_crec_fixtures", "crec_census"):
+        r = subprocess.run([sys.executable, str(SCRIPTS / f"{name}.py"), "--help"], cwd=root,
+                           env={"PATH": "/usr/bin:/bin", "HOME": str(root)},
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert "GOVINFO_API_KEY" in r.stdout or "usage" in r.stdout
+
+
+# -- census review fixes -------------------------------------------------
+def test_sample_at_least_minimum():
+    items = list(range(1000))
+    s = census.sample_at_least(items, 10.0, 30)
+    assert len(s) == 100
+    s = census.sample_at_least(items, 1.0, 30)
+    assert len(s) == 30 and s[0] == 0 and len(set(s)) == 30
+    assert census.sample_at_least([1, 2, 3], 10.0, 30) == [1, 2, 3]
+    assert census.sample_at_least([], 10.0, 30) == []
+
+
+def _decade_routes(npkgs=100, granules_per=40):
+    pkgs = [f"P{i}" for i in range(npkgs)]
+    routes = {"/published/1990-01-01/1999-12-31": page(pkgs)}
+    ids = [f"g{i}" for i in range(granules_per)]
+    routes["/packages/P0/granules"] = ok({"granules": [{"granuleId": i} for i in ids], "nextPage": None})
+    for i in ids:
+        routes[f"/packages/P0/granules/{i}/summary"] = ok({"download": {"htmLink": f"https://api.govinfo.gov/c/{i}"}})
+        routes[f"/c/{i}"] = _resp(b"x" * 600)
+    return routes
+
+
+def test_census_samples_granules_at_higher_rate_with_minimum():
+    row = census.census_decade(_gov(_decade_routes()), census.Budget(1000), "CREC", 1990, 1999, 1.0,
+                               granule_pct=10.0, min_sizes=30)
+    # 40 granules in the one sampled package: 10% would be 4, minimum lifts it to 30
+    assert row["sampled_packages"] == 1 and row["sizes"] == 30 and row["mean_bytes"] == 600
+    assert row["granules"] == 4000 and row["partial"] is None
+    table = census.format_table([row])
+    assert "30" in table and "LOW" not in table
+
+
+def test_census_flags_low_sample_rows():
+    row = census.census_decade(_gov(_decade_routes(granules_per=5)), census.Budget(1000), "CREC", 1990, 1999,
+                               1.0, granule_pct=10.0, min_sizes=30)
+    assert row["sizes"] == 5
+    assert "LOW" in census.format_table([row])
+
+
+def test_census_budget_exceeded_returns_partial_row():
+    row = census.census_decade(_gov(_decade_routes()), census.Budget(5), "CREC", 1990, 1999, 1.0,
+                               granule_pct=10.0, min_sizes=30)
+    assert row["partial"] and "max-requests" in row["partial"]
+    assert row["packages"] == 100 and row["sampled_packages"] == 1
+    assert row["sizes"] < 30
+
+
+def test_census_govinfo_error_returns_partial_row():
+    routes = _decade_routes()
+    del routes["/packages/P0/granules"]  # 404 -> GovInfoError
+    row = census.census_decade(_gov(routes), census.Budget(1000), "CREC", 1990, 1999, 1.0)
+    assert row["partial"] and row["packages"] == 100
+
+
+def test_total_line_names_partial_decade():
+    ok_row = {"collection": "CRECB", "span": "1873-1879", "packages": 10, "granules": 5.0, "mean_bytes": 1.0,
+              "words": 1.0, "passages": 1.0, "sampled_packages": 1, "sizes": 40, "partial": None}
+    bad = dict(ok_row, collection="CREC", span="1990-1999", partial="reached --max-requests=5")
+    table = census.format_table([ok_row, bad])
+    total = [l for l in table.splitlines() if l.startswith("TOTAL")][0]
+    assert "PARTIAL" in total and "CREC 1990-1999" in total
+    assert "PARTIAL" not in [l for l in census.format_table([ok_row]).splitlines() if l.startswith("TOTAL")][0]
+
+
+def test_census_main_exit_nonzero_on_partial(monkeypatch, capsys):
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(census, "COLLECTIONS", (("CREC", 1990),))
+    monkeypatch.setattr(census, "GovInfo", lambda key: _gov(_decade_routes()))
+    assert census.main(["--last-year", "1999", "--max-requests", "5"]) == 2
+    out = capsys.readouterr()
+    assert "PARTIAL" in out.out
+
+
+def test_census_main_zero_when_complete(monkeypatch):
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(census, "COLLECTIONS", (("CREC", 1990),))
+    monkeypatch.setattr(census, "GovInfo", lambda key: _gov(_decade_routes()))
+    assert census.main(["--last-year", "1999"]) == 0
