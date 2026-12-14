@@ -142,9 +142,7 @@ def test_index_swapped_mid_request_no_500(data_dir, clock, indexed, tmp_path):
 def test_export_xlsx_columns_and_rows(rec):
     r = rec.get("/record/export.xlsx", params={"q": "wool tariff"})
     assert r.status_code == 200 and r.headers["content-type"].startswith(XLSX)
-    assert re.fullmatch(r'attachment; filename="record-search-2026-12-03\.xlsx".*',
-                        r.headers["content-disposition"]) or \
-        "record-search-2026-12-03.xlsx" in r.headers["content-disposition"]
+    assert r.headers["content-disposition"] == 'attachment; filename="record-search-2026-12-03.xlsx"'
     ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
     rows = list(ws.iter_rows(values_only=True))
     assert rows[0] == ("Citation", "Heading", "Date", "Chamber", "Source", "Excerpt", "PDF link",
@@ -156,9 +154,30 @@ def test_export_xlsx_columns_and_rows(rec):
     assert "wool" in excerpt and pdf == "https://example.test/x.pdf" and gov == "https://example.test/U1"
 
 
-def test_export_cells_are_text_not_formulas(rec):
-    ws = openpyxl.load_workbook(io.BytesIO(rec.get("/record/export.xlsx?q=wool").content)).active
-    assert all(c.data_type != "f" for row in ws.iter_rows() for c in row)
+def build_hostile_index(home):
+    emb = FakeEmbedder(DIMS)
+    u = f.unit("UH", source="CRECB-digital", day=date(1875, 2, 3), edition="bound", chamber="senate")
+    u, dps = f.unit_with(u, ["=HYPERLINK(\"http://evil.test\",\"wool\") wool tariff", "=1+1 wool\x0c tariff"])
+    texts = [p.text for _, ps in dps for p in ps]
+    with Index(home) as ix:
+        ix.add(u, dps, quantize(emb.documents(texts)).reshape(len(texts), -1))
+        ix.flush_shards()
+    return dps
+
+
+def test_export_cells_are_text_not_formulas(data_dir, clock, tmp_path):
+    home = tmp_path / "data" / "record" / "hostile"
+    build_hostile_index(home)
+    c = signed_in_client(make_app(data_dir, clock, home))
+    r = c.get("/record/export.xlsx", params={"q": "wool tariff"})
+    assert r.status_code == 200
+    ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+    cells = [c for row in ws.iter_rows(min_row=2) for c in row]
+    hostile = [c for c in cells if isinstance(c.value, str) and c.value.startswith(("=", "+", "-", "@"))]
+    assert hostile, "fixture must have text starting with a formula character"
+    assert all(c.data_type in ("s", "inlineStr") for c in hostile)
+    assert all(c.data_type != "f" for c in cells)
+    assert any("\x0c" not in c.value and "wool" in c.value for c in cells if isinstance(c.value, str))
 
 
 def test_copy_citations_text_present(rec):
@@ -191,11 +210,10 @@ def test_odd_queries_and_bad_filters_are_not_500(rec):
     assert "HEADING" not in results(rec, chamber="house").text
 
 
-def test_slow_search_note(data_dir, clock, indexed):
+def test_slow_search_note(data_dir, clock, indexed, monkeypatch):
     app = make_app(data_dir, clock, indexed)
     c = signed_in_client(app)
-    form = {k: db.DEFAULTS[k] for k in db.DEFAULTS}
-    form["search_slow_ms"] = "100"
+    assert post(c, "/settings", **full_form(search_slow_ms="100")).status_code == 303
     import crecsearch.search as cs
     real = cs.search
 
@@ -205,12 +223,9 @@ def test_slow_search_note(data_dir, clock, indexed):
         return res
 
     import webapp.search as ws
-    orig = ws.search_mod.search
-    ws.search_mod.search = slow
-    try:
-        assert "This search took 4 seconds." in results(c).text
-    finally:
-        ws.search_mod.search = orig
+    with monkeypatch.context() as m:
+        m.setattr(ws.search_mod, "search", slow)
+        assert "This search took 4.2 seconds." in results(c).text
     assert "This search took" not in results(c).text
 
 
@@ -288,3 +303,89 @@ def test_index_settings_shown_read_only(rec):
     assert "Record index (change with crecsearch config on the Mac)" in page
     assert "passage_words" in page and "300" in page and 'name="passage_words"' not in page
     assert 'name="dims"' not in page
+
+
+# --- robustness -----------------------------------------------------------------------------
+
+def test_unexpected_search_error_is_friendly_page_and_logged(data_dir, clock, indexed, monkeypatch, caplog):
+    import webapp.search as ws
+
+    def boom(*a, **k):
+        raise RuntimeError("secret internals")
+
+    monkeypatch.setattr(ws.search_mod, "search", boom)
+    c = signed_in_client(make_app(data_dir, clock, indexed))
+    with caplog.at_level("ERROR", logger="webapp"):
+        r = results(c)
+    assert r.status_code == 500 and "secret internals" not in r.text and "Traceback" not in r.text
+    assert ws.SEARCH_FAILED in html.unescape(r.text)
+    assert "secret internals" in caplog.text
+
+
+def test_database_error_during_search_is_not_indexed_message(data_dir, clock, indexed, monkeypatch):
+    import sqlite3
+    import webapp.search as ws
+
+    def boom(*a, **k):
+        raise sqlite3.DatabaseError("malformed")
+
+    monkeypatch.setattr(ws.search_mod, "search", boom)
+    c = signed_in_client(make_app(data_dir, clock, indexed))
+    r = results(c)
+    assert r.status_code == 200 and NOT_YET in html.unescape(r.text)
+
+
+def test_database_error_in_coverage_is_not_indexed_message(data_dir, clock, indexed, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(Index, "coverage", lambda self: (_ for _ in ()).throw(sqlite3.DatabaseError("bad")))
+    c = signed_in_client(make_app(data_dir, clock, indexed))
+    r = c.get("/record")
+    assert r.status_code == 200 and NOT_YET in html.unescape(r.text)
+
+
+def test_not_indexed_page_still_has_chamber_choices(rec_empty):
+    assert "Extensions of Remarks" in rec_empty.get("/record").text
+
+
+def test_embedder_queries_are_serialised(data_dir, clock, indexed):
+    import threading
+    state = {"in": 0, "max": 0}
+    guard = threading.Lock()
+
+    class Spy(FakeEmbedder):
+        def query(self, text):
+            with guard:
+                state["in"] += 1
+                state["max"] = max(state["max"], state["in"])
+            import time
+            time.sleep(0.05)
+            with guard:
+                state["in"] -= 1
+            return super().query(text)
+
+    c = signed_in_client(make_app(data_dir, clock, indexed, lambda m, d: Spy(DIMS)))
+    ts = [threading.Thread(target=lambda: results(c)) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert state["max"] == 1
+
+
+def test_model_failure_logged_and_cached_for_a_minute(data_dir, clock, indexed, caplog):
+    calls = []
+
+    def factory(model, dims):
+        calls.append(1)
+        raise RuntimeError("model missing")
+
+    c = signed_in_client(make_app(data_dir, clock, indexed, factory))
+    with caplog.at_level("ERROR", logger="webapp"):
+        assert results(c).status_code == 503
+        assert results(c).status_code == 503
+    assert len(calls) == 1 and "model missing" in caplog.text
+
+
+def test_dims_mismatch_message_is_fixed_text(data_dir, clock, indexed):
+    c = signed_in_client(make_app(data_dir, clock, indexed, lambda m, d: FakeEmbedder(DIMS + 1)))
+    r = results(c)
+    assert r.status_code == 503 and "doesn't match the index" in html.unescape(r.text)
+    assert "expected" not in r.text.lower() and "shape" not in r.text.lower()

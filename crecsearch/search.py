@@ -164,7 +164,7 @@ def _rank(index: Index, embedder, query: str, filters: Filters, s: SearchSetting
         passages = index.passages([h[1] for h in shown])
         if len(passages) != len(shown):
             continue  # deleted since the scan
-        spans = _highlights([p.text for p in passages], words)
+        spans = highlights([p.text for p in passages], words)
         out.append(DebateHit(debate=debate, unit=unit, score=float(score), matched=m,
                              total=total, passages=[PassageHit(p, float(h[0]), sp)
                                                     for p, h, sp in zip(passages, shown, spans)]))
@@ -260,7 +260,7 @@ def _in_chambers(index: Index, scores: np.ndarray, ids: np.ndarray, chambers, k:
     return scores[kept_arr], ids[kept_arr]
 
 
-def _highlights(texts: list[str], words: list[str]) -> list[list[tuple[int, int]]]:
+def highlights(texts: list[str], words: list[str]) -> list[list[tuple[int, int]]]:
     """Spans of query words in each text, matched the way the keyword index matches them.
 
     Uses an in-memory FTS5 table with the index's own tokenizer (Porter stemming, case and

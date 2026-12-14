@@ -221,7 +221,7 @@ def test_stopword_only_query_skips_keyword_side(tmp_path, emb, monkeypatch):
         ix.close()
 
 
-def test_highlights_skip_stopwords_and_single_letters(tmp_path, emb):
+def testhighlights_skip_stopwords_and_single_letters(tmp_path, emb):
     ix = build(tmp_path / "h", [(f.unit("A"), [["the tariff on wool in the U S market"]])], emb)
     try:
         res = search(ix, emb, "the tariff on U S wool", filters=ALL, settings=SETTINGS)

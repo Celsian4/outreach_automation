@@ -7,8 +7,10 @@ so a slow one doesn't block other pages.
 from __future__ import annotations
 
 import io
+import logging
 import sqlite3
 import threading
+import time
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -16,6 +18,7 @@ from urllib.parse import quote
 import openpyxl
 from fastapi import Request
 from fastapi.responses import Response
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from markupsafe import Markup, escape
 from starlette.exceptions import HTTPException
 
@@ -29,6 +32,10 @@ from . import db
 NOT_INDEXED = "The Record index isn't on this server yet. Run crecsearch sync from the Mac."
 SCANNED_LABEL = "Scanned text: check the PDF before quoting."
 MODEL_UNAVAILABLE = "The search model couldn't be loaded, so searching is unavailable. Try again later."
+MODEL_MISMATCH = "The search model doesn't match the index, so searching is unavailable until the index is rebuilt."
+SEARCH_FAILED = "The search hit an unexpected problem and couldn't finish. Try again, or tell whoever runs this site."
+MODEL_RETRY_SECONDS = 60
+log = logging.getLogger("webapp")
 MAX_QUERY = search_mod.MAX_QUERY_CHARS
 CHAMBERS = {"house": "House", "senate": "Senate", "extensions": "Extensions of Remarks"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -119,17 +126,42 @@ class _Embedders:
         self._lock = threading.Lock()
         self._key = None
         self._embedder = None
+        self._failed: tuple | None = None  # (key, monotonic time) of the last load failure
+        self.query_lock = threading.Lock()  # one query embedding at a time (tokenizers aren't re-entrant)
 
     def get(self, index: Index):
         model, dims = index.setting("model"), int(index.setting("dims"))
         with self._lock:
             if self._embedder is None or self._key != (model, dims):
+                if self._failed and self._failed[0] == (model, dims) \
+                        and time.monotonic() - self._failed[1] < MODEL_RETRY_SECONDS:
+                    raise RuntimeError("model load failed recently")
                 factory = self.factory
                 if factory is None:
                     from crecsearch.embed import Embedder
                     factory = Embedder
-                self._embedder, self._key = factory(model, dims), (model, dims)
-            return self._embedder
+                try:
+                    self._embedder, self._key = factory(model, dims), (model, dims)
+                except Exception:
+                    log.exception("Record search: the embedding model failed to load")
+                    self._failed = ((model, dims), time.monotonic())
+                    raise
+                self._failed = None
+            return _Locked(self._embedder, self.query_lock)
+
+
+class _Locked:
+    """The embedder with its query method serialised across worker threads."""
+
+    def __init__(self, embedder, lock):
+        self._embedder, self._lock = embedder, lock
+
+    def query(self, text):
+        with self._lock:
+            return self._embedder.query(text)
+
+    def __getattr__(self, name):
+        return getattr(self._embedder, name)
 
 
 def _year(value: str, label: str) -> int | None:
@@ -173,7 +205,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
 
     def not_indexed(request: Request, form: dict | None = None):
         return page(request, "record.html", {"problem": NOT_INDEXED, "form": form or _blank(0),
-                                             "cov": None, "result": None, "debates": []})
+                                             "cov": None, "result": None, "debates": [],
+                                             "chambers": CHAMBERS})
 
     def _blank(year_from: int) -> dict:
         return {"q": "", "from": str(year_from) if year_from else "", "to": "", "chamber": "",
@@ -189,8 +222,15 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
                 raise _Problem(MODEL_UNAVAILABLE, 503) from None
             try:
                 return search_mod.search(ix, emb, q, filters=flt, settings=s)
-            except ValueError as exc:  # model and index disagree (dims)
-                raise _Problem(f"The search model doesn't match the index: {exc}", 503) from None
+            except ValueError:  # model and index disagree (dims)
+                log.exception("Record search: model and index disagree")
+                raise _Problem(MODEL_MISMATCH, 503) from None
+            except sqlite3.DatabaseError:
+                log.exception("Record search: the index is unreadable")
+                raise IndexMissing(NOT_INDEXED) from None
+            except Exception:
+                log.exception("Record search failed")
+                raise _Problem(SEARCH_FAILED, 500) from None
         finally:
             ix.close()
 
@@ -202,7 +242,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
         res = run(text, flt, s)
         ctx = {"form": form, "result": res, "debates": res.debates, "problem": None,
                "cov": _coverage_summary(res.coverage), "chambers": CHAMBERS, "q": text,
-               "slow_note": (f"This search took {round(res.elapsed_ms / 1000)} seconds."
+               "slow_note": (f"This search took {res.elapsed_ms / 1000:.1f} seconds."
                              if res.elapsed_ms > slow_ms else None),
                "citations": [p.passage.citation for h in res.debates for p in h.passages],
                "helpers": _Helpers}
@@ -218,6 +258,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
             return not_indexed(request, form)
         try:
             cov = _coverage_summary(ix.coverage())
+        except sqlite3.DatabaseError:
+            return not_indexed(request, form)
         finally:
             ix.close()
         return page(request, "record.html", {"form": form, "cov": cov, "result": None,
@@ -256,12 +298,16 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
         ws = wb.active
         ws.title = "Record search"
         ws.append(list(EXPORT_COLUMNS))
+        def clean(v):  # scanned OCR text is untrusted: no control characters openpyxl rejects
+            return ILLEGAL_CHARACTERS_RE.sub("", v)
+
         for hit in ctx["debates"]:
             for ph in hit.passages:
                 p = ph.passage
-                ws.append([p.citation, hit.debate.heading, hit.debate.date.isoformat(),
-                           chamber_label(hit.debate.chamber), hit.debate.source, p.text,
-                           p.pdf_url, hit.unit.details_url])
+                ws.append([clean(v) for v in (
+                    p.citation, hit.debate.heading, hit.debate.date.isoformat(),
+                    chamber_label(hit.debate.chamber), hit.debate.source, p.text,
+                    p.pdf_url, hit.unit.details_url)])
         for row in ws.iter_rows():
             for cell in row:
                 if isinstance(cell.value, str):
@@ -288,7 +334,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
         finally:
             ix.close()
         words = query_words(q[:MAX_QUERY])
-        shown = [(p, search_mod._highlights([p.text], words)[0] if words else []) for p in passages]
+        spans = search_mod.highlights([p.text for p in passages], words) if words else [[] for _ in passages]
+        shown = list(zip(passages, spans))
         return page(request, "record_debate.html",
                     {"debate": debate, "unit": unit, "passages": shown, "helpers": _Helpers,
                      "scanned_label": SCANNED_LABEL})
