@@ -35,7 +35,9 @@ DEFAULT_HOME = "~/CRECSearch"
 RELIST_BACK_DAYS = 7
 FIRST_DAY = date(1800, 1, 1)
 SYNC_MARKER = ".sync-incoming"
-REBUILD_REMOTE = "python -m crecsearch swap-in"
+# What ssh runs on the server: a root-owned wrapper (deploy/setup.sh installs it) that starts
+# `crecsearch swap-in` inside the indexer container; see docs/web-setup.md.
+DEFAULT_REMOTE_COMMAND = "sudo /usr/local/bin/crecsearch-swap-in"
 
 
 class CliError(Exception):
@@ -552,7 +554,7 @@ def cmd_sync(args, deps: Deps, argv) -> int:
         if deps.run(rsync) != 0:
             raise CliError("rsync failed; nothing was swapped in. "
                            "Run the same command to resume it.")
-        remote = (f"{REBUILD_REMOTE} --incoming {shlex.quote(incoming)} "
+        remote = (f"{args.remote_command} --incoming {shlex.quote(incoming)} "
                   f"--current {shlex.quote(base + '/current')}")
         if deps.run(["ssh", "--", host, remote]) != 0:
             raise CliError(f"The copy is on the server in {incoming}, but swapping it in failed.")
@@ -613,6 +615,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--home", metavar="DIR", default=argparse.SUPPRESS)
     sp = command("sync", cmd_sync, "copy the index to the server and swap it in")
     sp.add_argument("dest", metavar="DEST")
+    sp.add_argument("--remote-command", metavar="COMMAND", default=DEFAULT_REMOTE_COMMAND,
+                    help="command ssh runs on the server to swap the copy in "
+                         f"(default: {DEFAULT_REMOTE_COMMAND})")
     command("update", cmd_update, "nightly update (server)")
     sp = command("swap-in", cmd_swap_in, argparse.SUPPRESS, home=False)
     sp.add_argument("--incoming", required=True)

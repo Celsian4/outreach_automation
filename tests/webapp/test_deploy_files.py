@@ -65,7 +65,10 @@ def test_compose_runs_app_as_non_root():
     assert "user:" not in app  # the image's non-root USER is not overridden
     targets = [re.search(r":(/[^:]*)(:r[ow])?$", item).group(1)
                for item in _list_items(app, "volumes")]
-    assert targets == ["/data"]
+    # the site data, and the Record index folder again as a separate read-only bind
+    assert targets == ["/data", "/data/record"]
+    record_mount = _list_items(app, "volumes")[1]
+    assert record_mount.endswith(":/data/record:ro")
     tmpfs = _list_items(app, "tmpfs")
     assert len(tmpfs) == 1 and tmpfs[0].split(":")[0] == "/tmp"
     assert re.search(r"^\s+- ALL$", _block(app, "cap_drop:", 4), re.M)
@@ -230,3 +233,108 @@ def test_setup_creates_account_without_piping_the_password_prompt():
     assert f'qrencode -t ANSIUTF8 "$uri"' in after
     assert f'rm -f "{host_file}"' in setup or 'rm -f "$uri_file"' in setup
     assert "tee" not in setup
+
+
+# --- Record search deployment (Task 11) ---------------------------------------------------
+
+def _indexer() -> str:
+    return _block(_compose(), "indexer:", 2)
+
+
+def test_indexer_service_runs_the_nightly_update_without_ports():
+    indexer = _indexer()
+    assert "ports:" not in indexer
+    assert re.search(r"^\s+restart: \"no\"$", indexer, re.M)
+    assert re.search(r'^\s+profiles: \["indexer"\]$', indexer, re.M)
+    assert "image: templatemerge-web:local" in indexer
+    assert re.search(r"command: \[?.*python.*-m.*crecsearch.*update.*--home.*/data/record/current",
+                     indexer)
+    assert re.search(r"^\s+cpus: \"?\$\{CRECSEARCH_CPUS:-1\}\"?$", indexer, re.M)
+    assert re.search(r"^\s+mem_limit: 2g$", indexer, re.M)
+    # the key comes from the server's .env by reference; the compose file holds no value
+    assert re.search(r"^\s+GOVINFO_API_KEY: \$\{GOVINFO_API_KEY:-\}$", indexer, re.M)
+    # the index folder is read-write for the indexer only
+    mounts = _list_items(indexer, "volumes")
+    assert len(mounts) == 1 and mounts[0].endswith(":/data/record")
+    assert re.search(r"^\s+read_only: true$", indexer, re.M)
+    assert re.search(r"^\s+- ALL$", _block(indexer, "cap_drop:", 4), re.M)
+    assert "no-new-privileges:true" in indexer
+    assert "user:" not in indexer
+
+
+def test_env_example_has_an_empty_govinfo_key():
+    example = _text(DEPLOY / ".env.example")
+    values = dict(ln.split("=", 1) for ln in example.splitlines()
+                  if ln.strip() and not ln.startswith("#"))
+    assert values["GOVINFO_API_KEY"] == ""
+    assert "GOVINFO_API_KEY=" not in _compose()
+
+
+def test_dockerfile_installs_cpu_torch_then_search_extra_and_bakes_the_model():
+    from crecsearch.config import DEFAULTS
+    dockerfile = _text(ROOT / "Dockerfile")
+    cpu = dockerfile.index("https://download.pytorch.org/whl/cpu")
+    assert cpu < dockerfile.index('".[search]"')
+    assert re.search(r"^ARG MODEL_ID=" + re.escape(DEFAULTS["model"]) + "$", dockerfile, re.M)
+    assert "HF_HOME=/srv/models" in dockerfile
+    assert dockerfile.index("SentenceTransformer") < dockerfile.index("HF_HUB_OFFLINE=1")
+    assert dockerfile.index("USER app") > dockerfile.index("SentenceTransformer")
+
+
+def test_search_requirements_are_separate_and_unpinned():
+    text = _text(DEPLOY / "requirements-search.txt")
+    code = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+    assert code == ["sentence-transformers"]
+    assert "unpinned" in text
+    lock = _text(DEPLOY / "requirements.lock")
+    assert re.search(r"^numpy==[\d.]+$", lock, re.M) and re.search(r"^httpx==[\d.]+$", lock, re.M)
+    pins = [ln for ln in lock.splitlines() if ln and not ln.startswith("#")]
+    assert not [ln for ln in pins if ln.startswith(("torch", "sentence"))]
+
+
+def test_update_timer_is_nightly_and_persistent():
+    timer = _text(DEPLOY / "crecsearch-update.timer")
+    assert re.search(r"^OnCalendar=\*-\*-\* 03:00$", timer, re.M)
+    assert "Persistent=true" in timer
+    service = _text(DEPLOY / "crecsearch-update.service")
+    exec_line = [ln for ln in service.splitlines() if ln.startswith("ExecStart=")][0]
+    args = shlex.split(exec_line[len("ExecStart="):])
+    assert args[1:] == ["run", "--rm", "--no-deps", "-T", "indexer"]
+    assert "Type=oneshot" in service
+
+
+@pytest.mark.parametrize("script", ["setup.sh", "update.sh"])
+def test_scripts_install_the_update_timer_from_the_update_hour_setting(script):
+    text = _text(DEPLOY / script)
+    assert "install-search-timer.sh" in text
+    helper = _text(DEPLOY / "install-search-timer.sh")
+    assert "update_hour" in helper and "crecsearch-update.timer" in helper
+    assert "systemctl enable --now crecsearch-update.timer" in helper
+    assert "|| hour=3" in helper or "hour=3" in helper  # default when the site isn't up
+
+
+def test_setup_asks_for_the_key_once_and_writes_it_to_env():
+    setup = _text(DEPLOY / "setup.sh")
+    assert "ask-govinfo-key.sh" in setup and "ask-govinfo-key.sh" in _text(DEPLOY / "update.sh")
+    ask = _text(DEPLOY / "ask-govinfo-key.sh")
+    assert "read -r -s" in ask  # nothing echoed
+    assert "grep -q '^GOVINFO_API_KEY=.'" in ask  # asked only if .env has none
+    assert subprocess.run(["bash", "-n", str(DEPLOY / "ask-govinfo-key.sh")]).returncode == 0
+    assert "crecsearch-swap-in" in setup and "/usr/local/bin/crecsearch-swap-in" in setup
+    wrapper = _text(DEPLOY / "crecsearch-swap-in")
+    assert wrapper.startswith("#!/usr/bin/env bash\nset -euo pipefail")
+    assert "run --rm --no-deps -T indexer python -m crecsearch swap-in" in wrapper
+    assert subprocess.run(["bash", "-n", str(DEPLOY / "crecsearch-swap-in")]).returncode == 0
+    assert subprocess.run(["bash", "-n", str(DEPLOY / "install-search-timer.sh")]).returncode == 0
+
+
+def test_docs_cover_sync_setup_and_the_mac_guide():
+    web = _text(ROOT / "docs/web-setup.md")
+    for needle in ("NOPASSWD: /usr/local/bin/crecsearch-swap-in", "df -h", "GOVINFO_API_KEY",
+                   "crecsearch sync"):
+        assert needle in web, needle
+    guide = _text(ROOT / "docs/record-search.md")
+    for needle in ("crecsearch index", "crecsearch pause", "crecsearch status", "crecsearch sync",
+                   "crecsearch sources add", "crecsearch sources remove", "crecsearch config",
+                   "GOVINFO_API_KEY", "Another crecsearch process is writing", "is damaged"):
+        assert needle in guide, needle

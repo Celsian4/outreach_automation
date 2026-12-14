@@ -19,13 +19,28 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv/templatemerge
-COPY deploy/requirements.lock ./requirements.lock
-RUN pip install -r requirements.lock
+# Record search: CPU-only torch first (the default wheel bundles ~2 GB of CUDA libraries the
+# server can't use), then the pinned set, then the unpinned embedding library.
+COPY deploy/requirements.lock deploy/requirements-search.txt ./
+RUN pip install torch --index-url https://download.pytorch.org/whl/cpu \
+ && pip install -r requirements.lock -r requirements-search.txt
 COPY pyproject.toml README.md ./
 COPY templatemerge ./templatemerge
 COPY webapp ./webapp
-RUN pip install --no-deps . \
+COPY crecsearch ./crecsearch
+# Installs the app with its "search" extra (everything it needs is already there, so pip only
+# adds the app itself).
+RUN pip install ".[search]" \
  && mkdir -m 700 /data && chown app:app /data
+
+# The embedding model is downloaded now, at build time, so the site and the nightly indexer
+# never fetch it at run time. MODEL_ID must be the index's model (crecsearch/config.py
+# DEFAULTS["model"]); build with --build-arg MODEL_ID=... if the index uses another.
+ARG MODEL_ID=google/embeddinggemma-2-text
+ENV HF_HOME=/srv/models
+RUN python -c "import sys; from sentence_transformers import SentenceTransformer; SentenceTransformer(sys.argv[1])" "$MODEL_ID" \
+ && chmod -R a+rX /srv/models
+ENV HF_HUB_OFFLINE=1
 
 USER app
 EXPOSE 8000

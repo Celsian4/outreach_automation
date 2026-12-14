@@ -10,6 +10,8 @@ set -euo pipefail
 # firewall (inbound 22, 80, 443 only), copies the code to /opt/templatemerge/src, writes the
 # secret to /opt/templatemerge/.env (mode 600), starts the site, schedules the hourly cleanup
 # and creates the first account (it asks for a password and prints the authenticator QR code).
+# It also asks once for the api.data.gov key of the Record search, installs the nightly index
+# update and the "crecsearch-swap-in" command that "crecsearch sync" uses (docs/record-search.md).
 
 usage() { echo "Usage: sudo bash deploy/setup.sh DOMAIN ADMIN_USER   (e.g. mail.example.com carter)" >&2; exit 2; }
 [[ $# -eq 2 ]] || usage
@@ -91,8 +93,14 @@ install -d -m 755 "$BASE"
 if [[ "$SRC" != "$BASE/src" ]]; then
     rsync -a --no-owner --no-group --delete --exclude '/.env' --exclude '/data/' "$SRC/" "$BASE/src/"
 fi
-install -d -m 700 "$BASE/data"
+install -d -m 711 "$BASE/data"
 chown "$APP_UID:$APP_UID" "$BASE/data"
+# The Record search index folder. The site reads it, the indexer container (uid $APP_UID)
+# writes it, and the ssh user who runs "crecsearch sync" on the Mac must be able to create the
+# incoming-* copy folders in it: so group-writable for that user's group (the data folder
+# above is 711: others can pass through but not list it).
+install -d -m 2775 "$BASE/data/record"
+chown "$APP_UID:${SUDO_GID:-$APP_UID}" "$BASE/data/record"
 
 step "Writing the server secret to $BASE/.env"
 # TEMPLATEMERGE_TZ: the site's time zone (batch times, zip names, reports); change it in
@@ -107,6 +115,9 @@ else
 fi
 chown root:root "$BASE/.env"
 chmod 600 "$BASE/.env"
+
+step "Record search key (api.data.gov, for the nightly index update)"
+bash "$BASE/src/deploy/ask-govinfo-key.sh"
 
 cat > "$COMPOSE" <<EOF
 #!/bin/sh
@@ -137,6 +148,10 @@ install -m 644 "$BASE/src/deploy/templatemerge-cleanup.service" /etc/systemd/sys
 install -m 644 "$BASE/src/deploy/templatemerge-cleanup.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now templatemerge-cleanup.timer
+
+step "Installing the command that 'crecsearch sync' uses and the nightly Record update"
+install -m 755 "$BASE/src/deploy/crecsearch-swap-in" /usr/local/bin/crecsearch-swap-in
+bash "$BASE/src/deploy/install-search-timer.sh"
 
 step "Creating the account '$ADMIN'"
 # The command runs on this terminal (a TTY, nothing piped), so the password prompt doesn't

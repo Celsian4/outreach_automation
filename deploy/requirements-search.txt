@@ -1,0 +1,6 @@
+# Record search extras for the website image (the Dockerfile installs CPU-only torch from
+# https://download.pytorch.org/whl/cpu first, then this, then the app's ".[search]").
+# Deliberately unpinned: torch and sentence-transformers can't be resolved to exact versions
+# offline, and a wrong pin would break the image build. Pin them (pip freeze in a built image)
+# once the first image is known to work; numpy and httpx are pinned in requirements.lock.
+sentence-transformers

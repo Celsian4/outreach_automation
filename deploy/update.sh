@@ -22,6 +22,15 @@ install -m 644 deploy/templatemerge-cleanup.service deploy/templatemerge-cleanup
 systemctl daemon-reload
 
 "$COMPOSE" build --pull
+install -d -m 711 "$BASE/data"
+if [[ ! -d "$BASE/data/record" ]]; then  # first update after the Record search was added
+    install -d -m 2775 "$BASE/data/record"
+    chown "10001:${SUDO_GID:-10001}" "$BASE/data/record"
+fi
+bash deploy/ask-govinfo-key.sh
 "$COMPOSE" up -d --remove-orphans
+install -m 755 deploy/crecsearch-swap-in /usr/local/bin/crecsearch-swap-in
+# The nightly time follows the site's update_hour setting as of now.
+bash deploy/install-search-timer.sh
 docker image prune -f
 echo "Updated."

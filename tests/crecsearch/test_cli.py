@@ -202,8 +202,19 @@ def test_sync_excludes_raw_and_refuses_while_running(env, capsys):
     assert rsync[-2] == str(env.home) + "/"
     incoming = dest.split(":", 1)[1].rstrip("/")
     assert ssh[:3] == ["ssh", "--", "carter@host"]
-    assert ssh[3:] == ["python -m crecsearch swap-in --incoming " + incoming
+    assert ssh[3:] == ["sudo /usr/local/bin/crecsearch-swap-in --incoming " + incoming
                        + " --current /opt/data/record/current"]
+
+
+def test_sync_remote_command_is_configurable(env):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    assert env("sync", "carter@host:/opt/data/record", "--remote-command",
+               "python -m crecsearch swap-in") == 0
+    ssh = env.commands[1]
+    assert ssh[:3] == ["ssh", "--", "carter@host"]
+    assert ssh[3].startswith("python -m crecsearch swap-in --incoming /opt/data/record/incoming-")
+    assert ssh[3].endswith(" --current /opt/data/record/current")
 
 
 def test_sync_stops_when_rsync_fails(env, capsys):

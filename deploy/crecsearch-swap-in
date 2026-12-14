@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Installed by deploy/setup.sh as /usr/local/bin/crecsearch-swap-in. "crecsearch sync" on the
+# Mac runs it over ssh (with sudo) to swap a copied index in. It runs "crecsearch swap-in"
+# inside the indexer container, so the paths on the host are translated to the container's.
+# Only paths under the site's record folder are accepted.
+
+BASE=/opt/templatemerge
+RECORD="$BASE/data/record"
+APP_UID=10001
+
+[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+args=()
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --incoming|--current)
+            [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+            flag=$1; path=$2; shift 2
+            [[ $path == "$RECORD"/* && $path != *..* ]] || { echo "Not inside $RECORD: $path" >&2; exit 2; }
+            if [[ $flag == --incoming ]]; then
+                [[ $path == "$RECORD"/incoming-* && -d $path ]] || { echo "No such copy: $path" >&2; exit 2; }
+                # rsync ran as the ssh user; the indexer container's user must own the files.
+                chown -R "$APP_UID:$APP_UID" "$path"
+            fi
+            args+=("$flag" "/data/record/${path#"$RECORD"/}")
+            ;;
+        *) echo "Usage: crecsearch-swap-in --incoming DIR --current DIR" >&2; exit 2 ;;
+    esac
+done
+exec "$BASE/compose.sh" run --rm --no-deps -T indexer python -m crecsearch swap-in "${args[@]}"

@@ -1,0 +1,15 @@
+# Installed by deploy/install-search-timer.sh into /etc/systemd/system/. Runs the Record
+# search's nightly update in a one-off indexer container (see docker-compose.yml). It is
+# skipped until the first "crecsearch sync" from the Mac has put an index on the server.
+[Unit]
+Description=Record search nightly index update
+Requires=docker.service
+After=docker.service network-online.target
+ConditionPathExists=/opt/templatemerge/data/record/current
+
+[Service]
+Type=oneshot
+ExecStart=/opt/templatemerge/compose.sh run --rm --no-deps -T indexer
+# A first catch-up after a long gap can take hours; the timer won't start a second run
+# while this one is going.
+TimeoutStartSec=12h

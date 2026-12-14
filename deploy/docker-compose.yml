@@ -25,6 +25,8 @@ services:
     read_only: true
     volumes:
       - ${TEMPLATEMERGE_DATA_DIR:-/opt/templatemerge/data}:/data
+      # The Record search index: the site only reads it (the nightly indexer writes it).
+      - ${TEMPLATEMERGE_DATA_DIR:-/opt/templatemerge/data}/record:/data/record:ro
     tmpfs:
       - /tmp:size=1100m,mode=1777,noexec,nosuid,nodev
     cap_drop:
@@ -40,6 +42,34 @@ services:
       driver: journald
       options:
         tag: "templatemerge-{{.Name}}"
+
+  # The Record search's nightly update. Not started by "up -d" (profile "indexer"); the
+  # crecsearch-update.timer runs it with "compose.sh run --rm --no-deps -T indexer". It gets
+  # the index folder read-write, nothing else, and needs the network only for api.govinfo.gov.
+  indexer:
+    profiles: ["indexer"]
+    image: templatemerge-web:local
+    restart: "no"
+    command: ["python", "-m", "crecsearch", "update", "--home", "/data/record/current"]
+    environment:
+      # From the server's .env (written by setup.sh); never in this file.
+      GOVINFO_API_KEY: ${GOVINFO_API_KEY:-}
+      TZ: ${TEMPLATEMERGE_TZ:-America/New_York}
+    # One core by default so the site stays responsive (the box has two); raise it in .env.
+    cpus: ${CRECSEARCH_CPUS:-1}
+    mem_limit: 2g
+    read_only: true
+    volumes:
+      - ${TEMPLATEMERGE_DATA_DIR:-/opt/templatemerge/data}/record:/data/record
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - web
+    logging: *logging
 
   caddy:
     image: caddy:2.10.0
