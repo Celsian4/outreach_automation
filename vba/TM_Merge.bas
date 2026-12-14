@@ -624,3 +624,383 @@ Public Function SuspiciousMarkers(ByVal text As String, ByVal isHtml As Boolean)
     Loop
     Set SuspiciousMarkers = out
 End Function
+
+' ---------------------------------------------------------------- sections: [Name] ... [/Name]
+' A marker is Array(start, endExclusive, closing, normalisedName, textAsWritten) in visible
+' positions. A block is Array(openStart, openEnd, closeStart, closeEnd, lowerTag) in HTML
+' positions (ends exclusive). A pair is Array(name, opener, closer, paragraphForm,
+' startBlock, endBlock); a missing block is Empty.
+
+' _MARKER = \[(/?)([A-Za-z0-9_]+)\]  at p: length (0 = none).
+Private Function MatchMarker(ByVal s As String, ByVal p As Long, ByRef closing As Boolean, ByRef name As String) As Long
+    Dim q As Long, r As Long
+    If Mid$(s, p, 1) <> "[" Then Exit Function
+    q = p + 1
+    closing = (Mid$(s, q, 1) = "/")
+    If closing Then q = q + 1
+    r = SkipName(s, q)
+    If r = q Or Mid$(s, r, 1) <> "]" Then Exit Function
+    name = Mid$(s, q, r - q)
+    MatchMarker = r - p + 1
+End Function
+
+' _BLOCK_TAG = <(/?)(p|div|li|h[1-6]|td|blockquote)\b[^>]*>  as the whole tag (IGNORECASE).
+Private Function IsBlockTag(ByVal tag As String, ByRef closing As Boolean, ByRef name As String) As Boolean
+    Dim q As Long, i As Long, nm As String, nx As String, names As Variant
+    If Left$(tag, 1) <> "<" Or Right$(tag, 1) <> ">" Then Exit Function
+    If InStr(2, tag, ">") < Len(tag) Then Exit Function
+    q = 2
+    closing = (Mid$(tag, q, 1) = "/")
+    If closing Then q = q + 1
+    names = Array("p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "blockquote")
+    For i = LBound(names) To UBound(names)
+        nm = names(i)
+        If LCase$(Mid$(tag, q, Len(nm))) = nm Then
+            nx = Mid$(tag, q + Len(nm), 1)
+            If Not TM_Util.IsWordChar(nx) Then
+                name = nm
+                IsBlockTag = True
+                Exit Function
+            End If
+        End If
+    Next i
+End Function
+
+' The innermost p/div/li/... element containing HTML position hpos, or Empty.
+Private Function EnclosingBlock(ByVal html As String, ByVal lh As String, ByVal hpos As Long) As Variant
+    Dim names() As String, starts() As Long, ends() As Long, sp As Long, i As Long
+    Dim p As Long, e As Long, kind As Long, closing As Boolean, nm As String, depth As Long
+    Dim oName As String, oStart As Long, oEnd As Long
+    ReDim names(1 To 16)
+    ReDim starts(1 To 16)
+    ReDim ends(1 To 16)
+    EnclosingBlock = Empty
+    p = InStr(1, html, "<")
+    Do While p > 0 And p < hpos
+        e = TagEnd(html, lh, p, kind)
+        If e > 0 Then
+            If IsBlockTag(Mid$(html, p, e - p), closing, nm) Then
+                If Not closing Then
+                    sp = sp + 1
+                    If sp > UBound(names) Then
+                        ReDim Preserve names(1 To sp * 2)
+                        ReDim Preserve starts(1 To sp * 2)
+                        ReDim Preserve ends(1 To sp * 2)
+                    End If
+                    names(sp) = nm
+                    starts(sp) = p
+                    ends(sp) = e
+                Else
+                    For i = sp To 1 Step -1
+                        If names(i) = nm Then
+                            sp = i - 1
+                            Exit For
+                        End If
+                    Next i
+                End If
+            End If
+            p = InStr(e, html, "<")
+        Else
+            p = InStr(p + 1, html, "<")
+        End If
+    Loop
+    If sp = 0 Then Exit Function
+    oName = names(sp)
+    oStart = starts(sp)
+    oEnd = ends(sp)
+    p = InStr(hpos, html, "<")
+    Do While p > 0
+        e = TagEnd(html, lh, p, kind)
+        If e > 0 Then
+            If IsBlockTag(Mid$(html, p, e - p), closing, nm) Then
+                If nm = oName Then
+                    If Not closing Then
+                        depth = depth + 1
+                    ElseIf depth = 0 Then
+                        EnclosingBlock = Array(oStart, oEnd, p, e, oName)
+                        Exit Function
+                    Else
+                        depth = depth - 1
+                    End If
+                End If
+            End If
+            p = InStr(e, html, "<")
+        Else
+            p = InStr(p + 1, html, "<")
+        End If
+    Loop
+End Function
+
+Private Function SameBlock(ByVal a As Variant, ByVal b As Variant) As Boolean
+    Dim i As Long
+    If IsEmpty(a) Or IsEmpty(b) Then
+        SameBlock = (IsEmpty(a) And IsEmpty(b))
+        Exit Function
+    End If
+    For i = 0 To 4
+        If a(i) <> b(i) Then Exit Function
+    Next i
+    SameBlock = True
+End Function
+
+' The block holds nothing visible but the marker (and spaces / &nbsp; / &#160;).
+Private Function AloneInBlock(ByVal html As String, ByVal block As Variant, ByVal markerText As String) As Boolean
+    Dim inner As String, idx() As Long, sb As New TMSb, i As Long, ch As String
+    inner = VisibleText(Mid$(html, block(1), block(2) - block(1)), idx)
+    i = 1
+    Do While i <= Len(inner)
+        If Mid$(inner, i, 6) = "&nbsp;" Or Mid$(inner, i, 6) = "&#160;" Then
+            i = i + 6
+        Else
+            ch = Mid$(inner, i, 1)
+            If Not TM_Util.IsSpace(ch) Then sb.Add ch
+            i = i + 1
+        End If
+    Loop
+    AloneInBlock = (sb.Text = markerText)
+End Function
+
+' Finds section pairs (in order) and the names of openers with no closer.
+' Sets err (TemplateSyntaxError's message) instead when the markers break the rules.
+Private Sub ParseSections(ByVal html As String, ByRef idx() As Long, ByRef pairs As Collection, _
+                          ByRef unclosed As TMMap, ByRef err As String)
+    Dim visible As String, lh As String, p As Long, n As Long, closing As Boolean, name As String
+    Dim key As String, openers As New TMMap, stack As Collection, raw As New Collection
+    Dim marker As Variant, opener As Variant, closer As Variant, prev As Variant
+    Dim i As Long, j As Long, sorted() As Variant, t As Variant, startBlock As Variant, endBlock As Variant
+    Dim paragraphForm As Boolean, k As Long
+
+    err = ""
+    Set pairs = New Collection
+    Set unclosed = New TMMap
+    visible = VisibleText(html, idx)
+    lh = LCase$(html)
+    p = InStr(1, visible, "[")
+    Do While p > 0
+        n = MatchMarker(visible, p, closing, name)
+        If n > 0 Then
+            key = TM_Util.NormaliseName(name)
+            marker = Array(p, p + n, closing, key, Mid$(visible, p, n))
+            If Not closing Then
+                If Not openers.Exists(key) Then openers.Add key, New Collection
+                Set stack = openers.Item(key)
+                stack.Add marker
+            Else
+                If openers.Exists(key) Then Set stack = openers.Item(key) Else Set stack = New Collection
+                If stack.Count = 0 Then
+                    err = marker(4) & " has no matching [" & name & "] before it."
+                    Exit Sub
+                End If
+                raw.Add Array(stack(stack.Count), marker)
+                stack.Remove stack.Count
+            End If
+            p = InStr(p + n, visible, "[")
+        Else
+            p = InStr(p + 1, visible, "[")
+        End If
+    Loop
+
+    For k = 1 To openers.Count
+        Set stack = openers.Item(openers.KeyAt(k))
+        If stack.Count > 0 Then unclosed.Add openers.KeyAt(k), True
+    Next k
+
+    ' Sort the raw pairs by opener start (insertion sort; starts are unique).
+    If raw.Count > 0 Then
+        ReDim sorted(1 To raw.Count)
+        For i = 1 To raw.Count
+            sorted(i) = raw(i)
+        Next i
+        For i = 2 To raw.Count
+            t = sorted(i)
+            j = i - 1
+            Do While j >= 1
+                If sorted(j)(0)(0) <= t(0)(0) Then Exit Do
+                sorted(j + 1) = sorted(j)
+                j = j - 1
+            Loop
+            sorted(j + 1) = t
+        Next i
+    End If
+
+    prev = Empty
+    For i = 1 To raw.Count
+        opener = sorted(i)(0)
+        closer = sorted(i)(1)
+        If Not IsEmpty(prev) Then
+            If opener(0) < prev(1)(1) Then
+                err = opener(4) & " is inside " & prev(0)(4) & "; sections can't be nested."
+                Exit Sub
+            End If
+        End If
+        prev = sorted(i)
+        startBlock = EnclosingBlock(html, lh, idx(opener(0)))
+        endBlock = EnclosingBlock(html, lh, idx(closer(0)))
+        If SameBlock(startBlock, endBlock) Then
+            paragraphForm = False
+        ElseIf IsEmpty(startBlock) Or IsEmpty(endBlock) Then
+            err = opener(4) & " must either share a paragraph with " & closer(4) & " or both must sit on their own lines."
+            Exit Sub
+        ElseIf AloneInBlock(html, startBlock, opener(4)) And AloneInBlock(html, endBlock, closer(4)) Then
+            paragraphForm = True
+        Else
+            err = opener(4) & " must either share a paragraph with " & closer(4) & " or both must sit on their own lines."
+            Exit Sub
+        End If
+        pairs.Add Array(opener(3), opener, closer, paragraphForm, startBlock, endBlock)
+    Next i
+End Sub
+
+' Normalised names of every complete section (keys). Nothing and err set on a syntax error.
+Public Function FindSections(ByVal html As String, ByRef err As String) As TMMap
+    Dim idx() As Long, pairs As Collection, unclosed As TMMap, out As New TMMap, pr As Variant
+    ParseSections html, idx, pairs, unclosed, err
+    If err <> "" Then Exit Function
+    For Each pr In pairs
+        out.Add pr(0), True
+    Next pr
+    Set FindSections = out
+End Function
+
+' Names written like [Name] with no [/Name] (left as plain text).
+Public Function FindUnclosed(ByVal html As String, ByRef err As String) As TMMap
+    Dim idx() As Long, pairs As Collection, unclosed As TMMap
+    ParseSections html, idx, pairs, unclosed, err
+    If err <> "" Then Exit Function
+    Set FindUnclosed = unclosed
+End Function
+
+' _INLINE_WRAPPER = \s*<(span|b|i|u|strong|em|font)\b[^>]*>   (IGNORECASE), repeated from pos.
+' Returns the opening tags (stripped); closeTags gets the matching closing tags.
+Private Function LeadingWrappers(ByVal html As String, ByVal pos As Long, ByRef closeTags As String) As String
+    Dim names As Variant, i As Long, q As Long, r As Long, nm As String, found As String
+    Dim opens As String, closes As String
+    names = Array("span", "b", "i", "u", "strong", "em", "font")
+    closeTags = ""
+    Do
+        q = pos
+        Do While q <= Len(html)
+            If Not TM_Util.IsSpace(Mid$(html, q, 1)) Then Exit Do
+            q = q + 1
+        Loop
+        If Mid$(html, q, 1) <> "<" Then Exit Do
+        found = ""
+        For i = LBound(names) To UBound(names)
+            nm = names(i)
+            If LCase$(Mid$(html, q + 1, Len(nm))) = nm Then
+                If Not TM_Util.IsWordChar(Mid$(html, q + 1 + Len(nm), 1)) Then
+                    found = nm
+                    Exit For
+                End If
+            End If
+        Next i
+        If found = "" Then Exit Do
+        r = InStr(q + 1 + Len(found), html, ">")
+        If r = 0 Then Exit Do
+        opens = opens & Mid$(html, q, r - q + 1)
+        closes = "</" & found & ">" & closes
+        pos = r + 1
+    Loop
+    closeTags = closes
+    LeadingWrappers = opens
+End Function
+
+' First opening block tag in html between positions startPos and endPos (tag start < endPos):
+' returns True and its text, lower-case name and end position.
+Private Function FirstBlockBetween(ByVal html As String, ByVal startPos As Long, ByVal endPos As Long, _
+                                   ByRef tagText As String, ByRef name As String, ByRef tagEndPos As Long) As Boolean
+    Dim lh As String, p As Long, e As Long, kind As Long, closing As Boolean
+    lh = LCase$(html)
+    p = InStr(startPos, html, "<")
+    Do While p > 0
+        e = TagEnd(html, lh, p, kind)
+        If e > 0 Then
+            If IsBlockTag(Mid$(html, p, e - p), closing, name) Then
+                If p >= endPos Then Exit Function
+                If Not closing Then
+                    tagText = Mid$(html, p, e - p)
+                    tagEndPos = e
+                    FirstBlockBetween = True
+                    Exit Function
+                End If
+            End If
+            p = InStr(e, html, "<")
+        Else
+            p = InStr(p + 1, html, "<")
+        End If
+    Loop
+End Function
+
+' Inserted text can't contain section markers: encode square brackets.
+Private Function ProtectBrackets(ByVal fragment As String) As String
+    ProtectBrackets = Replace(Replace(fragment, "[", "&#91;"), "]", "&#93;")
+End Function
+
+' Fill every section from cells (normalised name -> raw cell text). Blank keeps the
+' standard text, (none) removes the section, other text replaces it; markers always go.
+' Sets err (and returns "") on a template syntax error.
+Public Function ApplySections(ByVal html As String, ByVal cells As TMMap, ByRef err As String) As String
+    Dim idx() As Long, pairs As Collection, unclosed As TMMap, out As String, i As Long
+    Dim pr As Variant, cell As String, action As String, spans As Collection, sbk As Variant, ebk As Variant
+    Dim openTag As String, tag As String, innerStart As Long, wrapOpen As String, wrapClose As String
+    Dim para As Variant, sb As TMSb
+    ParseSections html, idx, pairs, unclosed, err
+    If err <> "" Then Exit Function
+    out = html
+    For i = pairs.Count To 1 Step -1
+        pr = pairs(i)
+        cell = cells.GetText(pr(0), "")
+        action = TM_Overrides.SectionAction(cell)
+        If Not pr(3) Then
+            Set spans = New Collection
+            If action = "keep" Then
+                spans.Add Array(pr(1)(0), pr(1)(1), "")
+                spans.Add Array(pr(2)(0), pr(2)(1), "")
+            ElseIf action = "remove" Then
+                spans.Add Array(pr(1)(0), pr(2)(1), "")
+            Else
+                spans.Add Array(pr(1)(0), pr(2)(1), ProtectBrackets(TM_CellText.CellToInlineHtml(cell)))
+            End If
+            out = ReplaceSpans(out, idx, spans)
+        Else
+            sbk = pr(4)
+            ebk = pr(5)
+            If action = "keep" Then
+                out = Left$(out, ebk(0) - 1) & Mid$(out, ebk(3))
+                out = Left$(out, sbk(0) - 1) & Mid$(out, sbk(3))
+            ElseIf action = "remove" Then
+                out = Left$(out, sbk(0) - 1) & Mid$(out, ebk(3))
+            Else
+                If Not FirstBlockBetween(out, sbk(3), ebk(0), openTag, tag, innerStart) Then
+                    openTag = Mid$(out, sbk(0), sbk(1) - sbk(0))
+                    tag = sbk(4)
+                    innerStart = sbk(1)
+                End If
+                wrapOpen = LeadingWrappers(out, innerStart, wrapClose)
+                Set sb = New TMSb
+                For Each para In TM_CellText.CellToParagraphs(cell)
+                    sb.Add openTag & wrapOpen & ProtectBrackets(CStr(para)) & wrapClose & "</" & tag & ">"
+                Next para
+                out = Left$(out, sbk(0) - 1) & sb.Text & Mid$(out, ebk(3))
+            End If
+        End If
+    Next i
+    ApplySections = out
+End Function
+
+' Any [Name] / [/Name] still visible for the given section names (keys of names).
+Public Function SectionMarkersLeft(ByVal html As String, ByVal names As TMMap) As Collection
+    Dim out As New Collection, idx() As Long, s As String, p As Long, n As Long, closing As Boolean, name As String
+    s = VisibleText(html, idx)
+    p = InStr(1, s, "[")
+    Do While p > 0
+        n = MatchMarker(s, p, closing, name)
+        If n > 0 Then
+            If names.Exists(TM_Util.NormaliseName(name)) Then out.Add Mid$(s, p, n)
+            p = InStr(p + n, s, "[")
+        Else
+            p = InStr(p + 1, s, "[")
+        End If
+    Loop
+    Set SectionMarkersLeft = out
+End Function

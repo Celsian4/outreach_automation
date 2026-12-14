@@ -166,12 +166,63 @@ def merge_field_cases(c: Cases) -> None:
               lambda text=text: merge.suspicious_markers(text, is_html=False))
 
 
+P_SECTION = (
+    "<p class=MsoNormal>Hi,</p>"
+    "<p class=MsoNormal>[Intro]<o:p></o:p></p>"
+    '<p class=MsoNormal style="margin:0">Standard intro.</p>'
+    "<p class=MsoNormal>[/Intro]</p>"
+    "<p class=MsoNormal>Bye</p>"
+)
+SECTION_HTML = [
+    P_SECTION, "<p class=A>[X]</p><p class=B>[/X]</p>",
+    "<div class=WordSection1><p class=MsoNormal>&nbsp;[<span class=SpellE>Intro</span>]&nbsp;</p>\n"
+    "<p class=MsoNormal>Std.</p>\n<p class=MsoNormal>[/Intro]</p></div>",
+    "<p>Thanks [Why]for your interest[/Why].</p>", "<p>A [Why]<b>bold</b>[/Why] B</p>", "<p>[Why]x[/WHY]</p>",
+    "<p>[A]x[/A] and [A]y[/A]</p>", "<p>[A]x[/A]</p><p>[B]</p><p>y</p><p>[/B]</p>",
+    "<p>See note [1] and [sic].</p>", "<p>text</p><p>[/Intro]</p>", "<p>[A] x [B] y [/B] z [/A]</p>",
+    "<p>Hello [Intro] there</p><p>[/Intro]</p>",
+    "<p class=MsoNormal><span style='font-family:Arial'>[Intro]</span></p>"
+    "<p class=MsoNormal><span style='font-size:10.0pt;font-family:\"Arial\"'><b>Std.</b></span></p>"
+    "<p class=MsoNormal><span style='font-family:Arial'>[/Intro]</span></p>",
+    "<p class=A><span style='color:red'>[X]</span></p><p class=B>[/X]</p>",
+    "<P class=A>[X]</P><DIV><p>in</p></DIV><p class=B>[/X]</p>", "[A]bare[/A] text",
+    "<div><p>[A]</p><table><tr><td>[/A]</td></tr></table></div>", "<p>[A]&#160;</p><p>x</p><p>\t[/A]&nbsp;</p>",
+    "<li>[A]</li><li>item</li><li>[/A]</li>", "<h1>[A]</h1><h2>[/A]</h2>", "<pre>[A]</pre><p>[/A]</p>",
+    "<p>[A]<p>nested open</p>[/A]</p>", "<div><div>[A] x</div>[/A]</div>",
+    "<blockquote>[Q]</blockquote><p>q</p><blockquote>[/Q]</blockquote>",
+    "<p>[Jos\u00e9]x[/Jos\u00e9] [Zo_1]\U0001F600[/Zo_1]</p>", "<p>[A][/A]</p>",
+    "<p>[A]</p>\n<p>  <span>  <b class=x>std</b></span></p>\n<p>[/A]</p>", SAMPLE_HTML,
+]
+SECTION_CELLS = [
+    {}, {"intro": "(none)", "x": "(none)", "why": "(none)", "a": "(none)", "b": "(none)", "q": "(none)",
+         "zo_1": "(none)"},
+    {"intro": "Great to see you at A&B.\n\nSecond **para**.", "x": "new", "why": "for meeting with us",
+     "a": "see [A] and [1] {FirstName}", "b": "[B]", "q": "One\n\nTwo", "zo_1": "Z\u00f6 \U0001F600"},
+    {"intro": "One\n\nTwo", "a": "Hi {FirstName}", "why": "  ", "x": "line1\nline2"},
+]
+
+
+def merge_section_cases(c: Cases) -> None:
+    for html in SECTION_HTML:
+        c.add("find_sections", {"html": html}, lambda html=html: sorted(merge.find_sections(html)),
+              errors=(merge.TemplateSyntaxError,))
+        c.add("find_unclosed", {"html": html}, lambda html=html: sorted(merge.find_unclosed(html)),
+              errors=(merge.TemplateSyntaxError,))
+        for cells in SECTION_CELLS:
+            c.add("apply_sections", {"html": html, "cells": cells},
+                  lambda html=html, cells=cells: merge.apply_sections(html, cells),
+                  errors=(merge.TemplateSyntaxError,))
+        c.add("section_markers_left", {"html": html, "names": ["intro", "a", "why"]},
+              lambda html=html: merge.section_markers_left(html, {"intro", "a", "why"}))
+
+
 def build_cases() -> list[dict]:
     c = Cases()
     model_cases(c)
     override_cases(c)
     celltext_cases(c)
     merge_field_cases(c)
+    merge_section_cases(c)
     return c.items
 
 

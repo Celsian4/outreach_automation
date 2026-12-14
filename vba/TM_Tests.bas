@@ -141,10 +141,36 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         Set r = TM_Merge.FieldSpellings(a.Item("text"), Flag(a.Item("is_html")))
     Case "suspicious_markers"
         Set r = TM_Merge.SuspiciousMarkers(a.Item("text"), Flag(a.Item("is_html")))
+    Case "find_sections"
+        Set r = SortedKeysOrError(TM_Merge.FindSections(a.Item("html"), e))
+    Case "find_unclosed"
+        Set r = SortedKeysOrError(TM_Merge.FindUnclosed(a.Item("html"), e))
+    Case "apply_sections"
+        Dim cells As TMMap
+        Set cells = a.Item("cells")
+        r = TM_Merge.ApplySections(a.Item("html"), cells, e)
+    Case "section_markers_left"
+        Set r = TM_Merge.SectionMarkersLeft(a.Item("html"), ListToSet(a.Item("names")))
     Case Else
         mNotWired = True
     End Select
 End Sub
+
+Private Function SortedKeysOrError(ByVal m As TMMap) As Collection
+    If m Is Nothing Then
+        Set SortedKeysOrError = New Collection
+    Else
+        Set SortedKeysOrError = TM_Util.SortedList(m.Keys())
+    End If
+End Function
+
+Public Function ListToSet(ByVal c As Collection) As TMMap
+    Dim out As New TMMap, item As Variant
+    For Each item In c
+        out.Add CStr(item), True
+    Next item
+    Set ListToSet = out
+End Function
 
 ' [visible text, [0-based html offsets]] like merge.visible_text.
 Private Function VisibleTextResult(ByVal html As String) As Collection
