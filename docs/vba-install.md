@@ -68,6 +68,8 @@ signature when the code changes.
 1. Click **TemplateMerge**. The window opens.
 2. Click **Self-test**. The first time it asks for `cases.txt`: pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.
+   If no file window appears, it may have opened behind Outlook: check the taskbar for an
+   Excel icon.
 3. Expected in the report box, at the top:
    `Passed 796 of 796; failed 0; not wired 0` (the number may differ by version; what matters
    is `failed 0`) and further down `Office checks: passed 2; failed 0`.
