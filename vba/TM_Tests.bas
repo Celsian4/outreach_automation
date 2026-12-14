@@ -125,6 +125,10 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         Set r = TM_Overrides.ApplyList(std, a.Item("cell"), Flag(a.Item("allow_add")), Flag(a.Item("allow_none")), e)
     Case "section_action"
         r = TM_Overrides.SectionAction(a.Item("cell"))
+    Case "cell_to_inline_html"
+        r = TM_CellText.CellToInlineHtml(a.Item("text"))
+    Case "cell_to_paragraphs"
+        Set r = TM_CellText.CellToParagraphs(a.Item("text"))
     Case Else
         mNotWired = True
     End Select

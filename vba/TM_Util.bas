@@ -3,11 +3,6 @@ Attribute VB_Name = "TM_Util"
 ' builder, path handling and file checks (with a fake file system for tests).
 Option Explicit
 
-Public Type TMSb
-    Buf As String
-    Length As Long
-End Type
-
 Private mFake As Boolean
 Private mFakeFiles As TMMap
 Private mFakeFolders As TMMap
@@ -64,18 +59,18 @@ End Function
 
 ' " ".join(s.split())
 Public Function CollapseSpace(ByVal s As String) As String
-    Dim sb As TMSb, i As Long, ch As String, pending As Boolean
+    Dim sb As New TMSb, i As Long, ch As String, pending As Boolean
     For i = 1 To Len(s)
         ch = Mid$(s, i, 1)
         If IsSpace(ch) Then
-            pending = (sb.Length > 0)
+            pending = (sb.Length() > 0)
         Else
-            If pending Then SbAdd sb, " "
+            If pending Then sb.Add " "
             pending = False
-            SbAdd sb, ch
+            sb.Add ch
         End If
     Next i
-    CollapseSpace = SbText(sb)
+    CollapseSpace = sb.Text
 End Function
 
 ' s.strip()
@@ -112,12 +107,12 @@ End Function
 
 ' model.normalise_name: all whitespace removed, case folded.
 Public Function NormaliseName(ByVal s As String) As String
-    Dim sb As TMSb, i As Long, ch As String
+    Dim sb As New TMSb, i As Long, ch As String
     For i = 1 To Len(s)
         ch = Mid$(s, i, 1)
-        If Not IsSpace(ch) Then SbAdd sb, ch
+        If Not IsSpace(ch) Then sb.Add ch
     Next i
-    NormaliseName = Casefold(SbText(sb))
+    NormaliseName = Casefold(sb.Text)
 End Function
 
 Public Function StartsWith(ByVal s As String, ByVal prefix As String) As Boolean
@@ -131,14 +126,14 @@ End Function
 
 ' Items of c joined with sep.
 Public Function JoinList(ByVal c As Collection, ByVal sep As String) As String
-    Dim sb As TMSb, item As Variant, first As Boolean
+    Dim sb As New TMSb, item As Variant, first As Boolean
     first = True
     For Each item In c
-        If Not first Then SbAdd sb, sep
-        SbAdd sb, CStr(item)
+        If Not first Then sb.Add sep
+        sb.Add CStr(item)
         first = False
     Next item
-    JoinList = SbText(sb)
+    JoinList = sb.Text
 End Function
 
 Public Function CopyList(ByVal c As Collection) As Collection
@@ -188,28 +183,6 @@ Public Function SortedList(ByVal c As Collection) As Collection
         out.Add a(i)
     Next i
     Set SortedList = out
-End Function
-
-' ---------------------------------------------------------------- string builder
-
-Public Sub SbAdd(sb As TMSb, ByVal s As String)
-    Dim need As Long, size As Long
-    need = sb.Length + Len(s)
-    If need = sb.Length Then Exit Sub
-    size = Len(sb.Buf)
-    If need > size Then
-        If size < 64 Then size = 64
-        Do While size < need
-            size = size * 2
-        Loop
-        sb.Buf = Left$(sb.Buf, sb.Length) & Space$(size - sb.Length)
-    End If
-    Mid$(sb.Buf, sb.Length + 1, Len(s)) = s
-    sb.Length = need
-End Sub
-
-Public Function SbText(sb As TMSb) As String
-    SbText = Left$(sb.Buf, sb.Length)
 End Function
 
 ' ---------------------------------------------------------------- paths

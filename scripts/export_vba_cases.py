@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import vba_cases  # noqa: E402
-from templatemerge import overrides  # noqa: E402
+from templatemerge import celltext, overrides  # noqa: E402
 from templatemerge.model import normalise_name, resolve_path  # noqa: E402
 
 OUT = ROOT / "vba" / "tests" / "cases.txt"
@@ -78,10 +78,32 @@ def override_cases(c: Cases) -> None:
         c.add("section_action", {"cell": cell}, lambda cell=cell: overrides.section_action(cell))
 
 
+CELL_TEXTS = [
+    'AT&T <Legal> "x" it\'s', "**Hi** *there* [site](https://a.com/?q=1&r=2)",
+    "[mail me](mailto:j@x.com)", "[x](javascript:alert(1))", "5 * 3 = 15", "a\nb", "a\r\nb", "a\rb",
+    "Hi {FirstName}", "**a*b**", "*a **b** c*", "***a**", "** a**", "**a **", "*a*b*", "**x\ny**",
+    "*a*", "**", "****", "* x *", "x*y*z", "[a](HTTPS://X.COM/A_B)", "[a [b]](https://x.com)",
+    "[a](https://x.com/(y))", "[**b**](https://x.com)", "**[a](https://x.com)**", "  padded \t",
+    "tab\tin", "\u00a0nbsp\u00a0", "\U0001F600 *emoji* **\U0001F600**", *UNICODE,
+]
+PARAGRAPH_TEXTS = [
+    "one\ntwo\n\n three ", "one\n   \ntwo", "  \n ", "a\n\n\nb", "a\r\n\r\nb", "a\n\t \n**b**\n\nc",
+    "", "single", "a\n\u00a0\nb", "x\n \n\n \ny",
+]
+
+
+def celltext_cases(c: Cases) -> None:
+    for text in CELL_TEXTS:
+        c.add("cell_to_inline_html", {"text": text}, lambda text=text: celltext.cell_to_inline_html(text))
+    for text in PARAGRAPH_TEXTS:
+        c.add("cell_to_paragraphs", {"text": text}, lambda text=text: celltext.cell_to_paragraphs(text))
+
+
 def build_cases() -> list[dict]:
     c = Cases()
     model_cases(c)
     override_cases(c)
+    celltext_cases(c)
     return c.items
 
 
