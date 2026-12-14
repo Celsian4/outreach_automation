@@ -34,6 +34,7 @@ CAFFEINATED = "CRECSEARCH_CAFFEINATED"
 DEFAULT_HOME = "~/CRECSearch"
 RELIST_BACK_DAYS = 7
 FIRST_DAY = date(1800, 1, 1)
+SYNC_MARKER = ".sync-incoming"
 REBUILD_REMOTE = "python -m crecsearch swap-in"
 
 
@@ -291,6 +292,7 @@ def _prepare_rebuild(home: Path, new: Path) -> None:
             src.close()
     with Index(new) as ix:
         ix.conn.executemany("INSERT OR REPLACE INTO meta(name, value) VALUES (?, ?)", rows)
+        ix.config.set("keep_raw", 1)  # the rebuilt index must keep the raw files it takes over
     old_progress = home / indexer.PROGRESS_NAME
     if old_progress.is_file():
         src = sqlite3.connect(old_progress, timeout=30)
@@ -327,26 +329,26 @@ def _prepare_rebuild(home: Path, new: Path) -> None:
 
 def _rebuild(home: Path, deps: Deps) -> int:
     raw = home / indexer.RAW_DIR
-    existing = _rebuild_dirs(home)
-    if not existing and not (raw.is_dir() and any(raw.iterdir())):
-        raise CliError(f"A rebuild needs the raw files kept in {raw}, and there are none "
-                       "(keep_raw was 0). Run crecsearch index from the start instead.")
-    if existing:
-        new = existing[-1]
-        print(f"Resuming the rebuild in {new}")
-    else:
-        new = home.parent / f"{home.name}.rebuild-{int(time.time())}"
-        try:
-            _prepare_rebuild(home, new)
-        except BaseException:
-            import shutil
-            shutil.rmtree(new, ignore_errors=True)
-            raise
-        print(f"Rebuilding into {new}")
-    names = _enabled_names(_config(new), deps)
-    if not names:
-        raise CliError(f"No enabled sources are available. {_available_message(deps)}")
-    with _Running(home):
+    with _Running(home):  # first, so a refused run leaves no half-made rebuild folder
+        existing = _rebuild_dirs(home)
+        if not existing and not (raw.is_dir() and any(raw.iterdir())):
+            raise CliError(f"A rebuild needs the raw files kept in {raw}, and there are none "
+                           "(keep_raw was 0). Run crecsearch index from the start instead.")
+        if existing:
+            new = existing[-1]
+            print(f"Resuming the rebuild in {new}")
+        else:
+            new = home.parent / f"{home.name}.rebuild-{int(time.time())}"
+            try:
+                _prepare_rebuild(home, new)
+            except BaseException:
+                import shutil
+                shutil.rmtree(new, ignore_errors=True)
+                raise
+            print(f"Rebuilding into {new}")
+        names = _enabled_names(_config(new), deps)
+        if not names:
+            raise CliError(f"No enabled sources are available. {_available_message(deps)}")
         status = _go(new, deps, sources=names, start=FIRST_DAY, end=deps.today())
         if status.state != "done":
             return _finish_run(status)
@@ -448,6 +450,16 @@ def cmd_sources(args, deps: Deps, argv) -> int:
     return _sources_remove(home, args, deps)
 
 
+def _forget_progress(home: Path, name: str, years: tuple[int, int] | None) -> None:
+    """Drop the progress units and listings for what was removed, so adding it back re-fetches."""
+    path = home / indexer.PROGRESS_NAME
+    if not path.is_file():
+        return
+    lo, hi = years if years is not None else (0, 9999)
+    with Progress(path) as progress:
+        progress.forget(name, lo, hi)
+
+
 def _sources_remove(home: Path, args, deps: Deps) -> int:
     name = args.name
     with Index(home) as ix:
@@ -478,6 +490,7 @@ def _sources_remove(home: Path, args, deps: Deps) -> int:
                 print("Nothing removed.")
                 return 0
             ix.remove_source(name, years)
+        _forget_progress(home, name, years)
         if name in enabled:
             if new_range is None:
                 del enabled[name]
@@ -524,15 +537,26 @@ def cmd_sync(args, deps: Deps, argv) -> int:
         raise CliError(f"An index run is in progress (pid {pid}); pause it (crecsearch pause) "
                        "and wait for it to stop before syncing.")
     base = path.rstrip("/")
-    incoming = f"{base}/incoming-{int(time.time())}"
-    rsync = ["rsync", "-a", "--partial", "--exclude=raw/", "--exclude=.writer.lock",
-             "--exclude=PAUSE", "--exclude=RUNNING", f"{home}/", f"{host}:{incoming}/"]
-    if deps.run(rsync) != 0:
-        raise CliError("rsync failed; nothing was swapped in. Run the same command to resume it.")
-    remote = (f"{REBUILD_REMOTE} --incoming {shlex.quote(incoming)} "
-              f"--current {shlex.quote(base + '/current')}")
-    if deps.run(["ssh", host, remote]) != 0:
-        raise CliError(f"The copy is on the server in {incoming}, but swapping it in failed.")
+    with _Running(home):  # held for the whole copy so no index run changes files under rsync
+        marker = home / SYNC_MARKER
+        try:
+            incoming = marker.read_text().strip()
+        except OSError:
+            incoming = ""
+        if not incoming.startswith(f"{base}/incoming-"):
+            incoming = f"{base}/incoming-{int(time.time())}"
+            marker.write_text(incoming)
+        rsync = ["rsync", "-a", "--partial", "--exclude=raw/", "--exclude=.writer.lock",
+                 "--exclude=PAUSE", "--exclude=RUNNING", f"--exclude={SYNC_MARKER}",
+                 f"{home}/", f"{host}:{incoming}/"]
+        if deps.run(rsync) != 0:
+            raise CliError("rsync failed; nothing was swapped in. "
+                           "Run the same command to resume it.")
+        remote = (f"{REBUILD_REMOTE} --incoming {shlex.quote(incoming)} "
+                  f"--current {shlex.quote(base + '/current')}")
+        if deps.run(["ssh", "--", host, remote]) != 0:
+            raise CliError(f"The copy is on the server in {incoming}, but swapping it in failed.")
+        marker.unlink(missing_ok=True)
     print("Synced; the server is using the new index.")
     return 0
 
@@ -590,7 +614,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = command("sync", cmd_sync, "copy the index to the server and swap it in")
     sp.add_argument("dest", metavar="DEST")
     command("update", cmd_update, "nightly update (server)")
-    sp = command("swap-in", cmd_swap_in, home=False)
+    sp = command("swap-in", cmd_swap_in, argparse.SUPPRESS, home=False)
     sp.add_argument("--incoming", required=True)
     sp.add_argument("--current", required=True)
     return p
@@ -609,6 +633,9 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     except CliError as exc:
         _err(str(exc))
         return exc.code
+    except govinfo.GovInfoError as exc:
+        _err(str(exc))
+        return 1
     except IndexBusy as exc:
         _err(str(exc))
         return 1

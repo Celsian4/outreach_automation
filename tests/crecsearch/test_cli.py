@@ -126,8 +126,10 @@ def test_missing_api_key_message(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("crecsearch.govinfo.KEY_FILE", tmp_path / "nokey")
     e = Env(tmp_path, key=None, env={})
     assert e("index", "--source", "FAKEA") == 1
-    assert capsys.readouterr().err.strip() == "Set GOVINFO_API_KEY to your api.data.gov key."
-    assert e.embedders == 0 and "Traceback" not in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert err.strip() == "Set GOVINFO_API_KEY to your api.data.gov key."
+    assert "Traceback" not in err
+    assert e.embedders == 0
 
 
 def test_sources_list_add_remove_validate_names(env, capsys):
@@ -199,8 +201,8 @@ def test_sync_excludes_raw_and_refuses_while_running(env, capsys):
     assert dest.startswith("carter@host:/opt/data/record/incoming-") and dest.endswith("/")
     assert rsync[-2] == str(env.home) + "/"
     incoming = dest.split(":", 1)[1].rstrip("/")
-    assert ssh[:2] == ["ssh", "carter@host"]
-    assert ssh[2:] == ["python -m crecsearch swap-in --incoming " + incoming
+    assert ssh[:3] == ["ssh", "--", "carter@host"]
+    assert ssh[3:] == ["python -m crecsearch swap-in --incoming " + incoming
                        + " --current /opt/data/record/current"]
 
 
@@ -312,3 +314,83 @@ def test_other_commands_work_without_sentence_transformers():
 def test_usage_errors_exit_2(env):
     assert env("nonsense") == 2
     assert env() == 2
+
+
+def test_sync_holds_running_for_the_whole_copy(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    seen = []
+
+    def run(argv):
+        seen.append((argv[0], (env.home / "RUNNING").read_text()))
+        return 0
+    env.deps.run = run
+    assert env("sync", "h:/d") == 0
+    assert [a for a, _ in seen] == ["rsync", "ssh"]
+    assert all(pid == str(os.getpid()) for _, pid in seen)  # RUNNING held through rsync and ssh
+    assert not (env.home / "RUNNING").exists()
+
+
+def test_sync_resumes_the_same_incoming_folder(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    codes = iter([23, 0, 0, 0, 0])
+    env.deps.run = lambda argv: env.commands.append(argv) or next(codes)
+    assert env("sync", "h:/d") == 1
+    assert (env.home / ".sync-incoming").is_file()
+    assert env("sync", "h:/d") == 0
+    first, second = env.commands[0], env.commands[1]
+    assert first[-1] == second[-1]
+    assert "--exclude=.sync-incoming" in first
+    assert not (env.home / ".sync-incoming").exists()
+    time.sleep(1.1)
+    assert env("sync", "h:/d") == 0
+    assert env.commands[3][-1] != first[-1]
+
+
+def test_sources_remove_then_add_then_index_brings_passages_back(env):
+    assert env("index", "--source", "FAKEA") == 0
+    before = passages(env.home)
+    assert env("sources", "remove", "FAKEA", "--yes") == 0
+    assert passages(env.home) == 0
+    assert env("sources", "add", "FAKEA") == 0
+    assert env("index", "--source", "FAKEA") == 0
+    assert passages(env.home) == before
+
+
+def test_sources_remove_year_range_resets_only_those_units(env):
+    assert env("index", "--source", "FAKEA") == 0
+    before = passages(env.home)
+    assert env("sources", "add", "FAKEA", "--from", "2019") == 0
+    assert env("sources", "remove", "FAKEA", "--from", "2019", "--to", "2019", "--yes") == 0
+    db = sqlite3.connect(env.home / "progress.db")
+    assert db.execute("SELECT count(*) FROM units WHERE source='FAKEA' AND year=2019").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM units WHERE source='FAKEA' AND year=2020").fetchone()[0] > 0
+    db.close()
+    assert env("sources", "add", "FAKEA", "--from", "2019") == 0
+    assert env("index", "--source", "FAKEA") == 0
+    assert passages(env.home) == before
+
+
+def test_rebuild_refused_while_running_leaves_no_folder(env, capsys):
+    assert env("index", "--source", "FAKEA") == 0
+    (env.home / "RUNNING").write_text(str(os.getppid()))
+    assert env("index", "--rebuild") == 1
+    assert "already running" in capsys.readouterr().err
+    assert not list(env.home.parent.glob("home.rebuild-*"))
+
+
+def test_rebuild_folder_keeps_raw(env):
+    assert env("index", "--source", "FAKEA") == 0
+    assert env("config", "set", "keep_raw", "0") == 0
+    new = env.home.parent / "home.rebuild-1"
+    cli._prepare_rebuild(env.home, new)
+    assert cli._config(new).get("keep_raw") == "1"
+
+
+def test_govinfo_error_is_one_line(env, capsys):
+    def boom(*a, **k):
+        raise cli.govinfo.GovInfoError("down")
+    env.deps.make_client = boom
+    assert env("index", "--source", "FAKEA") == 1
+    assert "Traceback" not in capsys.readouterr().err

@@ -180,6 +180,16 @@ class Progress:
             "UPDATE units SET stage=?, attempts=0, updated=? WHERE source=? AND unit_id=?", rows))
 
     # ---- stage changes ---------------------------------------------------------------
+    def forget(self, source: str, year_from: int, year_to: int) -> None:
+        """Drop a source's units for the years, and the listings that touch them, so a later
+        run lists and fetches them again."""
+        def fn(c):
+            c.execute("DELETE FROM units WHERE source=? AND year BETWEEN ? AND ?",
+                      (source, year_from, year_to))
+            c.execute("DELETE FROM listings WHERE source=? AND CAST(substr(start,1,4) AS INTEGER)<=? "
+                      "AND CAST(substr(end,1,4) AS INTEGER)>=?", (source, year_to, year_from))
+        self._write(fn)
+
     def mark_downloaded(self, source: str, unit_id: str) -> None:
         self._write(lambda c: c.execute(
             "UPDATE units SET stage='downloaded', updated=? WHERE source=? AND unit_id=?",
