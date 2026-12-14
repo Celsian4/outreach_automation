@@ -24,13 +24,15 @@ web = [
     "pyotp",
     "templatemerge[files]",
 ]
-dev = ["pytest", "httpx", "templatemerge[web]"]
+search = ["httpx", "numpy", "sentence-transformers", "templatemerge[web]"]
+dev = ["pytest", "httpx", "numpy", "templatemerge[web]"]
 
 [project.scripts]
 templatemerge = "templatemerge.cli:main"
+crecsearch = "crecsearch.cli:main"
 
 [tool.setuptools]
-packages = ["templatemerge", "webapp"]
+packages = ["templatemerge", "webapp", "crecsearch"]
 
 [tool.setuptools.package-data]
 webapp = ["templates/*.html", "static/*"]
