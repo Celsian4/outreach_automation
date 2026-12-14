@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import vba_cases  # noqa: E402
-from templatemerge import celltext, merge, overrides  # noqa: E402
+from templatemerge import celltext, fonts, merge, overrides  # noqa: E402
 from templatemerge.model import normalise_name, resolve_path  # noqa: E402
 
 OUT = ROOT / "vba" / "tests" / "cases.txt"
@@ -216,6 +216,53 @@ def merge_section_cases(c: Cases) -> None:
               lambda html=html: merge.section_markers_left(html, {"intro", "a", "why"}))
 
 
+FONT_NAMES = ["", "   ", "same as template", "  Same As   Template ", "  Times   New Roman ", "Segoe UI",
+              "Source Sans 3", 'Arial"; color:red', "Arial;", "<b>", "Arial, sans-serif", "a" * 64, "a" * 65,
+              "-x", "Ar{ial}", "x'y", "_x", "x_y", "\u201cArial\u201d", "Mincho \u660e\u671d", "Zo\u00eb Sans",
+              "\U0001F600", "Arial\u00d7", "  " + "b" * 90 + "\"  ", "a.b-c d"]
+
+FONT_HTML = [
+    "<p style='font-family:\"Calibri\",sans-serif;color:red'>Hi</p>",
+    '<span style="font-size:11pt;font-family:&quot;Aptos&quot;,sans-serif">x</span>',
+    "<p style='mso-ascii-font-family:Calibri;mso-hansi-font-family:Calibri;mso-ascii-theme-font:minor-latin;"
+    "mso-hansi-theme-font:minor-latin;mso-fareast-font-family:\"MS Mincho\"'>x</p>",
+    '<font face="Comic Sans MS" size=2>x</font>',
+    "<p style='font:bold 12pt Calibri'>x</p>",
+    "<p style='font-family:Calibri !important'>x</p>",
+    "<p style='font-family:Calibri ! IMPORTANT  '>x</p>",
+    "<html><head></head><body><p>Use font-family: Calibri; in CSS</p></body></html>",
+    "<html><head><title>t</title></head><body><p>x</p></body></html>",
+    "<p>x</p>", "", "plain text only",
+    "<html><HEAD></HEAD ><BODY class=x><p>a</p></BODY></html>",
+    "<body><p>no head</p></body>", "<bodyx><p>q</p>",
+    "<style>p{font-family: ;color:red} @FONT-FACE {font-family:X;src:url(a)} h1{FONT-FAMILY : Y}</style >x",
+    "<style>p{font-family:A}",
+    "<styles>p{font-family:A}</styles>",
+    "<style type=text/css>@font-face{font-family:Z;</style><p>font-family:A</p>",
+    "<p style=\"x-font-family:A;myfont:B;font : 9pt A ;Font-Family:'C'\">y</p>",
+    "<font FACE='Old'><fontx face=a><font\tface = bare size=1>q</font></fontx></font>",
+    "<font><font face=\"unterminated>w</font>",
+    "<p style='font-family:&quot;A;B&quot;, &#39;C&#39;;color:x'>v</p>",
+    "<p style='font-family:\"A=B\";color:x'>v</p>",
+    "<td style=\"mso-ascii-theme-font:minor-latin\">c</td>",
+    "<p style='font-family:\u00c9l\u00e9gante'>Jos\u00e9 \U0001F600</p>",
+    "<p style=\"font-family:Calibri\" title='font-family:X'>a < b > c</p><1p>",
+    "<div style='font-family:A'\n data-x=\"font:9px B\">z",
+]
+
+
+def font_cases(c: Cases) -> None:
+    def parse(text: str) -> list:
+        got = fonts.parse_font(text)
+        return ["1", ""] if got is None else ["0", got]
+
+    for text in FONT_NAMES:
+        c.add("parse_font", {"text": text}, lambda text=text: parse(text), errors=(fonts.FontError,))
+    for html in FONT_HTML + [SAMPLE_HTML]:
+        for font in ["Arial", "Times New Roman", ""]:
+            c.add("apply_font", {"html": html, "font": font}, lambda html=html, font=font: fonts.apply_font(html, font))
+
+
 def build_cases() -> list[dict]:
     c = Cases()
     model_cases(c)
@@ -223,6 +270,7 @@ def build_cases() -> list[dict]:
     celltext_cases(c)
     merge_field_cases(c)
     merge_section_cases(c)
+    font_cases(c)
     return c.items
 
 

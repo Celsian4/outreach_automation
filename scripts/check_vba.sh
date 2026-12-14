@@ -10,6 +10,6 @@ out="$(python3 scripts/run_vba_lo.py vba --skip TMClassicOutlook.cls --skip TM_M
 printf '%s\n' "$out" | head -40
 first="$(printf '%s\n' "$out" | head -1)"
 case "$first" in
-  Passed*"; failed 0;"*) exit 0 ;;
+  Passed*"; failed 0; not wired 0") exit 0 ;;
   *) exit 1 ;;
 esac
