@@ -568,3 +568,197 @@ def test_census_main_prints_download_keys_when_none_match(monkeypatch, capsys):
     assert census.main(["--last-year", "1999"]) == 0
     out = capsys.readouterr().out
     assert "[('pdfLink',)]" in out and "0 sizes measured" in out
+
+
+# -- fix round 3: pre-2000 bound granules offer only mods/pdf/premis/zip ---------------
+import io  # noqa: E402
+import json  # noqa: E402
+import zipfile  # noqa: E402
+
+from tests.crecsearch.fakes import make_pdf  # noqa: E402
+
+OLD_PKG = "GPO-CRECB-1873-pt1-v1"
+OLD_SENATE = ["GPO-CRECB-1873-pt1-v1-1-1", "GPO-CRECB-1873-pt1-v1-2-1"]
+PAGE_WORDS = "Mr. SUMNER said " + "word " * 300  # ~1,500 chars a page
+OLD_PDF = make_pdf([PAGE_WORDS + "one", PAGE_WORDS + "two"])
+
+
+def _zip(members: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def _old_routes(pdfs: dict, zips: dict | None = None):
+    """GPO-CRECB-1873 shape: two Senate granules whose summaries offer only mods/pdf/premis/zip."""
+    zips = zips or {}
+    listing = [{"granuleClass": "CONTENT", "granuleId": g, "title": f"Senate: March {i + 4}, 1873"}
+               for i, g in enumerate(OLD_SENATE)]
+    routes = {"/published/1873-03-01/1873-03-31": page([OLD_PKG]),
+              f"/packages/{OLD_PKG}/summary": ok({"packageId": OLD_PKG, "download": {
+                  "modsLink": "m", "pdfLink": "p", "premisLink": "x", "zipLink": "z"}}),
+              f"/packages/{OLD_PKG}/granules": ok({"granules": listing, "nextPage": None})}
+    for g in OLD_SENATE:
+        routes[f"/packages/{OLD_PKG}/granules/{g}/summary"] = ok({"download": {
+            "modsLink": f"https://api.govinfo.gov/mods/{g}", "pdfLink": f"https://api.govinfo.gov/pdf/{g}",
+            "premisLink": f"https://api.govinfo.gov/premis/{g}", "zipLink": f"https://api.govinfo.gov/zip/{g}"}})
+        if g in pdfs:
+            routes[f"/pdf/{g}"] = _resp(pdfs[g])
+        if g in zips:
+            routes[f"/zip/{g}"] = _resp(zips[g])
+    return routes
+
+
+def _paths_called(gov):
+    from urllib.parse import urlparse
+
+    return [urlparse(c[0]).path for c in gov._transport.calls]
+
+
+def test_pdf_only_granule_recorded_via_pdf_text(tmp_path):
+    g0, g1 = OLD_SENATE
+    small = make_pdf(["Prayer."])
+    gov = _gov(_old_routes({g0: OLD_PDF, g1: small}))
+    m = rec.record_era(gov, "CRECB-1873", tmp_path, try_zip=False)
+    d = tmp_path / "CRECB-1873"
+    assert m["ok"] is True and m["granules"] == [g0]
+    text = (d / f"{g0}.pdf.txt").read_text(encoding="utf-8")
+    assert text.count("\f") == 1 and "two" in text.split("\f")[1]
+    assert (d / f"{g0}.pdf").read_bytes() == OLD_PDF  # under 2 MB: kept
+    assert (d / f"{g0}.summary.json").is_file()
+    assert m["link_keys"] == {g0: "pdfLink"} and m["extractors"] == {g0: "pypdf"}
+    assert m["pdf_pages"] == {g0: 2} and m["pdf_saved"] == {g0: True}
+    assert not any("HTML" in w for w in m["warnings"])  # extracted text is not expected to be HTML
+    assert json.loads((d / "manifest.json").read_text())["pdf_pages"] == {g0: 2}
+    assert not any(p.startswith("/zip/") for p in _paths_called(gov))
+
+
+def test_large_pdf_not_saved_but_text_is(tmp_path, monkeypatch):
+    monkeypatch.setattr(rec, "PDF_SAVE_MAX", 100)
+    g0 = OLD_SENATE[0]
+    m = rec.record_era(_gov(_old_routes({g0: OLD_PDF})), "CRECB-1873", tmp_path, try_zip=False)
+    d = tmp_path / "CRECB-1873"
+    assert m["ok"] is True and m["pdf_saved"] == {g0: False}
+    assert not (d / f"{g0}.pdf").exists() and (d / f"{g0}.pdf.txt").is_file()
+
+
+def test_zip_with_text_member_is_used(tmp_path):
+    g0, g1 = OLD_SENATE
+    z = _zip({f"{g0}/html/{g0}.htm": BIG, f"{g0}/pdf/{g0}.pdf": OLD_PDF, "mods.xml": b"<mods/>"})
+    m = rec.record_era(_gov(_old_routes({}, {g0: z, g1: _zip({"mods.xml": b"<mods/>"})})),
+                       "CRECB-1873", tmp_path)
+    d = tmp_path / "CRECB-1873"
+    assert m["ok"] is True and m["granules"] == [g0]
+    assert (d / f"{g0}.htm").read_bytes() == BIG
+    assert m["link_keys"] == {g0: "zipLink"} and m["extractors"] == {g0: f"zip:{g0}/html/{g0}.htm"}
+
+
+def test_zip_without_text_reuses_its_pdf_and_later_candidates_skip_zip(tmp_path, capsys):
+    g0, g1 = OLD_SENATE
+    z = _zip({f"{g0}/pdf/{g0}.pdf": OLD_PDF, "mods.xml": b"<mods/>"})
+    gov = _gov(_old_routes({g1: make_pdf(["short"])}, {g0: z}))
+    m = rec.record_era(gov, "CRECB-1873", tmp_path)
+    assert m["ok"] is True and m["granules"] == [g0]
+    assert m["link_keys"] == {g0: "zipLink"} and m["extractors"] == {g0: f"zip:{g0}/pdf/{g0}.pdf+pypdf"}
+    called = _paths_called(gov)
+    assert f"/zip/{g0}" in called and f"/zip/{g1}" not in called  # one zip inspected per era
+    assert f"/pdf/{g0}" not in called and f"/pdf/{g1}" in called
+    assert "no .htm/.txt" in capsys.readouterr().out
+
+
+def test_unreadable_pdf_candidate_skipped_with_message(tmp_path, capsys):
+    g0, g1 = OLD_SENATE
+    m = rec.record_era(_gov(_old_routes({g0: b"%PDF-1.4 broken", g1: OLD_PDF})), "CRECB-1873", tmp_path,
+                       try_zip=False)
+    assert m["ok"] is True and m["granules"] == [g1]
+    assert "unreadable PDF" in capsys.readouterr().out
+
+
+def test_no_usable_pdf_is_not_ok(tmp_path, capsys):
+    m = rec.record_era(_gov(_old_routes({})), "CRECB-1873", tmp_path)  # zip and pdf 404
+    assert m["ok"] is False
+    out = capsys.readouterr().out
+    assert "['modsLink', 'pdfLink', 'premisLink', 'zipLink']" in out
+
+
+def test_main_no_zip_flag(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(rec, "GovInfo", lambda key: None)
+    monkeypatch.setattr(rec, "record_era", lambda gov, era, out, cand, try_zip=True: (
+        seen.append(try_zip), {"ok": True})[1])
+    assert rec.main(["--out", str(tmp_path), "--no-zip"]) == 0
+    assert seen == [False] * len(rec.ERAS)
+
+
+# -- fix round 3: census estimates words from PDFs when no text link exists -------------
+PDF_WORDS = 400
+CENSUS_PDF = make_pdf(["word " * 200, "word " * 200])  # 400 words over two pages
+
+
+def _pdf_decade_routes(granules_per=10, text_ids=(), pdf=CENSUS_PDF):
+    """1990s decade, one sampled package; granules in text_ids have htmLink (600 B), the rest only pdf/zip."""
+    routes = _decade_routes(granules_per=granules_per)
+    for n in range(granules_per):
+        i = f"g{n}"
+        if i in text_ids:
+            continue
+        routes[f"/packages/P0/granules/{i}/summary"] = ok({"download": {
+            "modsLink": "m", "pdfLink": f"https://api.govinfo.gov/pdf/{i}", "premisLink": "x", "zipLink": "z"}})
+        routes[f"/pdf/{i}"] = _resp(pdf)
+    return routes
+
+
+def test_census_pdf_estimated_row_when_no_text_link():
+    gov = _gov(_pdf_decade_routes())
+    row = census.census_decade(gov, census.Budget(1000), "CRECB", 1990, 1999, 1.0, granule_pct=10.0,
+                               min_sizes=30, pdf_per_decade=3)
+    assert row["sizes"] == 0 and row["pdf_sizes"] == 3 and row["method"] == "pdf-estimated"
+    assert sum(p.startswith("/pdf/") for p in _paths_called(gov)) == 3
+    # 100 packages x 10 granules = 1,000 granules x 400 words
+    assert row["granules"] == 1000 and row["words"] == pytest.approx(1000 * PDF_WORDS)
+    table = census.format_table([row])
+    assert "pdf-estimated" in table and "LOW" not in table
+
+
+def test_census_mixed_decade_weights_text_and_pdf():
+    gov = _gov(_pdf_decade_routes(granules_per=10, text_ids=("g0", "g1", "g2", "g3", "g4")))
+    row = census.census_decade(gov, census.Budget(1000), "CRECB", 1990, 1999, 1.0, min_sizes=30,
+                               pdf_per_decade=3)
+    # half the granules: 600 B -> 100 words; half: 400 words from the PDFs -> mean 250 words
+    assert row["sizes"] == 5 and row["pdf_sizes"] == 3
+    assert row["words"] == pytest.approx(1000 * 250)
+
+
+def test_census_pdf_per_decade_zero_keeps_old_behaviour():
+    gov = _gov(_pdf_decade_routes())
+    row = census.census_decade(gov, census.Budget(1000), "CRECB", 1990, 1999, 1.0, pdf_per_decade=0)
+    assert row["pdf_sizes"] == 0 and row["method"] == "text" and row["words"] == 0
+    assert not any(p.startswith("/pdf/") for p in _paths_called(gov))
+
+
+def test_census_unreadable_or_missing_pdf_noted_not_partial():
+    routes = _pdf_decade_routes(pdf=b"%PDF-1.4 broken")
+    del routes["/pdf/g0"]  # 404
+    row = census.census_decade(_gov(routes), census.Budget(1000), "CRECB", 1990, 1999, 1.0, pdf_per_decade=3)
+    assert row["partial"] is None and row["pdf_sizes"] == 0 and row["pdf_failed"] == 3
+    assert "3 PDFs failed" in census.format_table([row])
+
+
+def test_census_pdf_requests_count_against_budget():
+    # 1 published + 1 granules + 10 summaries = 12; the 13th request (first PDF) exceeds the cap
+    row = census.census_decade(_gov(_pdf_decade_routes()), census.Budget(12), "CRECB", 1990, 1999, 1.0,
+                               pdf_per_decade=3)
+    assert row["partial"] and "max-requests" in row["partial"]
+
+
+def test_census_main_pdf_per_decade_flag(monkeypatch, capsys):
+    monkeypatch.setenv("GOVINFO_API_KEY", "k")
+    monkeypatch.setattr(census, "COLLECTIONS", (("CRECB", 1990),))
+    gov = _gov(_pdf_decade_routes())
+    monkeypatch.setattr(census, "GovInfo", lambda key: gov)
+    assert census.main(["--last-year", "1999", "--pdf-per-decade", "2"]) == 0
+    assert sum(p.startswith("/pdf/") for p in _paths_called(gov)) == 2
+    assert "pdf-estimated" in capsys.readouterr().out

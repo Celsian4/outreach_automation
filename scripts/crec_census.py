@@ -2,12 +2,17 @@
 
 Usage (from the repo root, no install needed):
 
-    GOVINFO_API_KEY=... python scripts/crec_census.py [--sample-pct 1] [--granule-sample 10] [--max-requests 20000]
+    GOVINFO_API_KEY=... python scripts/crec_census.py [--sample-pct 1] [--granule-sample 10] \
+        [--pdf-per-decade 3] [--max-requests 20000]
 
 Per decade and collection it counts packages (via /published), samples --sample-pct percent
 of the packages to count granules, and measures the HTML (else any htm/txt-named download key) size of --granule-sample percent of
 the granules of those packages (at least --min-sizes of them when that many exist; rows with
 fewer are flagged LOW). Totals are extrapolated: words = bytes / 6 and passages = words / 300.
+Granules with no htm/txt link (bound volumes before 2000 offer only mods/pdf/premis/zip) are
+measured instead from --pdf-per-decade of their PDFs (evenly spaced; text layer via
+crecsearch.pdftext, words counted directly); such rows are marked pdf-estimated, and in a mixed
+decade the two means are weighted by how many sampled granules had each kind of link.
 The key is read as in record_crec_fixtures.py. Exit 0 only if every decade completed; if the
 request cap or a govinfo error interrupts a decade, that row and the TOTAL line say PARTIAL
 and the exit code is 2.
@@ -27,12 +32,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from crecsearch.govinfo import GovInfo, GovInfoError  # noqa: E402
+from crecsearch.pdftext import PdfTextError, pdf_text  # noqa: E402
 from record_crec_fixtures import choose_link, load_key, need  # noqa: E402
 
 COLLECTIONS = (("CRECB", 1873), ("CREC", 1994))
 BYTES_PER_WORD = 6
 WORDS_PER_PASSAGE = 300
 MIN_SIZES = 30
+PDF_PER_DECADE = 3
 
 
 class BudgetExceeded(Exception):
@@ -92,13 +99,20 @@ def extrapolate(packages: int, sampled_packages: int, sampled_granules: int, mea
 
 
 def census_decade(gov: GovInfo, budget: Budget, collection: str, start: int, end: int,
-                  sample_pct: float, granule_pct: float = 10.0, min_sizes: int = MIN_SIZES) -> dict:
-    """One row. If the budget or govinfo interrupts, the row holds what was counted and `partial` says why."""
+                  sample_pct: float, granule_pct: float = 10.0, min_sizes: int = MIN_SIZES,
+                  pdf_per_decade: int = PDF_PER_DECADE) -> dict:
+    """One row. If the budget or govinfo interrupts, the row holds what was counted and `partial` says why.
+
+    Sampled granules with no htm/txt link but a pdfLink are measured from pdf_per_decade of their PDFs
+    (words counted in the extracted text, stored as byte equivalents: words * BYTES_PER_WORD)."""
     packages: list[str] = []
     sampled: list[str] = []
     granule_ids: list[tuple[str, str]] = []
     sizes: list[int] = []
     unmatched: set[tuple[str, ...]] = set()  # download key lists of summaries with no html/text-ish link
+    pdf_only: list[str] = []  # pdfLink urls of sampled granules with no html/text-ish link
+    pdf_bytes: list[float] = []  # byte equivalents of the PDFs' word counts
+    pdf_failed = 0
     partial = None
     try:
         budget.spend()
@@ -116,17 +130,39 @@ def census_decade(gov: GovInfo, budget: Budget, collection: str, start: int, end
             link = choose_link(download)
             if link is None:
                 unmatched.add(tuple(sorted(download)))
+                if download.get("pdfLink"):
+                    pdf_only.append(download["pdfLink"])
             else:
                 budget.spend()
                 sizes.append(len(gov.content(link[1])))
+        for url in sample_at_least(pdf_only, 0.0, pdf_per_decade):
+            budget.spend()
+            try:
+                words = len(pdf_text(gov.content(url)).split())
+            except GovInfoError as e:
+                if e.transient:
+                    raise
+                pdf_failed += 1
+                print(f"  PDF failed: {e}")
+            except PdfTextError as e:
+                pdf_failed += 1
+                print(f"  PDF failed: {e}")
+            else:
+                pdf_bytes.append(words * BYTES_PER_WORD)
     except (BudgetExceeded, GovInfoError) as e:
         partial = str(e)
     mean = sum(sizes) / len(sizes) if sizes else 0.0
+    method = "text"
+    if pdf_bytes:
+        method = "pdf-estimated"
+        pdf_mean = sum(pdf_bytes) / len(pdf_bytes)
+        mean = (len(sizes) * mean + len(pdf_only) * pdf_mean) / (len(sizes) + len(pdf_only))
     est = extrapolate(len(packages), len(sampled), len(granule_ids), mean)
     return {"collection": collection, "span": f"{start}-{end}", "packages": len(packages),
             "sampled_packages": len(sampled), "sizes": len(sizes), "granules": est.granules,
             "mean_bytes": mean, "words": est.words, "passages": est.passages, "partial": partial,
-            "unmatched_keys": sorted(unmatched)}
+            "unmatched_keys": sorted(unmatched), "method": method, "pdf_sizes": len(pdf_bytes),
+            "pdf_failed": pdf_failed}
 
 
 def format_table(rows: list[dict], min_sizes: int = MIN_SIZES, not_run: list[str] | None = None) -> str:
@@ -135,8 +171,12 @@ def format_table(rows: list[dict], min_sizes: int = MIN_SIZES, not_run: list[str
     lines = [head, "-" * len(head)]
     for r in rows:
         note = []
-        if r["sizes"] < min_sizes:
+        if r.get("method") == "pdf-estimated":
+            note.append(f"pdf-estimated: {r['pdf_sizes']} PDFs")
+        elif r["sizes"] < min_sizes:
             note.append(f"LOW: {r['sizes']} sizes < {min_sizes}")
+        if r.get("pdf_failed"):
+            note.append(f"{r['pdf_failed']} PDFs failed")
         if r["partial"]:
             note.append(f"PARTIAL: {r['partial']}")
         lines.append(f"{r['collection']:<10} {r['span']:<10} {r['packages']:>9,} {r['sampled_packages']:>8,} "
@@ -160,12 +200,16 @@ def main(argv=None) -> int:
     ap.add_argument("--granule-sample", type=float, default=10.0,
                     help="percent of the sampled packages' granules whose HTML size is measured")
     ap.add_argument("--min-sizes", type=int, default=MIN_SIZES, help="minimum sizes per decade when available")
+    ap.add_argument("--pdf-per-decade", type=int, default=PDF_PER_DECADE,
+                    help="PDFs measured per decade for granules with no htm/txt link (0 = none)")
     ap.add_argument("--max-requests", type=int, default=20000, help="safety cap on govinfo requests")
     ap.add_argument("--last-year", type=int, default=date.today().year)
     args = ap.parse_args(argv)
     for name in ("sample_pct", "granule_sample"):
         if not 0 < getattr(args, name) <= 100:
             ap.error(f"--{name.replace('_', '-')} must be in (0, 100]")
+    if args.pdf_per_decade < 0:
+        ap.error("--pdf-per-decade must be 0 or more")
     gov = GovInfo(load_key(os.environ))
     budget = Budget(args.max_requests)
     rows: list[dict] = []
@@ -173,10 +217,11 @@ def main(argv=None) -> int:
     for n, (collection, start, end) in enumerate(spans):
         print(f"{collection} {start}-{end} (requests so far: {budget.used})")
         rows.append(census_decade(gov, budget, collection, start, end, args.sample_pct,
-                                  args.granule_sample, args.min_sizes))
+                                  args.granule_sample, args.min_sizes, args.pdf_per_decade))
         if rows[-1]["unmatched_keys"]:
             print(f"  no html/text link in {len(rows[-1]['unmatched_keys'])} distinct download key set(s), "
-                  f"{rows[-1]['sizes']} sizes measured; keys seen: {rows[-1]['unmatched_keys']}")
+                  f"{rows[-1]['sizes']} sizes measured; keys seen: {rows[-1]['unmatched_keys']}; "
+                  f"{rows[-1]['pdf_sizes']} PDFs measured, {rows[-1]['pdf_failed']} failed")
         if rows[-1]["partial"]:
             print(f"INTERRUPTED in {collection} {start}-{end}: {rows[-1]['partial']}", file=sys.stderr)
             not_run = [f"{c} {s}-{e}" for c, s, e in spans[n + 1:]]

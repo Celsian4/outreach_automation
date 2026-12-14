@@ -1,7 +1,7 @@
 # Exact versions for the website container (Dockerfile installs these, then the app with --no-deps).
 # The versions the test suite ran with (Python 3.13, Linux); httptools, uvloop, watchfiles and
 # websockets (uvicorn[standard] only) are pip's choice on 2026-12-03. The set is closed under its
-# own dependencies. certifi, httpcore, httpx and numpy (Record search) are the versions installed
+# own dependencies. certifi, httpcore, httpx, numpy and pypdf (Record search) are the versions installed
 # in .venv when they were added; torch and sentence-transformers are in requirements-search.txt.
 # Regenerate after changing pyproject's `web` extra and rerun the tests.
 annotated-doc==0.0.7
@@ -42,6 +42,7 @@ pydantic==2.13.5
 pydantic_core==2.46.5
 pyotp==2.12.4
 pyparsing==3.1.1
+pypdf==7.4.0
 python-dotenv==1.2.3
 python-multipart==0.0.32
 pyyaml==6.0.3

@@ -24,8 +24,8 @@ web = [
     "pyotp",
     "templatemerge[files]",
 ]
-search = ["httpx", "numpy", "sentence-transformers", "templatemerge[web]"]
-dev = ["pytest", "httpx", "numpy", "templatemerge[web]"]
+search = ["httpx", "numpy", "pypdf", "sentence-transformers", "templatemerge[web]"]
+dev = ["pytest", "httpx", "numpy", "pypdf", "templatemerge[web]"]
 
 [project.scripts]
 templatemerge = "templatemerge.cli:main"
