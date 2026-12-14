@@ -504,6 +504,10 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         Dim sheetList As Collection
         Set sheetList = ExcelSheets(a.Item("file"), e)
         If Not sheetList Is Nothing Then Set r = sheetList
+    Case "write_starter"
+        Dim starter As Collection
+        Set starter = StarterSheets(e)
+        If Not starter Is Nothing Then Set r = starter
     Case Else
         mNotWired = True
     End Select
@@ -558,6 +562,48 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     UnitStopButton passed, failed, failures
     UnitRunCheckReadsWorkbook passed, failed, failures
     UnitOutlookAdapter passed, failed, failures
+    MainFlowWithFakes passed, failed, failures
+    UnitStarterRefusesToOverwrite passed, failed, failures
+End Sub
+
+' The window's Build path: the fixture workbook read through Excel, a fake Outlook, and a
+' progress object that asks to stop after 1 of the 3 buildable rows (row 4 holds only an Excel error).
+Private Sub MainFlowWithFakes(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim files As New Collection, xl As Object, owned As Boolean, ol As New TMFakeOutlook, info As New TMTemplateInfo
+    Dim progress As New TMFakeProgress, report As TMReport, path As String, text As String, reportPath As String
+    path = TM_Util.PathJoin(mCasesFolder, "workbook-fixture.xlsx")
+    info.Path = TM_Util.PathJoin(mCasesFolder, "t.oft")
+    info.Subject = "Hello {FirstName}"
+    info.Html = "<p>Hi {FirstName}</p>"
+    info.IsHtml = True
+    ol.Templates.Add info.Path, info
+    files.Add path
+    files.Add info.Path
+    files.Add TM_Util.PathJoin(mCasesFolder, "a.pdf")
+    progress.CancelAfter = 1
+    Set xl = TestExcel(owned)
+    TM_Util.FakeFsOn files
+    Set report = TM_Main.BuildWorkbook(path, ol, xl, DateSerial(2026, 11, 30) + TimeSerial(9, 51, 0), progress)
+    reportPath = TM_Util.PathJoin(report.Folder, "report.txt")
+    If TM_Util.FakeWritten().Exists(reportPath) Then text = TM_Util.FakeWritten().Item(reportPath)
+    TM_Util.FakeFsOff
+    If owned Then TM_Excel.CloseExcel xl
+    Check "MainFlowStopsAfterOne", report.Built.Count = 1 And report.RowsTotal = 4 And ol.Calls.Count = 1, _
+          TM_Main.ReportForDisplay(report), passed, failed, failures
+    Check "MainFlowWritesReportWithStop", InStr(text, "Stopped by you after 1 of 3 emails.") > 0, "report.txt: " & text, _
+          passed, failed, failures
+    If ol.Calls.Count > 0 Then
+        Check "MainFlowUsesExcelText", ol.Calls.Item(1).Item(1).Html = _
+              "<style>body, p, div, span, td, th, li, a, font, h1, h2, h3, h4, h5, h6 {font-family:""Arial"";}</style>" & _
+              "<p>Hi Jos" & ChrW(233) & "</p>", ol.Calls.Item(1).Item(1).Html, passed, failed, failures
+    End If
+End Sub
+
+Private Sub UnitStarterRefusesToOverwrite(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim e As String, ok As Boolean
+    ok = TM_Excel.WriteStarter(Nothing, TM_Util.PathJoin(mCasesFolder, "workbook-fixture.xlsx"), e)
+    Check "StarterRefusesToOverwrite", Not ok And e = "workbook-fixture.xlsx already exists; choose another name or move it first.", _
+          e, passed, failed, failures
 End Sub
 
 ' ---------------------------------------------------------------- Outlook adapter (tests/test_outlook.py)
@@ -739,6 +785,25 @@ End Function
 Private Function TempFolder() As String
     TempFolder = Environ$("TEMP")
     If Len(TempFolder) = 0 Then TempFolder = Environ$("TMPDIR")
+    If Len(TempFolder) = 0 Then TempFolder = "/tmp"
+End Function
+
+' The starter workbook TM_Main's New workbook writes, read back as sheets.
+Private Function StarterSheets(ByRef e As String) As Collection
+    Dim xl As Object, owned As Boolean, path As String, sheets As Collection, out As New Collection, sheet As TMSheet
+    path = TM_Util.PathJoin(TempFolder(), "TemplateMerge self-test starter.xlsx")
+    If TM_Util.FileExists(path) Then Kill path
+    Set xl = TestExcel(owned)
+    If TM_Excel.WriteStarter(xl, path, e) Then
+        Set sheets = TM_Excel.ReadSheets(xl, path, e)
+        Kill path
+    End If
+    If owned Then TM_Excel.CloseExcel xl
+    If sheets Is Nothing Then Exit Function
+    For Each sheet In sheets
+        out.Add SheetRecord(sheet)
+    Next sheet
+    Set StarterSheets = out
 End Function
 
 ' Review Focus 3: a workbook that can't be read must not leave a hidden Excel running.

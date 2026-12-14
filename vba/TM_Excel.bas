@@ -153,3 +153,77 @@ Failed:
     Set ReadWorkbookFresh = Nothing
     CloseExcel xl
 End Function
+
+' ---------------------------------------------------------------- starter workbook
+
+' Writes a starter workbook at path (workbook.write_starter, without Build.bat). Never overwrites.
+' Returns False with errMsg set when it can't.
+Public Function WriteStarter(ByVal xl As Object, ByVal path As String, ByRef errMsg As String) As Boolean
+    Dim wb As Object, ws As Object, settings As Variant, headers As Variant, i As Long, failure As String
+    errMsg = ""
+    If TM_Util.FileExists(path) Then
+        errMsg = TM_Util.PathName(path) & " already exists; choose another name or move it first."
+        Exit Function
+    End If
+    settings = Array( _
+        Array("Template", "Templates\Standard.oft", "The base email (.oft or .msg)"), _
+        Array("Output folder", "Output", "Each build goes into a new dated subfolder here"), _
+        Array("Output format", "same as template", "same as template (default: each email is saved as .oft or .msg like its template), oft or msg"), _
+        Array("File name", "{To}", "Pattern for each email's file name; fields allowed"), _
+        Array("Template attachments", "keep", "keep (default) adds the template's own attachments to every email; drop removes them"), _
+        Array("Blank fields", "skip row", "skip row (default) doesn't build a row with an empty field; allow fills it with nothing"), _
+        Array("Font", "same as template", "same as template (default) keeps the template's fonts; or one font for the whole email, " & _
+                                          "such as Calibri, Arial or Times New Roman (a row's Font column overrides it)"))
+    headers = Array("To", "CC", "BCC", "Subject", "Attachments", "Template", "Font", "FirstName")
+    On Error GoTo Failed
+    Set wb = xl.Workbooks.Add
+    Do While wb.Worksheets.Count < 3
+        wb.Worksheets.Add After:=wb.Worksheets(wb.Worksheets.Count)
+    Loop
+    Do While wb.Worksheets.Count > 3
+        wb.Worksheets(wb.Worksheets.Count).Delete
+    Loop
+
+    Set ws = wb.Worksheets(1)
+    ws.Name = "Settings"
+    ws.Cells(1, 1).Value = "Setting"
+    ws.Cells(1, 2).Value = "Value"
+    ws.Cells(1, 3).Value = "Notes"
+    For i = 0 To UBound(settings)
+        ws.Cells(i + 2, 1).Value = settings(i)(0)
+        ws.Cells(i + 2, 2).Value = settings(i)(1)
+        ws.Cells(i + 2, 3).Value = settings(i)(2)
+    Next i
+    ws.Columns(1).ColumnWidth = 22
+    ws.Columns(2).ColumnWidth = 28
+    ws.Columns(3).ColumnWidth = 90
+
+    Set ws = wb.Worksheets(2)
+    ws.Name = "Attachments"
+    ws.Cells(1, 1).Value = "File"
+    ws.Columns(1).ColumnWidth = 60
+
+    Set ws = wb.Worksheets(3)
+    ws.Name = "Recipients"
+    For i = 0 To UBound(headers)
+        ws.Cells(1, i + 1).Value = headers(i)
+        ws.Columns(i + 1).ColumnWidth = 24
+    Next i
+    On Error Resume Next                  ' freezing needs a window; the hidden Excel may not have one
+    ws.Activate
+    xl.ActiveWindow.SplitRow = 1
+    xl.ActiveWindow.FreezePanes = True
+    Err.Clear
+    On Error GoTo Failed
+    wb.Worksheets(1).Activate
+
+    wb.SaveAs path, 51                    ' xlOpenXMLWorkbook (.xlsx)
+    wb.Close False
+    WriteStarter = True
+    Exit Function
+Failed:
+    failure = Err.Description
+    On Error Resume Next
+    If Not wb Is Nothing Then wb.Close False
+    errMsg = "Couldn't write " & TM_Util.PathName(path) & ": " & failure
+End Function

@@ -667,6 +667,18 @@ def report_cases(c: Cases) -> None:
         c.add("report_text", args, lambda r=r: r.to_text())
 
 
+def starter_case(c: Cases) -> None:
+    import openpyxl
+
+    from templatemerge.workbook import write_starter
+
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "Starter.xlsx"
+        write_starter(path)
+        sheets = [sheet_record(ws) for ws in openpyxl.load_workbook(path, data_only=True).worksheets]
+    c.add("write_starter", {}, lambda: sheets)
+
+
 def ensure_fixture() -> None:
     """The workbook TM_Excel reads in Office (written once; its bytes would change on every save)."""
     if FIXTURE.exists():
@@ -684,11 +696,11 @@ def ensure_fixture() -> None:
     ws.append(["a.pdf"])
     ws = wb.create_sheet("Recipients")
     ws.append(["To", "FirstName", "Date", "Zip", "Count", "Price", "Flag", "Err"])
-    ws.append([" a@x.com ", "Jos\u00e9", datetime(2026, 1, 5), 501, 42, 3.5, True, "#N/A"])
+    ws.append([" a@x.com ", "Jos\u00e9", datetime(2026, 1, 5), 501, 42, 3.5, True, None])
     ws["C2"].number_format = "yyyy-mm-dd"
     ws["D2"].number_format = "00000"
     ws.append(["b@x.com", "  Zo\u00eb  ", None, None, None, None, False, None])
-    ws.append([None] * 8)
+    ws.append([None] * 7 + ["#N/A"])
     ws.append(["c@x.com", "\u201cQ\u201d", None, 7, 1234567, 0.25, None, None])
     ws["D5"].number_format = "00000"
     wb.save(FIXTURE)
@@ -715,6 +727,7 @@ def build_cases() -> list[dict]:
     workbook_cases(c)
     engine_cases(c)
     fixture_case(c)
+    starter_case(c)
     return c.items
 
 
