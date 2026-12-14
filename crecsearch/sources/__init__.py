@@ -1,0 +1,67 @@
+"""Source interface and registry; each source lists, fetches, parses and splits its units."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING, Iterator, Protocol
+
+from crecsearch.model import Debate, Passage, Unit
+
+if TYPE_CHECKING:
+    from crecsearch.config import Config
+    from crecsearch.govinfo import GovInfo
+
+
+@dataclass(frozen=True)
+class UnitRef:
+    source: str
+    package_id: str
+    granule_id: str
+
+
+@dataclass(frozen=True)
+class RawUnit:
+    ref: UnitRef
+    summary: dict
+    html: bytes
+
+
+class Source(Protocol):
+    name: str
+    years: tuple[int, int | None]
+
+    def list_units(self, client: "GovInfo", start: date, end: date) -> Iterator[UnitRef]: ...
+
+    def fetch(self, client: "GovInfo", ref: UnitRef) -> RawUnit: ...
+
+    def parse(self, raw: RawUnit) -> Unit: ...
+
+    def split(self, unit: Unit, raw: RawUnit, cfg: "Config") -> list[tuple[Debate, list[Passage]]]: ...
+
+
+class Registry:
+    """A set of sources by name; tests build their own, the app uses DEFAULT_REGISTRY."""
+
+    def __init__(self) -> None:
+        self.sources: dict[str, Source] = {}
+
+    def register(self, source: Source) -> None:
+        if source.name in self.sources:
+            raise ValueError(f"source already registered: {source.name}")
+        self.sources[source.name] = source
+
+    def get(self, name: str) -> Source:
+        try:
+            return self.sources[name]
+        except KeyError:
+            raise KeyError(f"unknown source {name!r}; available: {', '.join(self.available())}") from None
+
+    def available(self) -> list[str]:
+        return sorted(self.sources)
+
+
+DEFAULT_REGISTRY = Registry()
+REGISTRY = DEFAULT_REGISTRY.sources
+register = DEFAULT_REGISTRY.register
+get = DEFAULT_REGISTRY.get
+available = DEFAULT_REGISTRY.available

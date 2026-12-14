@@ -1,0 +1,130 @@
+"""Index-build settings, stored in the index database's `meta` table."""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+DEFAULTS: dict[str, str] = {
+    "sections": "house,senate,extensions",
+    "keep_daily_where_bound": "0",
+    "passage_words": "300",
+    "passage_min_words": "200",
+    "passage_max_words": "400",
+    "overlap_paragraphs": "1",
+    "model": "google/embeddinggemma-2-text",  # placeholder; Task 2 confirms the real id
+    "dims": "256",
+    "batch_passages": "1000",
+    "batch_seconds": "60",
+    "rate_share_pct": "80",
+    "cpu_cores": "0",
+    "keep_raw": "1",
+}
+DEFAULT_SOURCES_ENABLED: dict[str, list] = {
+    "CRECB-scanned": [1873, None],
+    "CRECB-digital": [1873, None],
+    "CREC": [1994, None],
+}
+REBUILD_SETTINGS = {"sections", "keep_daily_where_bound", "passage_words", "passage_min_words",
+                    "passage_max_words", "overlap_paragraphs", "model", "dims"}
+SECTION_NAMES = ("house", "senate", "extensions", "digest")
+_RANGES = {
+    "passage_words": (50, 2000), "passage_min_words": (50, 2000), "passage_max_words": (50, 2000),
+    "overlap_paragraphs": (0, 5), "batch_passages": (1, 100000), "batch_seconds": (1, 3600),
+    "rate_share_pct": (1, 100), "cpu_cores": (0, 256), "keep_raw": (0, 1),
+    "keep_daily_where_bound": (0, 1),
+}
+_DIMS = (128, 256, 512, 768)
+_SOURCES_KEY = "sources_enabled"
+
+
+def _whole(name: str, value) -> int:
+    text = str(value).strip()
+    try:
+        return int(text)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+
+
+class Config:
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.commit()
+
+    @staticmethod
+    def needs_rebuild(name: str) -> bool:
+        return name in REBUILD_SETTINGS
+
+    def _stored(self, name: str) -> str | None:
+        row = self.conn.execute("SELECT value FROM meta WHERE name=?", (name,)).fetchone()
+        return row[0] if row else None
+
+    def _store(self, name: str, value: str) -> None:
+        self.conn.execute(
+            "INSERT INTO meta(name, value) VALUES(?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET value=excluded.value", (name, value))
+        self.conn.commit()
+
+    def get(self, name: str) -> str:
+        if name not in DEFAULTS:
+            raise KeyError(f"unknown setting: {name}")
+        stored = self._stored(name)
+        return DEFAULTS[name] if stored is None else stored
+
+    def int(self, name: str) -> int:
+        return int(self.get(name))
+
+    def set(self, name: str, value) -> None:
+        if name not in DEFAULTS:
+            raise KeyError(f"unknown setting: {name}")
+        text = self._validate(name, value)
+        self._store(name, text)
+
+    def _validate(self, name: str, value) -> str:
+        if name == "model":
+            text = str(value).strip()
+            if not text:
+                raise ValueError("model must not be empty")
+            return text
+        if name == "sections":
+            parts = [p.strip() for p in str(value).split(",")]
+            if not parts or any(p not in SECTION_NAMES for p in parts):
+                raise ValueError(f"sections must be a comma list from {','.join(SECTION_NAMES)}")
+            return ",".join(parts)
+        number = _whole(name, value)
+        if name == "dims":
+            if number not in _DIMS:
+                raise ValueError(f"dims must be one of {', '.join(map(str, _DIMS))}")
+            return str(number)
+        low, high = _RANGES[name]
+        if not low <= number <= high:
+            raise ValueError(f"{name} must be between {low} and {high}")
+        if name in ("passage_words", "passage_min_words", "passage_max_words"):
+            vals = {k: self.int(k) for k in ("passage_min_words", "passage_words", "passage_max_words")}
+            vals[name] = number
+            if not vals["passage_min_words"] <= vals["passage_words"] <= vals["passage_max_words"]:
+                raise ValueError("passage_min_words <= passage_words <= passage_max_words is required")
+        return str(number)
+
+    @property
+    def sources_enabled(self) -> dict[str, list]:
+        stored = self._stored(_SOURCES_KEY)
+        if stored is None:
+            return {k: list(v) for k, v in DEFAULT_SOURCES_ENABLED.items()}
+        return json.loads(stored)
+
+    def set_sources_enabled(self, value: dict) -> None:
+        """Store {name: [from_year, to_year|null]}; checks shape only (names are checked by the CLI)."""
+        if not isinstance(value, dict):
+            raise ValueError("sources_enabled must be an object")
+        for name, rng in value.items():
+            if not (isinstance(rng, (list, tuple)) and len(rng) == 2):
+                raise ValueError(f"{name}: range must be [from_year, to_year|null]")
+            start, end = rng
+            if isinstance(start, bool) or not isinstance(start, int):
+                raise ValueError(f"{name}: from_year must be a whole number")
+            if end is not None and (isinstance(end, bool) or not isinstance(end, int)):
+                raise ValueError(f"{name}: to_year must be a whole number or null")
+            if end is not None and end < start:
+                raise ValueError(f"{name}: to_year is before from_year")
+        self._store(_SOURCES_KEY, json.dumps({k: list(v) for k, v in value.items()}))

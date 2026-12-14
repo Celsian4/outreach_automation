@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from crecsearch.config import DEFAULTS, REBUILD_SETTINGS, Config
+
+
+@pytest.fixture
+def cfg():
+    return Config(sqlite3.connect(":memory:"))
+
+
+def test_config_defaults_and_set_validates(cfg):
+    assert cfg.get("passage_words") == "300"
+    assert cfg.int("dims") == 256
+    assert cfg.get("sections") == "house,senate,extensions"
+    assert cfg.get("model") == "google/embeddinggemma-2-text"
+    cfg.set("passage_words", "350")
+    assert cfg.int("passage_words") == 350
+    cfg.set("sections", "house,digest")
+    assert cfg.get("sections") == "house,digest"
+    cfg.set("keep_raw", 0)
+    assert cfg.get("keep_raw") == "0"
+    cfg.set("model", "some/model")
+    assert cfg.get("model") == "some/model"
+
+
+@pytest.mark.parametrize("name,value", [
+    ("passage_words", "49"), ("passage_words", "2001"), ("passage_words", "3.5"),
+    ("passage_words", "abc"), ("passage_words", "150"),  # below min 200
+    ("passage_min_words", "350"), ("passage_max_words", "250"),
+    ("overlap_paragraphs", "6"), ("overlap_paragraphs", "-1"),
+    ("dims", "300"), ("batch_passages", "0"), ("batch_passages", "100001"),
+    ("batch_seconds", "3601"), ("rate_share_pct", "0"), ("rate_share_pct", "101"),
+    ("cpu_cores", "257"), ("keep_raw", "2"), ("keep_daily_where_bound", "yes"),
+    ("model", ""), ("sections", ""), ("sections", "house,bogus"),
+])
+def test_invalid_values_rejected(cfg, name, value):
+    with pytest.raises(ValueError):
+        cfg.set(name, value)
+    assert cfg.get(name) == DEFAULTS[name]
+
+
+def test_unknown_setting_is_an_error(cfg):
+    with pytest.raises(KeyError):
+        cfg.set("nope", "1")
+    with pytest.raises(KeyError):
+        cfg.get("nope")
+    with pytest.raises(KeyError):
+        cfg.set("sources_enabled", "{}")
+
+
+def test_rebuild_settings_flagged(cfg):
+    assert REBUILD_SETTINGS == {"sections", "keep_daily_where_bound", "passage_words",
+                                "passage_min_words", "passage_max_words",
+                                "overlap_paragraphs", "model", "dims"}
+    assert Config.needs_rebuild("dims") and not Config.needs_rebuild("batch_seconds")
+
+
+def test_persists_in_meta_table():
+    conn = sqlite3.connect(":memory:")
+    Config(conn).set("dims", "512")
+    assert Config(conn).int("dims") == 512
+    assert conn.execute("SELECT value FROM meta WHERE name='dims'").fetchone() == ("512",)
+
+
+def test_sources_enabled_default_and_roundtrip(cfg):
+    assert cfg.sources_enabled == {"CRECB-scanned": [1873, None],
+                                   "CRECB-digital": [1873, None], "CREC": [1994, None]}
+    cfg.set_sources_enabled({"CREC": [2000, 2010]})
+    assert cfg.sources_enabled == {"CREC": [2000, 2010]}
+
+
+@pytest.mark.parametrize("bad", [{"A": [1]}, {"A": ["x", None]}, {"A": [2000, 1990]},
+                                 {"A": [1900, "2000"]}, [], {"A": 1}])
+def test_sources_enabled_shape_validated(cfg, bad):
+    with pytest.raises(ValueError):
+        cfg.set_sources_enabled(bad)
