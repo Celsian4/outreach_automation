@@ -31,6 +31,12 @@ Public Function LeftCodePoints(ByVal s As String, ByVal count As Long) As String
     LeftCodePoints = Left$(s, i - 1)
 End Function
 
+' "yyyy-mm-dd hh" & sep & "mm" for a date (Format$ minutes codes differ between hosts).
+Public Function DateStamp(ByVal d As Date, ByVal sep As String) As String
+    DateStamp = Year(d) & "-" & Right$("0" & Month(d), 2) & "-" & Right$("0" & Day(d), 2) & " " & _
+                Right$("0" & Hour(d), 2) & sep & Right$("0" & Minute(d), 2)
+End Function
+
 ' Python's str.isspace() for one character.
 Public Function IsSpace(ByVal ch As String) As Boolean
     Dim c As Long

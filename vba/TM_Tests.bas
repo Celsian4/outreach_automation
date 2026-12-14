@@ -4,6 +4,7 @@ Attribute VB_Name = "TM_Tests"
 Option Explicit
 
 Private mNotWired As Boolean
+Private mCasesFolder As String
 
 ' ---------------------------------------------------------------- case file codec
 
@@ -152,15 +153,232 @@ Public Function BuildInfos(ByVal recs As Collection) As Collection
 End Function
 
 Public Function BuildBatch(ByVal rec As TMMap) As TMBatch
-    Dim b As New TMBatch, st As TMMap
+    Dim b As New TMBatch, st As TMMap, row As Variant, m As TMMap
     b.Workbook = rec.Item("workbook")
+    If rec.Exists("saved_at") Then b.SavedAt = StampOf(rec.Item("saved_at"))
     Set st = rec.Item("settings")
+    b.Settings.Template = st.GetText("template")
+    b.Settings.OutputFolder = st.GetText("output_folder")
+    b.Settings.OutputFormat = st.GetText("output_format", "same as template")
     b.Settings.FileName = st.Item("file_name")
+    b.Settings.TemplateAttachments = st.GetText("template_attachments", "keep")
     b.Settings.BlankFields = st.Item("blank_fields")
     b.Settings.Font = st.Item("font")
     Set b.Attachments = rec.Item("attachments")
     Set b.Headers = rec.Item("headers")
+    If rec.Exists("rows") Then
+        For Each row In rec.Item("rows")
+            Set m = row
+            b.Rows.Add BuildRow(m)
+        Next row
+    End If
     Set BuildBatch = b
+End Function
+
+' "yyyy-mm-dd hh:nn" -> Date; "" -> Empty.
+Public Function StampOf(ByVal text As String) As Variant
+    If Len(text) = 0 Then
+        StampOf = Empty
+    Else
+        StampOf = DateSerial(CInt(Mid$(text, 1, 4)), CInt(Mid$(text, 6, 2)), CInt(Mid$(text, 9, 2))) + _
+                  TimeSerial(CInt(Mid$(text, 12, 2)), CInt(Mid$(text, 15, 2)), 0)
+    End If
+End Function
+
+Public Function BuildInfoFull(ByVal rec As TMMap) As TMTemplateInfo
+    Dim info As TMTemplateInfo
+    Set info = BuildInfo(rec)
+    If rec.Exists("attachment_names") Then Set info.AttachmentNames = rec.Item("attachment_names")
+    Set BuildInfoFull = info
+End Function
+
+Public Function BuildReport(ByVal rec As TMMap) As TMReport
+    Dim r As New TMReport, p As Variant, m As TMMap
+    r.Workbook = rec.Item("workbook")
+    r.SavedAt = StampOf(rec.Item("saved_at"))
+    r.Mode = rec.Item("mode")
+    For Each p In rec.Item("problems")
+        Set m = p
+        If Len(m.Item("row")) = 0 Then
+            r.Problems.Add TM_RowPlan.NewProblem(m.Item("level"), m.Item("message"))
+        Else
+            r.Problems.Add TM_RowPlan.NewProblem(m.Item("level"), m.Item("message"), CLng(m.Item("row")))
+        End If
+    Next p
+    Set r.Built = rec.Item("built")
+    r.Folder = rec.Item("folder")
+    r.RowsTotal = CLng(rec.Item("rows_total"))
+    r.Ready = CLng(rec.Item("ready"))
+    r.Stopped = Flag(rec.Item("stopped"))
+    Set BuildReport = r
+End Function
+
+Public Function BuildSheets(ByVal recs As Collection) As Collection
+    Dim out As New Collection, rec As Variant, m As TMMap, sheet As TMSheet, rows As Collection, r As Long, c As Long
+    Dim cols As Long, row As Variant, cells As Collection, errs As TMMap
+    For Each rec In recs
+        Set m = rec
+        Set rows = m.Item("rows")
+        Set errs = ListToSet(m.Item("errors"))
+        cols = 0
+        For Each row In rows
+            Set cells = row
+            If cells.Count > cols Then cols = cells.Count
+        Next row
+        Set sheet = New TMSheet
+        If cols = 0 Then
+            sheet.Init m.Item("name"), 0, 0
+        Else
+            sheet.Init m.Item("name"), rows.Count, cols
+        End If
+        r = 0
+        For Each row In rows
+            r = r + 1
+            Set cells = row
+            For c = 1 To cells.Count
+                sheet.SetCell r, c, cells.Item(c), errs.Exists(r & "," & c)
+            Next c
+        Next row
+        out.Add sheet
+    Next rec
+    Set BuildSheets = out
+End Function
+
+Private Function SheetRecord(ByVal sheet As TMSheet) As TMMap
+    Dim m As New TMMap, rows As New Collection, errs As New Collection, r As Long, c As Long, cells As Collection
+    For r = 1 To sheet.RowCount()
+        Set cells = New Collection
+        For c = 1 To sheet.ColCount()
+            cells.Add sheet.Text(r, c)
+            If sheet.IsErr(r, c) Then errs.Add r & "," & c
+        Next c
+        rows.Add cells
+    Next r
+    m.Add "name", sheet.Name
+    m.Add "rows", rows
+    m.Add "errors", errs
+    Set SheetRecord = m
+End Function
+
+Private Function BatchRecord(ByVal b As TMBatch) As TMMap
+    Dim m As New TMMap, st As New TMMap, rows As New Collection, row As TMRow, rm As TMMap
+    m.Add "workbook", b.Workbook
+    m.Add "saved_at", ""
+    st.Add "template", b.Settings.Template
+    st.Add "output_folder", b.Settings.OutputFolder
+    st.Add "output_format", b.Settings.OutputFormat
+    st.Add "file_name", b.Settings.FileName
+    st.Add "template_attachments", b.Settings.TemplateAttachments
+    st.Add "blank_fields", b.Settings.BlankFields
+    st.Add "font", b.Settings.Font
+    m.Add "settings", st
+    m.Add "attachments", b.Attachments
+    m.Add "headers", b.Headers
+    For Each row In b.Rows
+        Set rm = New TMMap
+        rm.Add "number", CStr(row.Number)
+        rm.Add "values", row.Values
+        rm.Add "cell_errors", row.CellErrors
+        rows.Add rm
+    Next row
+    m.Add "rows", rows
+    Set BatchRecord = m
+End Function
+
+Private Function ReportRecord(ByVal r As TMReport) As TMMap
+    Dim m As New TMMap
+    m.Add "text", r.ToText()
+    m.Add "problems", r.Problems
+    m.Add "built", r.Built
+    m.Add "folder", r.Folder
+    m.Add "rows_total", CStr(r.RowsTotal)
+    m.Add "ready", CStr(r.Ready)
+    m.Add "stopped", r.Stopped
+    Set ReportRecord = m
+End Function
+
+Private Function EngineResult(ByVal a As TMMap) As TMMap
+    Dim ol As New TMFakeOutlook, rec As Variant, info As TMTemplateInfo, m As TMMap, progress As New TMFakeProgress
+    Dim batch As TMBatch, report As TMReport, plans As Collection, out As New TMMap, calls As New Collection
+    Dim c As Variant, call1 As Collection, one As Collection, plan As TMRowPlan, pc As New Collection, parts As Variant
+    Dim written As New Collection, k As Variant, pair As Collection, folder As Variant
+    For Each rec In a.Item("templates")
+        Set m = rec
+        Set info = BuildInfoFull(m)
+        ol.Templates.Add info.Path, info
+    Next rec
+    Set ol.Removed = a.Item("removed")
+    Set ol.FailOn = ListToSet(a.Item("fail_on"))
+    Set ol.Unreadable = ListToSet(a.Item("unreadable"))
+    TM_Util.FakeFsOn a.Item("files")
+    For Each folder In a.Item("folders")
+        TM_Util.FakeFolders().Add CStr(folder), True
+    Next folder
+    Set batch = BuildBatch(a.Item("batch"))
+    If a.Item("mode") = "check" Then
+        Set report = TM_Engine.PrepareBatch(batch, ol, "check", plans)
+    Else
+        Set report = TM_Engine.BuildFromBatch(batch, ol, DateSerial(2026, 11, 30) + TimeSerial(9, 51, 0), progress)
+    End If
+    For Each c In ol.Calls
+        Set call1 = c
+        Set plan = call1.Item(1)
+        Set one = New Collection
+        one.Add plan.FileName
+        one.Add call1.Item(2)
+        one.Add call1.Item(3)
+        one.Add call1.Item(4)
+        calls.Add one
+    Next c
+    For Each c In progress.Calls
+        parts = Split(CStr(c), "/")
+        Set one = New Collection
+        one.Add CStr(parts(0))
+        one.Add CStr(parts(1))
+        pc.Add one
+    Next c
+    For Each k In TM_Util.SortedList(TM_Util.FakeWritten().Keys())
+        Set pair = New Collection
+        pair.Add CStr(k)
+        pair.Add TM_Util.FakeWritten().Item(CStr(k))
+        written.Add pair
+    Next k
+    TM_Util.FakeFsOff
+    out.Add "report", ReportRecord(report)
+    out.Add "calls", calls
+    out.Add "reads", ol.Reads
+    out.Add "progress", pc
+    out.Add "written", written
+    Set EngineResult = out
+End Function
+
+' An Excel Application for the workbook tests: this host's own when it is Excel (or LibreOffice),
+' else a hidden one. owned tells the caller to close it.
+Private Function TestExcel(ByRef owned As Boolean) As Object
+    Dim n As Long
+    owned = False
+    On Error Resume Next
+    n = Application.Workbooks.Count
+    If Err.Number = 0 Then
+        On Error GoTo 0
+        Set TestExcel = Application
+        Exit Function
+    End If
+    On Error GoTo 0
+    Set TestExcel = TM_Excel.NewHiddenExcel()
+    owned = True
+End Function
+
+Private Function ExcelSheets(ByVal file As String, ByRef e As String) As Collection
+    Dim xl As Object, owned As Boolean, sheets As Collection, out As New Collection, sheet As TMSheet
+    Set xl = TestExcel(owned)
+    Set sheets = TM_Excel.ReadSheets(xl, TM_Util.PathJoin(mCasesFolder, file), e)
+    If owned Then TM_Excel.CloseExcel xl
+    If sheets Is Nothing Then Exit Function
+    For Each sheet In sheets
+        out.Add SheetRecord(sheet)
+    Next sheet
+    Set ExcelSheets = out
 End Function
 
 Public Function BuildRow(ByVal rec As TMMap) As TMRow
@@ -274,6 +492,18 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         Set r = TM_RowPlan.LeftoverMarkers(a.Item("subject"), a.Item("html"), ListToSet(a.Item("sections")))
     Case "plan_row"
         Set r = PlanRowResult(a)
+    Case "report_text"
+        r = BuildReport(a).ToText()
+    Case "batch_from_sheets"
+        Dim fromSheets As TMBatch
+        Set fromSheets = TM_Workbook.BatchFromSheets(a.Item("path"), BuildSheets(a.Item("sheets")), e)
+        If Not fromSheets Is Nothing Then Set r = BatchRecord(fromSheets)
+    Case "engine"
+        Set r = EngineResult(a)
+    Case "excel_sheets"
+        Dim sheetList As Collection
+        Set sheetList = ExcelSheets(a.Item("file"), e)
+        If Not sheetList Is Nothing Then Set r = sheetList
     Case Else
         mNotWired = True
     End Select
@@ -325,6 +555,137 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     Check "PerfFillFields", secs <= 2, "took " & Format$(secs, "0.00") & " s (limit 2 s)", passed, failed, failures
     secs = PerfApplyFont()
     Check "PerfApplyFont", secs <= 2, "took " & Format$(secs, "0.00") & " s (limit 2 s)", passed, failed, failures
+    UnitStopButton passed, failed, failures
+    UnitRunCheckReadsWorkbook passed, failed, failures
+End Sub
+
+' ---------------------------------------------------------------- Office-only checks
+
+' Checks that need a real Excel beside the host (Outlook or Excel on Windows): run by
+' TemplateMerge_SelfTest, skipped in LibreOffice. fixtureFolder holds workbook-fixture.xlsx.
+Public Function RunOfficeTests(ByVal fixtureFolder As String) As String
+    Dim passed As Long, failed As Long, failures As String
+    OfficeExcelQuitsOnError fixtureFolder, passed, failed, failures
+    OfficeReadsSavedVersionWhileOpen fixtureFolder, passed, failed, failures
+    RunOfficeTests = "Office checks: passed " & passed & "; failed " & failed & vbLf & failures
+End Function
+
+Private Function ExcelProcessCount() As Long
+    Dim wmi As Object
+    On Error Resume Next
+    Set wmi = GetObject("winmgmts:")
+    If wmi Is Nothing Then
+        ExcelProcessCount = -1
+    Else
+        ExcelProcessCount = wmi.ExecQuery("select * from Win32_Process where Name='EXCEL.EXE'").Count
+    End If
+End Function
+
+Private Function TempFolder() As String
+    TempFolder = Environ$("TEMP")
+    If Len(TempFolder) = 0 Then TempFolder = Environ$("TMPDIR")
+End Function
+
+' Review Focus 3: a workbook that can't be read must not leave a hidden Excel running.
+Private Sub OfficeExcelQuitsOnError(ByVal folder As String, ByRef passed As Long, ByRef failed As Long, _
+                                    ByRef failures As String)
+    Dim junk As String, before As Long, after As Long, e As String, batch As TMBatch, f As Integer
+    junk = TM_Util.PathJoin(TempFolder(), "TemplateMerge self-test not a workbook.xlsx")
+    f = FreeFile
+    Open junk For Output As #f
+    Print #f, "this is not a workbook"
+    Close #f
+    before = ExcelProcessCount()
+    Set batch = TM_Excel.ReadWorkbookFresh(junk, e)
+    after = ExcelProcessCount()
+    Kill junk
+    Check "ExcelQuitsOnError", batch Is Nothing And Len(e) > 0 And after = before, _
+          "error """ & e & """, Excel processes before " & before & ", after " & after, passed, failed, failures
+End Sub
+
+' Review Focus 5: a workbook open with unsaved changes in the person's Excel is read as saved.
+Private Sub OfficeReadsSavedVersionWhileOpen(ByVal folder As String, ByRef passed As Long, ByRef failed As Long, _
+                                             ByRef failures As String)
+    Dim copyPath As String, xlUser As Object, wb As Object, batch As TMBatch, e As String, got As String
+    copyPath = TM_Util.PathJoin(TempFolder(), "TemplateMerge self-test open.xlsx")
+    FileCopy TM_Util.PathJoin(folder, "workbook-fixture.xlsx"), copyPath
+    Set xlUser = TM_Excel.NewHiddenExcel()
+    Set wb = xlUser.Workbooks.Open(copyPath)
+    wb.Worksheets("Recipients").Range("B2").Value = "Changed but not saved"
+    Set batch = TM_Excel.ReadWorkbookFresh(copyPath, e)
+    If Not batch Is Nothing Then got = batch.Rows.Item(1).Values.GetText("firstname")
+    wb.Close False
+    TM_Excel.CloseExcel xlUser
+    Kill copyPath
+    Check "ReadsSavedVersionWhileOpen", got = "Jos" & ChrW(233), "got """ & got & """, error """ & e & """", _
+          passed, failed, failures
+End Sub
+
+' A small batch for engine unit tests: rows of [to, first name], template /wb/t.oft.
+Private Function UnitBatch(ByVal n As Long) As TMBatch
+    Dim b As New TMBatch, i As Long, row As TMRow
+    b.Workbook = "/wb/Merge.xlsx"
+    b.Settings.Template = "/wb/t.oft"
+    b.Settings.OutputFolder = "/wb/Output"
+    b.Settings.OutputFormat = "oft"
+    b.Headers.Add "to"
+    b.Headers.Add "firstname"
+    For i = 1 To n
+        Set row = New TMRow
+        row.Number = i + 1
+        row.Values.Add "to", "p" & i & "@x.com"
+        row.Values.Add "firstname", "P" & i
+        b.Rows.Add row
+    Next i
+    Set UnitBatch = b
+End Function
+
+Private Function UnitOutlook() As TMFakeOutlook
+    Dim ol As New TMFakeOutlook, info As New TMTemplateInfo
+    info.Path = "/wb/t.oft"
+    info.Subject = "Hello {FirstName}"
+    info.Html = "<p>Hi {FirstName},</p>"
+    info.IsHtml = True
+    ol.Templates.Add info.Path, info
+    Set UnitOutlook = ol
+End Function
+
+' Stop in the window: the build ends between emails, keeps what was built, warns, and still
+' writes report.txt.
+Private Sub UnitStopButton(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim files As New Collection, progress As New TMFakeProgress, report As TMReport, text As String, ol As TMFakeOutlook
+    files.Add "/wb/t.oft"
+    TM_Util.FakeFsOn files
+    progress.CancelAfter = 1
+    Set ol = UnitOutlook()
+    Set report = TM_Engine.BuildFromBatch(UnitBatch(3), ol, DateSerial(2026, 11, 30) + TimeSerial(9, 51, 0), progress)
+    If TM_Util.FakeWritten().Exists("/wb/Output/2026-11-30 0951/report.txt") Then
+        text = TM_Util.FakeWritten().Item("/wb/Output/2026-11-30 0951/report.txt")
+    End If
+    TM_Util.FakeFsOff
+    Check "StopButtonBuildsOnlyWhatWasDone", report.Built.Count = 1 And ol.Calls.Count = 1, _
+          "built " & report.Built.Count & ", calls " & ol.Calls.Count, passed, failed, failures
+    Check "StopButtonWarnsInReport", InStr(text, "Warnings:" & vbLf & "  Stopped by you after 1 of 3 emails.") > 0 And _
+          InStr(text, "Built 1 of 3 emails into /wb/Output/2026-11-30 0951") > 0, "report.txt: " & text, _
+          passed, failed, failures
+    Check "StopButtonProgress", TM_Util.JoinList(progress.Calls, ",") = "0/3,1/3", _
+          "progress " & TM_Util.JoinList(progress.Calls, ","), passed, failed, failures
+End Sub
+
+' RunCheck reads the fixture workbook through Excel (or LibreOffice) and stops at its missing template.
+Private Sub UnitRunCheckReadsWorkbook(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim xl As Object, owned As Boolean, report As TMReport, path As String, want As String
+    path = TM_Util.PathJoin(mCasesFolder, "workbook-fixture.xlsx")
+    want = "Template not found: " & TM_Util.PathJoin(mCasesFolder, "t.oft")
+    Set xl = TestExcel(owned)
+    Set report = TM_Engine.RunCheck(path, UnitOutlook(), xl)
+    If owned Then TM_Excel.CloseExcel xl
+    Check "RunCheckReadsWorkbook", report.Stopped And report.Problems.Count = 2 And Not IsEmpty(report.SavedAt), _
+          report.ToText(), passed, failed, failures
+    If report.Problems.Count > 0 Then
+        Check "RunCheckReadsWorkbookMessage", report.Problems.Item(1).Message = want, _
+              report.Problems.Item(1).Message & " <> " & want, passed, failed, failures
+    End If
 End Sub
 
 ' Review Focus 2: a ~200 KB Outlook-like body with 5 fields per block must fill quickly.
@@ -386,6 +747,7 @@ Public Function RunGolden(ByVal path As String) As String
     Dim got As String, want As String, passed As Long, failed As Long, unwired As Long
     Dim failures As String, unwiredFns As New TMMap
     text = ReadUtf16File(path)
+    mCasesFolder = TM_Util.PathParent(path)
     pos = 1
     Do While pos <= Len(text)
         nl = InStr(pos, text, vbLf)

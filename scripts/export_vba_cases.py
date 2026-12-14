@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import vba_cases  # noqa: E402
 from templatemerge import celltext, fonts, merge, overrides, rowplan  # noqa: E402
-from templatemerge.model import Batch, Row, Settings, TemplateInfo  # noqa: E402
+from templatemerge.model import Batch, Problem, Row, Settings, TemplateInfo  # noqa: E402
 from templatemerge.model import normalise_name, resolve_path  # noqa: E402
 
 OUT = ROOT / "vba" / "tests" / "cases.txt"
@@ -440,6 +440,268 @@ def rowplan_cases(c: Cases) -> None:
               lambda b=batch, r=row, i=info, t=taken, s=sections: run_plan_row(b, r, i, t, s))
 
 
+# ---- workbook reading, engine and report (Task 7) --------------------------------------
+
+import os  # noqa: E402
+import tempfile  # noqa: E402
+
+from templatemerge import build as build_mod  # noqa: E402
+from templatemerge.workbook import WorkbookError, cell_text, is_error, read_workbook  # noqa: E402
+from tests.fakes import FakeOutlook  # noqa: E402
+from tests.helpers import make_wb  # noqa: E402
+
+WB = "/wb"
+SAVED = datetime(2026, 11, 30, 9, 0)
+FIXTURE = ROOT / "vba" / "tests" / "workbook-fixture.xlsx"
+
+
+def _norm(value: Any, root: str) -> Any:
+    """Replace the temporary folder with /wb in every string."""
+    if isinstance(value, str):
+        return value.replace(root, WB).replace("\\\\", "/") if root else value
+    if isinstance(value, list):
+        return [_norm(v, root) for v in value]
+    if isinstance(value, dict):
+        return {k: _norm(v, root) for k, v in value.items()}
+    return value
+
+
+def sheet_record(ws) -> dict:
+    rows, errors = [], []
+    for r, row in enumerate(ws.iter_rows(), start=1):
+        rows.append([cell_text(c) for c in row])
+        errors += [f"{r},{c}" for c, cell in enumerate(row, start=1) if is_error(cell)]
+    return {"name": ws.title, "rows": rows, "errors": errors}
+
+
+def batch_record(b) -> dict:
+    s = b.settings
+    return {"workbook": str(b.workbook), "saved_at": f"{b.saved_at:%Y-%m-%d %H:%M}" if b.saved_at else "",
+            "settings": {"template": str(s.template), "output_folder": str(s.output_folder),
+                         "output_format": s.output_format, "file_name": s.file_name,
+                         "template_attachments": s.template_attachments, "blank_fields": s.blank_fields,
+                         "font": s.font},
+            "attachments": [str(a) for a in b.attachments], "headers": b.headers,
+            "rows": [{"number": str(r.number), "values": r.values, "cell_errors": r.cell_errors} for r in b.rows]}
+
+
+def report_record(r) -> dict:
+    return {"text": r.to_text(), "problems": [problem_record(p) for p in r.problems],
+            "built": [str(p) for p in r.built], "folder": "" if r.folder is None else str(r.folder),
+            "rows_total": str(r.rows_total), "ready": str(r.ready), "stopped": flag(r.stopped)}
+
+
+def workbook_case(c: Cases, **kw) -> None:
+    """A workbook built with make_wb: its sheets as grids, and Python's reading of it."""
+    import openpyxl
+
+    with tempfile.TemporaryDirectory() as d:
+        path = make_wb(Path(d), **kw)
+        wb = openpyxl.load_workbook(path, data_only=True)
+        sheets = [sheet_record(ws) for ws in wb.worksheets]
+        try:
+            expect: Any = batch_record(read_workbook(path))
+            expect["saved_at"] = ""
+            error = None
+        except WorkbookError as exc:
+            expect, error = None, str(exc)
+        case_args = {"path": WB + "/Merge.xlsx", "sheets": _norm(sheets, d)}
+    n = c.counts.get("batch_from_sheets", 0) + 1
+    c.counts["batch_from_sheets"] = n
+    case: dict[str, Any] = {"name": f"batch_from_sheets#{n}", "fn": "batch_from_sheets", "args": case_args}
+    if error is None:
+        case["expect"] = _norm(expect, d)
+    else:
+        case["error"] = _norm(error, d)
+    c.items.append(case)
+
+
+def workbook_cases(c: Cases) -> None:
+    base = {"Template": "t.oft", "Output folder": "Out", "Output format": "oft"}
+    workbook_case(c, settings={"Template": "t.oft", "Output folder": "Out", "Output format": "MSG"},
+                  files=["a.pdf"], headers=[" First Name ", "TO"], rows=[["Jane", "j@x.com"], [None, None]])
+    workbook_case(c, rows=[["a@x.com"], [None], ["b@x.com"], [" "]])
+    workbook_case(c, settings=base | {"template ATTACHMENTS": "Drop", "Blank Fields": "Allow",
+                                      "File name": "{LastName}"})
+    workbook_case(c, settings=base | {"Template": "C:\\elsewhere\\t.oft"})
+    workbook_case(c, settings=base | {"Template": "Templates\\a.oft", "Output folder": "/abs/out"},
+                  files=["C:\\docs\\a.pdf", "sub/b.pdf", None, "  c.pdf  "])
+    workbook_case(c, settings=base | {"Output format": "pdf"})
+    workbook_case(c, settings=base | {"Output format": "  Same   AS template "})
+    workbook_case(c, settings=base | {"Output format": None})
+    workbook_case(c, settings=base | {"Blank fields": "maybe"})
+    workbook_case(c, settings=base | {"Template attachments": "x"})
+    workbook_case(c, settings={"Template": "t.oft"})
+    workbook_case(c, settings={"Output folder": "Out", "Template": " "})
+    workbook_case(c, settings=base | {"Colour": "red"})
+    workbook_case(c, settings=base | {"Font": "Arial"})
+    workbook_case(c, settings=base | {"Font": "same as template"})
+    workbook_case(c, settings=base | {"Font": "x;y"})
+    workbook_case(c, settings=base | {"Template": "#N/A"})
+    workbook_case(c, skip_tabs=("Attachments",))
+    workbook_case(c, skip_tabs=("Settings",))
+    workbook_case(c, skip_tabs=("Recipients",))
+    workbook_case(c, headers=("To", "Name", "name "), rows=[["a@x.com", "A", "B"]])
+    workbook_case(c, headers=("To", None, "Name"), rows=[["a@x.com", "x", "B"]])
+    workbook_case(c, headers=("To", None, "Name"), rows=[["a@x.com", None, "B"]])
+    workbook_case(c, headers=("To", "FirstName", "Score"),
+                  rows=[["a@x.com", "#N/A", 5], ["b@x.com", "Bob", "#REF!"], [None, None, None]])
+    workbook_case(c, files=["#DIV/0!"])
+    workbook_case(c, headers=("To", "Jos\u00e9 \U0001F600"), rows=[["a@x.com", "Zo\u00eb \U0001F600"]])
+    workbook_case(c, headers=(), rows=())
+    workbook_case(c, headers=("To",) + tuple(f"C{i}" for i in range(1, 30)),
+                  rows=[["a@x.com"] + [None] * 27 + ["late"]])
+    workbook_case(c, headers=("To", "A"), rows=[["a@x.com", "x", None, None, "stray"]])
+
+
+# Engine scenarios, run for real in a temporary folder with tests/fakes.FakeOutlook.
+
+HTML_E = "<p>Hi {FirstName},</p>"
+
+
+def engine_case(c: Cases, mode: str, *, rows=(["a@x.com", "Ann"], ["b@x.com", "Bob"]), files=("a.pdf",),
+                settings=None, headers=("To", "FirstName"), templates=None, exist=("t.oft", "a.pdf"),
+                folders=(), removed=None, fail_on=(), unreadable=()) -> None:
+    s = {"Template": "t.oft", "Output folder": "Output", "Output format": "oft"} | (settings or {})
+    templates = templates or [("t.oft", "Hello {FirstName}", HTML_E, True, [])]
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        for rel in exist:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("x")
+        for rel in folders:
+            (root / rel).mkdir(parents=True)
+        wb = make_wb(root, settings=s, files=files, headers=headers, rows=rows)
+        os.utime(wb, (SAVED.timestamp(), SAVED.timestamp()))
+        before = {p for p in root.rglob("*")}
+        batch = read_workbook(wb)
+        infos = {root / rel: TemplateInfo(root / rel, subj, html, is_html, attachment_names=list(att))
+                 for rel, subj, html, is_html, att in templates}
+        fake = FakeOutlook(infos, removed=removed, fail_on=set(fail_on), unreadable={root / u for u in unreadable})
+        progress: list = []
+        if mode == "check":
+            report = build_mod.run_check(wb, fake)
+        else:
+            report = build_mod.run_build(wb, fake, now=datetime(2026, 11, 30, 9, 51),
+                                         progress=lambda done, total: progress.append([str(done), str(total)]))
+        written = sorted([str(p), p.read_text(encoding="utf-8")] for p in root.rglob("*")
+                         if p.is_file() and p not in before)
+        args = {"mode": mode, "batch": batch_record(batch),
+                "templates": [{"path": str(root / rel), "subject": subj, "html": html, "is_html": flag(is_html),
+                               "to": [], "cc": [], "bcc": [], "attachment_names": list(att)}
+                              for rel, subj, html, is_html, att in templates],
+                "removed": list(removed or []), "fail_on": list(fail_on),
+                "unreadable": [str(root / u) for u in unreadable],
+                "files": sorted(str(p) for p in before if p.is_file()),
+                "folders": sorted(str(p) for p in before if p.is_dir()) + [d]}
+        expect = {"report": report_record(report),
+                  "calls": [[p.file_name, str(o), f, flag(dr)] for p, o, f, dr in fake.calls],
+                  "reads": [str(p) for p in fake.reads], "progress": progress, "written": written}
+        args, expect = _norm(args, d), _norm(expect, d)
+    n = c.counts.get("engine", 0) + 1
+    c.counts["engine"] = n
+    c.items.append({"name": f"engine#{n}", "fn": "engine", "args": args, "expect": expect})
+
+
+def engine_cases(c: Cases) -> None:
+    other = ("other.oft", "Other {FirstName}", "<p>Other</p>", True, [])
+    engine_case(c, "build")
+    engine_case(c, "build", settings={"Output format": "msg", "Template attachments": "drop"})
+    engine_case(c, "build", folders=("Output/2026-11-30 0951", "Output/2026-11-30 0951 (2)"))
+    engine_case(c, "build", files=("missing.pdf",))
+    engine_case(c, "check", settings={"Template": "nope.oft"})
+    engine_case(c, "check", headers=("To", "FirstName", "Template"),
+                rows=[["a@x.com", "Ann", "other.oft"], ["b@x.com", "Bob", "other.oft"], ["c@x.com", "C", None]])
+    engine_case(c, "build", headers=("To", "FirstName", "Template"),
+                rows=[["a@x.com", "Ann", "other.oft"], ["b@x.com", "Bob", None]],
+                templates=[("t.oft", "Hello {FirstName}", HTML_E, True, []), other], exist=("t.oft", "a.pdf", "other.oft"))
+    engine_case(c, "check", unreadable=("t.oft",))
+    engine_case(c, "build", templates=[("t.oft", "Hi {Region}", HTML_E, True, [])])
+    engine_case(c, "build", templates=[("t.oft", "Hi", "<p>[Intro]x</p><p>[sic] {FirstName}</p>", True, [])],
+                headers=("To", "FirstName", "Intro"), rows=[["a@x.com", "Ann", "y"]])
+    engine_case(c, "build", templates=[("t.oft", "Hi", "<p>plain</p>", False, [])])
+    engine_case(c, "build", rows=[["a@x.com", "Ann"], [None, "Bob"], ["c@x.com", None]])
+    engine_case(c, "build", fail_on=("a@x.com",))
+    engine_case(c, "check")
+    engine_case(c, "build", settings={"Template attachments": "drop"}, removed=["old.pdf", "b.pdf"])
+    engine_case(c, "check", headers=("To", "FirstName", "Notes"), rows=[["a@x.com", "Ann", None]])
+    engine_case(c, "build", rows=())
+    engine_case(c, "check", rows=())
+    engine_case(c, "build", rows=[[None, "Ann"]])
+    engine_case(c, "build", headers=("To", "FirstName", "Notes"), rows=[["a@x.com", "Ann", "met at expo"]])
+    engine_case(c, "check", templates=[("t.oft", "Hello {FirstName}", HTML_E, True, ["Proposal v1.pdf", "x.docx"])])
+    engine_case(c, "build", headers=("To", "FirstName", "Attachments"),
+                rows=[["a@x.com", "Ann", "(none)"], ["b@x.com", "Bob", None]])
+    engine_case(c, "build", rows=[("a@x.com", "Ann", ""), ("b@x.com", "Bob", "r.msg")],
+                headers=("To", "FirstName", "Template"), files=(), exist=("t.oft", "r.msg"),
+                templates=[("t.oft", "Hi", HTML_E, True, []), ("r.msg", "Hi", HTML_E, True, [])],
+                settings={"Output format": "same as template"})
+    engine_case(c, "build", settings={"Template": "U.MSG", "Output format": ""}, files=(), exist=("U.MSG",),
+                templates=[("U.MSG", "Hi", HTML_E, True, [])])
+    engine_case(c, "build", settings={"Output format": "msg"})
+    engine_case(c, "build", settings={"Font": "Arial"})
+    engine_case(c, "build", settings={"File name": "{FirstName}"}, rows=[["a@x.com", "Ann"], ["b@x.com", "ann"]])
+    engine_case(c, "build", rows=[["a@x.com", "Jos\u00e9 \U0001F600"]], settings={"Output folder": "Out\\Sub dir"})
+
+
+def report_cases(c: Cases) -> None:
+    P = Problem
+    reports = [
+        build_mod.Report(Path("M.xlsx"), datetime(2026, 11, 30, 9, 5), "build",
+                         [P("warning", "W"), P("error", "E", 4)], [Path("x.oft")], Path("Out/f"), rows_total=2),
+        build_mod.Report(Path("/wb/Jos\u00e9.xlsx"), None, "check", [], rows_total=3, ready=3),
+        build_mod.Report(Path("/wb/M.xlsx"), None, "check", [P("error", "Bad", None), P("warning", "w2", 3)],
+                         stopped=True),
+        build_mod.Report(Path("/wb/M.xlsx"), datetime(2027, 1, 2, 23, 59), "build", [], rows_total=0),
+        build_mod.Report(Path("/wb/M.xlsx"), None, "build",
+                         [P("error", "e5", 5), P("warning", "w-batch"), P("error", "e2", 2), P("error", "e5b", 5),
+                          P("error", "eb"), P("warning", "w10", 10), P("warning", "w9", 9)],
+                         [Path("/o/a.oft"), Path("/o/b.msg")], Path("/o"), rows_total=12, ready=4),
+        build_mod.Report(Path("/wb/M.xlsx"), None, "build", [], rows_total=2),
+    ]
+    for r in reports:
+        args = {"workbook": str(r.workbook), "saved_at": f"{r.saved_at:%Y-%m-%d %H:%M}" if r.saved_at else "",
+                "mode": r.mode, "problems": [problem_record(p) for p in r.problems],
+                "built": [str(p) for p in r.built], "folder": "" if r.folder is None else str(r.folder),
+                "rows_total": str(r.rows_total), "ready": str(r.ready), "stopped": flag(r.stopped)}
+        c.add("report_text", args, lambda r=r: r.to_text())
+
+
+def ensure_fixture() -> None:
+    """The workbook TM_Excel reads in Office (written once; its bytes would change on every save)."""
+    if FIXTURE.exists():
+        return
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    ws = wb.create_sheet("Settings")
+    for row in (["Setting", "Value"], ["Template", "  t.oft  "], ["Output folder", "Out"], ["Output format", "oft"],
+                ["Font", "Arial"]):
+        ws.append(row)
+    ws = wb.create_sheet("Attachments")
+    ws.append(["File"])
+    ws.append(["a.pdf"])
+    ws = wb.create_sheet("Recipients")
+    ws.append(["To", "FirstName", "Date", "Zip", "Count", "Price", "Flag", "Err"])
+    ws.append([" a@x.com ", "Jos\u00e9", datetime(2026, 1, 5), 501, 42, 3.5, True, "#N/A"])
+    ws["C2"].number_format = "yyyy-mm-dd"
+    ws["D2"].number_format = "00000"
+    ws.append(["b@x.com", "  Zo\u00eb  ", None, None, None, None, False, None])
+    ws.append([None] * 8)
+    ws.append(["c@x.com", "\u201cQ\u201d", None, 7, 1234567, 0.25, None, None])
+    ws["D5"].number_format = "00000"
+    wb.save(FIXTURE)
+
+
+def fixture_case(c: Cases) -> None:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(FIXTURE, data_only=True)
+    sheets = [sheet_record(ws) for ws in wb.worksheets]
+    c.add("excel_sheets", {"file": FIXTURE.name}, lambda: sheets)
+
+
 def build_cases() -> list[dict]:
     c = Cases()
     model_cases(c)
@@ -449,10 +711,15 @@ def build_cases() -> list[dict]:
     merge_section_cases(c)
     font_cases(c)
     rowplan_cases(c)
+    report_cases(c)
+    workbook_cases(c)
+    engine_cases(c)
+    fixture_case(c)
     return c.items
 
 
 def main() -> None:
+    ensure_fixture()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     cases = build_cases()
     vba_cases.write_file(cases, OUT)
