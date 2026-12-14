@@ -89,10 +89,13 @@ def client(t=None) -> GovInfo:
 class FakeSource:
     """A source whose units are this corpus's granules for one name."""
 
-    def __init__(self, name: str, *, broken: tuple[str, ...] = ()):
+    def __init__(self, name: str, *, broken: tuple[str, ...] = (), split_broken: tuple[str, ...] = (),
+                 dup_ids: tuple[str, ...] = ()):
         self.name = name
         self.years = (min(YEARS[name]), None)
-        self.broken = set(broken)
+        self.broken = set(broken)              # parse raises
+        self.split_broken = set(split_broken)  # split raises
+        self.dup_ids = set(dup_ids)            # split repeats a passage_id (the Index refuses it)
 
     def list_units(self, client: GovInfo, start: date, end: date) -> Iterator[UnitRef]:
         for entry in client.published(self.name, start, end):
@@ -117,6 +120,8 @@ class FakeSource:
                     pages=("S1", "S9"))
 
     def split(self, unit: Unit, raw: RawUnit, cfg) -> list[tuple[Debate, list[Passage]]]:
+        if unit.unit_id in self.split_broken:
+            raise ValueError(f"cannot split {unit.unit_id}")
         out = []
         for i, chunk in enumerate(raw.html.decode().split("\n===\n")):
             d = Debate(source=self.name, debate_id=f"{unit.unit_id}-d{i}", unit_id=unit.unit_id,
@@ -127,11 +132,23 @@ class FakeSource:
                           pdf_url=unit.pdf_url, scanned=False)
                   for j, t in enumerate(chunk.split("\n\n"))]
             out.append((d, ps))
+        if unit.unit_id in self.dup_ids:
+            first = out[0][1][0]
+            d = Debate(source=self.name, debate_id=f"{unit.unit_id}-dup", unit_id=unit.unit_id,
+                       heading="DUPLICATE", date=unit.date, chamber=unit.chamber, ordinal=len(out))
+            out.append((d, [Passage(source=self.name, passage_id=first.passage_id, debate_id=d.debate_id,
+                                    ordinal=0, text=first.text, page_start="S1", page_end="S1",
+                                    citation=first.citation, pdf_url=unit.pdf_url, scanned=False)]))
         return out
 
 
-def registry(**broken: tuple[str, ...]) -> Registry:
+def registry(*, split_broken: dict | None = None, dup_ids: dict | None = None,
+             **broken: tuple[str, ...]) -> Registry:
+    """Fake sources; per source name, granules whose parse (`broken`) or split (`split_broken`)
+    raises, or whose split repeats a passage_id (`dup_ids`)."""
     r = Registry()
     for name in YEARS:
-        r.register(FakeSource(name, broken=broken.get(name, ())))
+        r.register(FakeSource(name, broken=broken.get(name, ()),
+                              split_broken=(split_broken or {}).get(name, ()),
+                              dup_ids=(dup_ids or {}).get(name, ())))
     return r

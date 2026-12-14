@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from crecsearch.govinfo import GovInfo, GovInfoError, Response
+from crecsearch.govinfo import RETRY_AFTER_MAX, GovInfo, GovInfoError, Response, Stopped
 from tests.crecsearch.fakes import FakeClock, FakeTransport, ok, page
 
 
@@ -114,3 +114,53 @@ def test_next_page_without_offsetmark_raises():
     t = FakeTransport({"/published/2000-01-01/2000-12-31": [bad]})
     with pytest.raises(GovInfoError):
         list(GovInfo("k", transport=t).published("CRECB", date(2000, 1, 1), date(2000, 12, 31)))
+
+
+def test_retry_after_is_capped_at_300_seconds():
+    sleeps = []
+    t = FakeTransport({"/packages/X/summary": [Response(429, {"Retry-After": "86400"}, b""), ok({"a": 1})]})
+    assert GovInfo("k", transport=t, sleep=sleeps.append).summary("X") == {"a": 1}
+    assert RETRY_AFTER_MAX == 300 and max(sleeps) == 300
+
+
+def test_failure_after_retries_is_transient_client_error_is_not():
+    t = FakeTransport({"/packages/X/summary": [Response(500, {}, b"")] * 6})
+    with pytest.raises(GovInfoError) as e:
+        GovInfo("k", transport=t, sleep=lambda s: None).summary("X")
+    assert e.value.transient and e.value.status == 500
+
+    def down(url, params, headers=None):
+        raise ConnectionError("no route")
+    with pytest.raises(GovInfoError) as e:
+        GovInfo("k", transport=down, sleep=lambda s: None).summary("X")
+    assert e.value.transient and e.value.status == 0
+    with pytest.raises(GovInfoError) as e:
+        GovInfo("k", transport=FakeTransport({}), sleep=lambda s: None).summary("X")
+    assert not e.value.transient and e.value.status == 404
+
+
+def test_should_stop_interrupts_a_retry_wait():
+    c = FakeClock()
+    t = FakeTransport({"/packages/X/summary": [Response(503, {"Retry-After": "300"}, b"")] * 6})
+    g = GovInfo("k", transport=t, clock=c, sleep=c.sleep, should_stop=lambda: len(c.sleeps) >= 3)
+    with pytest.raises(Stopped):
+        g.summary("X")
+    assert len(t.calls) == 1            # stopped inside the first wait, not after it
+    assert sum(c.sleeps) <= 3           # the wait is taken in short steps, checked between
+
+
+def test_should_stop_interrupts_a_rate_limit_wait():
+    c = FakeClock()
+    t = FakeTransport({"/packages/X/summary": ok({})})
+    flag = [False]
+    g = GovInfo("k", transport=t, clock=c, sleep=c.sleep, should_stop=lambda: flag[0])
+    for _ in range(32):
+        g.summary("X")
+    flag[0] = True
+    with pytest.raises(Stopped):
+        g.summary("X")
+    assert len(t.calls) == 32 and c.sleeps == []
+
+
+def test_stopped_is_not_a_govinfo_error():
+    assert not issubclass(Stopped, GovInfoError)

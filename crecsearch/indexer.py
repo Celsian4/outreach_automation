@@ -10,7 +10,14 @@ Saved progress: every `batch_passages` passages or `batch_seconds` seconds the e
 flushes vector shards and only then marks the batch's units indexed in `progress.db`. A kill
 at any point loses at most that batch; the next run redoes it and skips units the Index already
 holds. A `home/PAUSE` file, the `stop` event or Ctrl+C stops both loops after the current unit
-and saves; a second Ctrl+C stops at once.
+and saves; a second Ctrl+C stops at once. Stopping never waits more than JOIN_TIMEOUT for the
+download thread (it is crash-safe), and the govinfo client's waits check for a stop.
+
+Failures: a unit failing MAX_ATTEMPTS times is marked failed and the run goes on; units failed
+in an earlier run are tried again after this run's fresh work. When govinfo looks unreachable
+(OUTAGE_AFTER requests in a row failing after all their retries) the download thread waits,
+longer each time up to 15 minutes, and charges no unit for it. A run that finishes with a
+listing or units failed ends "incomplete", with the reasons in its Status.
 """
 from __future__ import annotations
 
@@ -33,9 +40,10 @@ import numpy as np
 
 from crecsearch.config import Config
 from crecsearch.embed import quantize
+from crecsearch.govinfo import GovInfoError, Stopped
 from crecsearch.index import DB_NAME, Index
 from crecsearch.model import Debate, Passage, Unit
-from crecsearch.progress import Progress, Status
+from crecsearch.progress import MAX_ATTEMPTS, Progress, Status
 from crecsearch.sources import DEFAULT_REGISTRY, RawUnit, Registry, Source, UnitRef
 
 __all__ = ["run", "Status", "sigint_handler", "raw_paths", "PAUSE_NAME", "PROGRESS_NAME"]
@@ -48,7 +56,10 @@ TAKE = 64                # downloaded units read from progress.db at a time
 QUEUE_UNITS = 64         # bound of the in-memory queue when raw files aren't kept
 STATUS_EVERY = 5.0       # seconds between on_status calls while waiting
 WAIT = 0.2               # seconds the embed loop waits for downloads
-EMBED_FAIL_LIMIT = 25    # this many units in a row failing to embed stops the run
+EMBED_FAIL_LIMIT = 25    # this many embedding/storing failures in a row stop the run
+OUTAGE_AFTER = 5         # requests in a row failing after their retries: govinfo is down
+OUTAGE_WAITS = (30.0, 60.0, 120.0, 240.0, 480.0, 900.0)  # seconds between tries while down
+JOIN_TIMEOUT = 10.0      # seconds a stopping run waits for the download thread
 _replace = os.replace    # (a seam for the interruption tests)
 
 
@@ -121,6 +132,14 @@ def _message(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
+def _unreachable(exc: BaseException) -> bool:
+    """True if `exc` says govinfo is unreachable or refusing the key, not that the request is
+    at fault: a network error, 429 or 5xx after every retry, or 401/403."""
+    if isinstance(exc, GovInfoError):
+        return exc.transient or exc.status in (401, 403)
+    return isinstance(exc, (OSError, TimeoutError))
+
+
 @dataclass
 class _Item:
     source: str
@@ -162,14 +181,23 @@ class _Run:
         self.batch_seconds = cfg.int("batch_seconds")
         self.pause_path = home / PAUSE_NAME
         self.halt = threading.Event()            # the run is failing: download thread exits
-        self.ready = threading.Event()           # a unit was downloaded
-        self.download_done = threading.Event()
         self.download_error: BaseException | None = None
         self.embed_error: BaseException | None = None  # too many failures in a row
+        self.listing = True                      # False on the retry pass
+        self.failed_listings: dict[tuple[str, date, date], str] = {}
+        self.unreachable = 0                     # requests in a row govinfo didn't answer
+        self.outage_waits = 0                    # waits so far in the current outage
+        self.held: list[tuple[str, str, str]] = []  # failures not yet charged to their units
+        self.thread: threading.Thread | None = None
+        self._new_pass()
+        self.last_status = clock()
+
+    def _new_pass(self) -> None:
+        self.ready = threading.Event()           # a unit was downloaded
+        self.download_done = threading.Event()
         self.queue: queue.Queue = queue.Queue(maxsize=QUEUE_UNITS)
         self.queued: set[tuple[str, str]] = set()   # handed to the embed loop in memory
         self.claimed: set[tuple[str, str]] = set()  # taken by the embed loop, not yet marked
-        self.last_status = clock()
 
     # ---- shared ----------------------------------------------------------------------
     def stopping(self) -> bool:
@@ -180,29 +208,35 @@ class _Run:
     def _halted(self) -> bool:
         return self.halt.is_set() or self.stopping()
 
-    def _status(self, state: str = "running") -> Status:
-        status = self.progress.status(state=state)
+    def _status(self, state: str = "running", reasons: Sequence[str] = ()) -> Status:
+        status = self.progress.status(state=state, reasons=reasons)
         if self.on_status is not None:
             self.on_status(status)
         self.last_status = self.clock()
         return status
 
-    def _reset_failed(self) -> None:
-        """Failed units in scope get a fresh set of attempts on every run."""
+    def _retry_failed(self, units) -> bool:
+        """Give units failed in an earlier run a fresh set of attempts (those this run can
+        take on: download-only takes back only those to download again, embed-only only
+        those with raw files). Returns True if any."""
         keys = []
-        for source, unit_id, package_id, _year in self.progress.failed(self.names, self.year_min,
-                                                                       self.year_max):
+        for source, unit_id, package_id, _year in units:
             js, htm = raw_paths(self.home, UnitRef(source, package_id, unit_id))
-            keys.append((source, unit_id, "downloaded" if js.is_file() and htm.is_file() else "listed"))
+            stage = "downloaded" if js.is_file() and htm.is_file() else "listed"
+            if (stage == "listed" and self.only == "embed") or (
+                    stage == "downloaded" and self.only == "download"):
+                continue
+            keys.append((source, unit_id, stage))
         if keys:
             self.progress.retry(keys)
+        return bool(keys)
 
     # ---- download thread -------------------------------------------------------------
     def download(self) -> None:
         try:
             for year in range(self.year_max, self.year_min - 1, -1):
                 names = [n for n in self.names if self.ranges[n][0] <= year <= self.ranges[n][1]]
-                for name in names:
+                for name in names if self.listing else ():
                     if self._halted():
                         return
                     self._list(name, year)
@@ -217,21 +251,69 @@ class _Run:
             self.download_done.set()
             self.ready.set()
 
+    # govinfo reachability: failures that may be govinfo's, not the request's, are held
+    # until govinfo answers something (then charged) or OUTAGE_AFTER come in a row (then
+    # dropped, and the thread waits before each further try)
+    def _answered(self) -> None:
+        self.unreachable = 0
+        self.outage_waits = 0
+        self._charge_held()
+
+    def _charge_held(self) -> None:
+        held, self.held = self.held, []
+        for source, unit_id, message in held:
+            self.progress.mark_failure(source, unit_id, message)
+
+    def _not_answered(self, source: str, exc: BaseException,
+                      unit: tuple[str, str] | None = None) -> None:
+        self.unreachable += 1
+        if self.unreachable < OUTAGE_AFTER:
+            if unit is not None:
+                self.held.append((*unit, _message(exc)))
+            return
+        if self.unreachable == OUTAGE_AFTER:
+            self.held = []  # the outage's, not the units'
+            self.progress.log_error(source, "govinfo unreachable",
+                                    f"{_message(exc)}; waiting and trying again")
+        wait = OUTAGE_WAITS[min(self.outage_waits, len(OUTAGE_WAITS) - 1)]
+        self.outage_waits += 1
+        self._outage_wait(wait)
+
+    def _outage_wait(self, seconds: float) -> None:
+        """Wait `seconds` (real time), returning early when the run stops."""
+        end = time.monotonic() + seconds
+        while not self._halted():
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, WAIT))
+
     def _list(self, name: str, year: int) -> None:
         first = max(self.start, date(year, 1, 1))
         last = min(self.end, date(year, 12, 31))
         if self.progress.is_listed(name, first, last):
             return
-        units = []
-        try:
-            for ref in self.srcs[name].list_units(self.client, first, last):
-                if self._halted():
-                    return  # not recorded as listed: listed again next time
-                units.append((ref.granule_id, ref.package_id, year))
-        except Exception as exc:
-            self.progress.log_error(name, f"listing {first}..{last}", _message(exc))
+        while not self._halted():  # (stopped: not recorded as listed, so listed again next time)
+            units = []
+            try:
+                for ref in self.srcs[name].list_units(self.client, first, last):
+                    if self._halted():
+                        return
+                    units.append((ref.granule_id, ref.package_id, year))
+            except Exception as exc:
+                if isinstance(exc, Stopped) or self._halted():
+                    return
+                if _unreachable(exc):
+                    self._not_answered(name, exc)
+                    continue  # list again (after a wait once govinfo counts as down)
+                self._answered()
+                self.progress.log_error(name, f"listing {first}..{last}", _message(exc))
+                self.failed_listings[(name, first, last)] = _message(exc)
+                return
+            self._answered()
+            self.progress.add_listed(name, first, last, units)
+            self.failed_listings.pop((name, first, last), None)
             return
-        self.progress.add_listed(name, first, last, units)
 
     def _download_year(self, names: list[str], year: int) -> None:
         if not names:
@@ -248,8 +330,15 @@ class _Run:
                     raw_paths(self.home, item.ref)
                     raw = self.srcs[source].fetch(self.client, item.ref)
                 except Exception as exc:
-                    self.progress.mark_failure(source, unit_id, _message(exc))
+                    if isinstance(exc, Stopped) or self._halted():
+                        return  # still "listed": downloaded next run
+                    if _unreachable(exc):
+                        self._not_answered(source, exc, item.key)
+                    else:
+                        self._answered()
+                        self.progress.mark_failure(source, unit_id, _message(exc))
                     continue
+                self._answered()
                 raw = RawUnit(item.ref, raw.summary, raw.html)
                 if self.keep_raw:
                     _write_raw(self.home, raw)  # disk errors are fatal, not the unit's fault
@@ -266,6 +355,7 @@ class _Run:
                             if self._halted():
                                 return  # still "listed": downloaded again next run
                     self.ready.set()
+            self._charge_held()  # a pass ended with no outage: those failures were the units'
 
     # ---- embed loop (the only code using the Index) -----------------------------------
     def embed(self) -> None:
@@ -345,25 +435,34 @@ class _Run:
         src = self.srcs[item.source]
         try:
             unit = src.parse(raw)
-            if self.index.has_unit(unit.source, unit.unit_id):
-                # stored before the last run stopped, not yet marked: mark it now
-                self.progress.mark_indexed([item.key], passages=0)
-                self.claimed.discard(item.key)
-                self.queued.discard(item.key)
-                return None
+        except Exception as exc:  # the unit's own data: not counted toward stopping the run
+            self._embed_failed(item, exc, buffer, fails, systematic=False)
+            return None
+        if self.index.has_unit(unit.source, unit.unit_id):  # (an Index error here is fatal)
+            # stored before the last run stopped, not yet marked: mark it now
+            self.progress.mark_indexed([item.key], passages=0)
+            self.claimed.discard(item.key)
+            self.queued.discard(item.key)
+            return None
+        try:
             debates = src.split(unit, raw, self.cfg)
-        except Exception as exc:
-            self._embed_failed(item, exc, buffer, fails)
+        except Exception as exc:  # likewise the unit's own
+            self._embed_failed(item, exc, buffer, fails, systematic=False)
             return None
         return _Prepared(item, unit, debates, [p.text for _, ps in debates for p in ps])
 
-    def _embed_failed(self, item: _Item, exc: BaseException, buffer: deque, fails: list) -> None:
+    def _embed_failed(self, item: _Item, exc: BaseException, buffer: deque, fails: list, *,
+                      systematic: bool = True) -> None:
+        """Charge the unit; embedder and Index failures also count toward EMBED_FAIL_LIMIT
+        (parse/split errors and duplicate ids are the unit's own and don't)."""
         self._fail(item, exc, buffer)
+        if not systematic:
+            return
         fails[0] += 1
         if fails[0] >= EMBED_FAIL_LIMIT and self.embed_error is None:
             # something systematic (model, settings), not one bad unit: save and stop
             self.embed_error = RuntimeError(
-                f"{fails[0]} attempts in a row could not be parsed, split, embedded or stored; "
+                f"{fails[0]} attempts in a row could not be embedded or stored; "
                 f"last: {item.source} {item.unit_id}: {_message(exc)}")
 
     def _embed_and_add(self, group: list[_Prepared], buffer: deque, fails: list) -> list[_Prepared]:
@@ -383,6 +482,8 @@ class _Run:
             n = len(p.texts)
             try:
                 self.index.add(p.unit, p.debates, q[i:i + n])
+            except sqlite3.IntegrityError as exc:  # a duplicate id in the unit; rolled back
+                self._embed_failed(p.item, exc, buffer, fails, systematic=False)
             except ValueError as exc:  # the unit's data was refused; nothing stored
                 self._embed_failed(p.item, exc, buffer, fails)
             else:
@@ -405,44 +506,71 @@ class _Run:
                     path.unlink(missing_ok=True)
 
     # ---- driver ----------------------------------------------------------------------
+    def _pass(self) -> None:
+        """Download and embed until there's nothing left (or the run stops or fails)."""
+        self._new_pass()
+        thread = None
+        if self.only != "embed":
+            thread = self.thread = threading.Thread(target=self.download, name="crecsearch-download",
+                                                    daemon=True)
+            thread.start()
+        else:
+            self.download_done.set()
+        if self.only != "download":
+            self.embed()
+            if self.embed_error is not None:
+                self.halt.set()  # don't download on while nothing can be embedded
+        else:
+            while thread.is_alive():
+                thread.join(WAIT)
+                self.stopping()  # (a PAUSE file)
+                if thread.is_alive() and self.clock() - self.last_status >= STATUS_EVERY:
+                    self._status()
+        if thread is not None:
+            thread.join(JOIN_TIMEOUT)  # it is crash-safe: a stop never waits on it longer
+        for error in (self.download_error, self.embed_error):
+            if error is not None:
+                raise error
+
+    def _finish(self) -> Status:
+        if self.stop.is_set():
+            return self._status("paused")
+        reasons = [f"{name} {first}..{last}: listing failed ({message}); listed again on the next run"
+                   for (name, first, last), message in self.failed_listings.items()]
+        failed = self.progress.failed(self.names, self.year_min, self.year_max)
+        if failed:
+            reasons.append(f"{len(failed)} unit(s) failed {MAX_ATTEMPTS} times (see errors); "
+                           f"tried again on the next run")
+        return self._status("incomplete" if reasons else "done", reasons)
+
     def go(self) -> Status:
         self.progress.set_started(time.time())
-        self._reset_failed()
-        thread = None
+        earlier = self.progress.failed(self.names, self.year_min, self.year_max)
         previous = None
         if threading.current_thread() is threading.main_thread():
             previous = signal.signal(signal.SIGINT, sigint_handler(self.stop))
+        hooked = hasattr(self.client, "should_stop")
+        if hooked:
+            old_should_stop = self.client.should_stop
+            self.client.should_stop = self._halted
         try:
-            if self.only != "embed":
-                thread = threading.Thread(target=self.download, name="crecsearch-download",
-                                          daemon=True)
-                thread.start()
-            else:
-                self.download_done.set()
-            if self.only != "download":
-                self.embed()
-                if self.embed_error is not None:
-                    self.halt.set()  # don't download on while nothing can be embedded
-            else:
-                while thread.is_alive():
-                    thread.join(STATUS_EVERY)
-                    if thread.is_alive():
-                        self._status()
-            if thread is not None:
-                thread.join()
-            for error in (self.download_error, self.embed_error):
-                if error is not None:
-                    raise error
-            return self._status("paused" if self.stop.is_set() else "done")
+            self._pass()
+            # units failed in an earlier run: tried again once this run's fresh work is done
+            if earlier and not self._halted() and self._retry_failed(earlier):
+                self.listing = False
+                self._pass()
+            return self._finish()
         except BaseException as exc:
             self.halt.set()
-            if thread is not None and not isinstance(exc, KeyboardInterrupt):
-                thread.join()
+            if self.thread is not None and not isinstance(exc, KeyboardInterrupt):
+                self.thread.join(JOIN_TIMEOUT)
             raise
         finally:
             if previous is not None:
                 signal.signal(signal.SIGINT, previous)
-            if thread is None or not thread.is_alive():
+            if self.thread is None or not self.thread.is_alive():
+                if hooked:
+                    self.client.should_stop = old_should_stop
                 self.progress.close()
 
 
@@ -467,7 +595,8 @@ def run(home: Path, client, embedder, *, sources: list[str], start: date, end: d
         only: str | None = None, registry: Registry | None = None,
         clock: Callable[[], float] = time.monotonic) -> Status:
     """Index `sources` for issues dated start..end into the index at `home`, resuming any
-    earlier run. Returns the final Status ("done", or "paused" when stopped on request)."""
+    earlier run. Returns the final Status: "done"; "paused" when stopped on request; or
+    "incomplete" when a listing or units failed (`Status.reasons`; the next run retries them)."""
     if only not in (None, "download", "embed"):
         raise ValueError(f'only must be "download" or "embed", not {only!r}')
     if start > end:

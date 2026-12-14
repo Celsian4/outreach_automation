@@ -47,7 +47,9 @@ class Status:
     over the last 10 minutes (or since the run started, if sooner). `errors` holds the most
     recent failures of units not yet indexed as (source, unit_id, message), newest first, one
     per unit (a listing failure names its date range in place of a unit). `state` is
-    "running", "paused" (stopped on request; resume by running again) or "done".
+    "running", "paused" (stopped on request; resume by running again), "done", or
+    "incomplete" (finished, but a listing failed or units failed; `reasons` says which, and
+    the next run tries them again).
     """
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     passages_done: int = 0
@@ -56,6 +58,7 @@ class Status:
     started: float | None = None
     errors: list[tuple[str, str, str]] = field(default_factory=list)
     state: str = "running"
+    reasons: list[str] = field(default_factory=list)
 
     @property
     def remaining(self) -> int:
@@ -240,7 +243,8 @@ class Progress:
             out.setdefault(f"{source} {decade}s", {s: 0 for s in STAGES})[stage] = n
         return out
 
-    def status(self, *, now: float | None = None, state: str = "running") -> Status:
+    def status(self, *, now: float | None = None, state: str = "running",
+               reasons: Sequence[str] = ()) -> Status:
         now = time.time() if now is None else now
         with self._lock:
             c = self.conn
@@ -266,4 +270,4 @@ class Progress:
         return Status(counts=self.counts(), passages_done=done,
                       passages_per_sec=passages / elapsed if elapsed > 0 else 0.0,
                       units_per_sec=units / elapsed if elapsed > 0 else 0.0,
-                      started=started, errors=errors, state=state)
+                      started=started, errors=errors, state=state, reasons=list(reasons))

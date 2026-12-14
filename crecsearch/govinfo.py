@@ -14,6 +14,8 @@ PAGE_SIZE = 1000
 # (window seconds, govinfo's requests per window)
 LIMITS = ((1.0, 40), (60.0, 1200), (3600.0, 36000))
 BACKOFF = (1, 2, 4, 8, 16)
+RETRY_AFTER_MAX = 300.0   # seconds; a longer Retry-After is waited only this long
+WAIT_STEP = 1.0           # with should_stop, waits are taken in steps this long
 
 
 @dataclass
@@ -28,11 +30,18 @@ Transport = Callable[..., Response]
 
 
 class GovInfoError(Exception):
-    """A request failed for good; `.status` is the HTTP status (0 for network errors)."""
+    """A request failed for good; `.status` is the HTTP status (0 for network errors).
+    `.transient` is True when it failed only after every retry (network error, 429, 5xx):
+    govinfo may be unreachable rather than the request at fault."""
 
-    def __init__(self, message: str, status: int = 0):
+    def __init__(self, message: str, status: int = 0, *, transient: bool = False):
         super().__init__(message)
         self.status = status
+        self.transient = transient
+
+
+class Stopped(Exception):
+    """`should_stop` returned True during a wait (not a GovInfoError: nothing failed)."""
 
 
 def _httpx_transport(url: str, params: dict, headers: dict | None = None) -> Response:
@@ -46,15 +55,35 @@ def _httpx_transport(url: str, params: dict, headers: dict | None = None) -> Res
 
 
 class GovInfo:
-    """govinfo client: key in the X-Api-Key header, sliding-window rate limits, retries."""
+    """govinfo client: key in the X-Api-Key header, sliding-window rate limits, retries.
+
+    `should_stop`, when set (the indexer sets it while it runs), is checked every WAIT_STEP
+    seconds of any wait (rate limit, back-off, Retry-After); when it returns True the call
+    raises Stopped, so a pause never waits out a long Retry-After."""
 
     def __init__(self, key: str, *, transport: Transport | None = None, rate_share: float = 0.8,
-                 clock=time.monotonic, sleep=time.sleep):
+                 clock=time.monotonic, sleep=time.sleep,
+                 should_stop: Callable[[], bool] | None = None):
         self._key = key
         self._transport = transport or _httpx_transport
         self._clock = clock
         self._sleep = sleep
+        self.should_stop = should_stop
         self._windows = [(w, max(1, int(cap * rate_share)), deque()) for w, cap in LIMITS]
+
+    def _wait(self, seconds: float) -> None:
+        stop = self.should_stop
+        if stop is None:
+            self._sleep(seconds)
+            return
+        while True:
+            if stop():
+                raise Stopped("stopped while waiting for govinfo")
+            if seconds <= 0:
+                return
+            step = min(seconds, WAIT_STEP)
+            self._sleep(step)
+            seconds -= step
 
     # -- rate limiting ------------------------------------------------
     def _throttle(self) -> None:
@@ -70,7 +99,7 @@ class GovInfo:
                 for _, _, stamps in self._windows:
                     stamps.append(now)
                 return
-            self._sleep(wait)
+            self._wait(wait)
 
     # -- requests -----------------------------------------------------
     def _get(self, url: str, params: dict | None = None) -> bytes:
@@ -91,8 +120,9 @@ class GovInfo:
                 retry_after = _retry_after(r.headers)
             if attempt == len(BACKOFF):
                 break
-            self._sleep(retry_after if retry_after is not None else BACKOFF[attempt])
-        raise GovInfoError(f"{err} for {url} after {len(BACKOFF)} retries", last_status)
+            self._wait(retry_after if retry_after is not None else BACKOFF[attempt])
+        raise GovInfoError(f"{err} for {url} after {len(BACKOFF)} retries", last_status,
+                           transient=True)
 
     def _json(self, url: str, params: dict | None = None) -> dict:
         return json.loads(self._get(url, params))
@@ -133,7 +163,7 @@ def _retry_after(headers: dict) -> float | None:
     for k, v in headers.items():
         if k.lower() == "retry-after":
             try:
-                return max(0.0, float(v))
+                return min(RETRY_AFTER_MAX, max(0.0, float(v)))
             except (TypeError, ValueError):
                 return None
     return None

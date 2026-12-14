@@ -4,6 +4,7 @@ import random
 import signal
 import sqlite3
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 
 from crecsearch import index as index_mod
 from crecsearch import indexer
+from crecsearch.govinfo import GovInfo, Response
 from crecsearch.index import Index
 from crecsearch.indexer import Status, run
 from crecsearch.progress import Progress
@@ -34,18 +36,21 @@ def configure(home: Path, **settings) -> None:
 
 def build(home: Path, crash_after: int | None = None, *, monkeypatch=None, transport=None,
           registry=None, stop=None, only=None, on_status=None, clock=None, batch_passages=7,
-          sources=SOURCES) -> Status | None:
+          sources=SOURCES, client=None, embedder=None, end=None, count_only=False):
     """One run over the corpus. With crash_after, a Crash is raised at that numbered call into
     the transport, Index.add, shard saves and commits, raw-file renames and progress marks
-    (counted before and after each call); returns None when it crashed."""
+    (counted before and after each call); returns None when it crashed. With count_only, the
+    same calls are counted and the count returned (no crash)."""
     configure(home, batch_passages=batch_passages)
     t = transport if transport is not None else corpus.transport()
-    kw = dict(sources=sources, start=corpus.START, end=corpus.END, stop=stop or threading.Event(),
-              registry=registry or corpus.registry(), on_status=on_status, only=only)
+    kw = dict(sources=sources, start=corpus.START, end=end or corpus.END,
+              stop=stop or threading.Event(), registry=registry or corpus.registry(),
+              on_status=on_status, only=only)
     if clock is not None:
         kw["clock"] = clock
-    if crash_after is None:
-        return run(home, corpus.client(t), FakeEmbedder(8), **kw)
+    emb = embedder if embedder is not None else FakeEmbedder(8)
+    if crash_after is None and not count_only:
+        return run(home, client if client is not None else corpus.client(t), emb, **kw)
     lock = threading.Lock()
     count = [0]
 
@@ -71,9 +76,11 @@ def build(home: Path, crash_after: int | None = None, *, monkeypatch=None, trans
         m.setattr(Progress, "mark_indexed", wrap(Progress.mark_indexed))
         m.setattr(indexer, "_replace", wrap(indexer._replace))
         try:
-            run(home, corpus.client(wrap(t)), FakeEmbedder(8), **kw)
+            run(home, corpus.client(wrap(t)), emb, **kw)
         except Crash:
             return None
+    if count_only:
+        return count[0]
     raise AssertionError(f"no crash: the run made fewer than {crash_after} counted calls")
 
 
@@ -148,9 +155,14 @@ def test_uninterrupted_build_indexes_the_whole_corpus(full):
 
 def test_interrupt_anywhere_then_resume_equals_uninterrupted(tmp_path, full, monkeypatch):  # Review Focus 3
     _, want, _ = full
-    for seed in range(20):
+    # crash points span the whole run: the range is the fewest counted calls of a few full runs
+    # (how often shards are saved varies a little with how downloads and embedding interleave)
+    total = min(build(tmp_path / f"count{i}", monkeypatch=monkeypatch, count_only=True) for i in range(3))
+    assert total > 200
+    points = [random.Random(seed).randint(1, total) for seed in range(18)] + [total - 1, total]
+    for seed, point in enumerate(points):
         home = tmp_path / f"b{seed}"
-        assert build(home, crash_after=random.Random(seed).randint(1, 200), monkeypatch=monkeypatch) is None
+        assert build(home, crash_after=point, monkeypatch=monkeypatch) is None
         build(home)  # resume
         assert snapshot(home) == want, f"seed {seed}"
         assert stages(home) == {"indexed": N_UNITS}
@@ -347,7 +359,8 @@ def test_failed_unit_retried_then_marked_failed_run_continues(tmp_path, full):
     assert rows[bad_dl][:2] == ("failed", 3) and "404" in rows[bad_dl][2]
     assert rows[bad_parse][:2] == ("failed", 3) and "cannot parse" in rows[bad_parse][2]
     assert stages(home) == {"indexed": N_UNITS - 2, "failed": 2}
-    assert status.state == "done"
+    assert status.state == "incomplete"
+    assert any("2 unit" in r for r in status.reasons)
     assert status.counts["FAKEA 2020s"]["failed"] == 1
     assert {(s, u) for s, u, _ in status.errors} == {("FAKEA", bad_dl), ("FAKEB", bad_parse)}
     # the next run gives failed units a fresh chance; fixed now, they index
@@ -458,15 +471,248 @@ def test_current_year_is_listed_again(tmp_path):
         p.close()
 
 
-def test_many_failures_in_a_row_stop_the_run_after_saving(tmp_path, monkeypatch):
+class BreakingEmbedder(FakeEmbedder):
+    """Embeds the first `good` calls, then fails every call (the model broke)."""
+
+    def __init__(self, good: int):
+        super().__init__(8)
+        self.good = good
+
+    def documents(self, texts):
+        if len(self.calls) >= self.good:
+            self.calls.append(list(texts))
+            raise RuntimeError("model broke")
+        return super().documents(texts)
+
+
+def test_embedder_failing_in_a_row_stops_the_run_after_saving(tmp_path, monkeypatch):
     home = tmp_path / "h"
     monkeypatch.setattr(indexer, "EMBED_FAIL_LIMIT", 4)
-    good = {g for s, p, g, y in corpus.all_units() if y == 2021}
-    broken = {s: tuple(g for s2, p, g, y in corpus.all_units() if s2 == s and g not in good)
-              for s in corpus.YEARS}
+    monkeypatch.setattr(indexer, "EMBED_GROUP", 1)  # one unit per embedding call
     with pytest.raises(RuntimeError, match="in a row"):
-        build(home, registry=corpus.registry(**broken), batch_passages=100000)
-    # the 2021 units embedded before the failures began were saved, not left for next time
+        build(home, embedder=BreakingEmbedder(3), batch_passages=100000)
+    # the units embedded before the failures began were saved, not left for next time
     with Index(home) as ix:
         assert ix.conn.execute("SELECT count(*) FROM pending_vectors").fetchone()[0] == 0
-    assert stages(home)["indexed"] == len(good)
+    assert stages(home)["indexed"] == 3
+
+
+def _units_in_order() -> list[tuple[str, str]]:
+    """(source, unit_id) in the order the indexer takes them: newest year, then source, package, unit."""
+    return [(s, g) for s, p, g, y in sorted(corpus.all_units(), key=lambda u: (-u[3], u[0], u[1], u[2]))]
+
+
+def _failed(home: Path) -> dict[str, tuple[int, str]]:
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        return {u: (a, e) for u, a, e in conn.execute(
+            "SELECT unit_id, attempts, last_error FROM units WHERE stage='failed'")}
+    finally:
+        conn.close()
+
+
+def test_duplicate_passage_id_fails_the_unit_and_the_run_continues(tmp_path):
+    home = tmp_path / "h"
+    dup = "FAKEA-2020-01-g1"
+    status = build(home, registry=corpus.registry(dup_ids={"FAKEA": (dup,)}))
+    failed = _failed(home)
+    assert set(failed) == {dup}
+    assert failed[dup][0] == 3 and "UNIQUE" in failed[dup][1]
+    assert stages(home) == {"indexed": N_UNITS - 1, "failed": 1}
+    with Index(home) as ix:
+        assert not ix.has_unit("FAKEA", dup)
+        assert ix.conn.execute("SELECT count(*) FROM pending_vectors").fetchone()[0] == 0
+    assert status.state == "incomplete"
+
+
+def test_a_cluster_of_bad_units_does_not_stop_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "GRANULES", 10)  # 80 units
+    order = _units_in_order()
+    bad = order[:30]  # 30 adjacent units: all of 2021, the first year indexed
+    assert {u.split("-")[1] for _, u in bad} == {"2021"}
+    reg = corpus.registry(split_broken={s: tuple(u for s2, u in bad if s2 == s) for s in corpus.YEARS})
+    home = tmp_path / "h"
+    status = build(home, registry=reg)
+    assert status.state == "incomplete"
+    assert stages(home) == {"indexed": len(order) - 30, "failed": 30}
+    assert all(a == 3 for a, _ in _failed(home).values())
+    # the next run retries them (after any fresh work) and doesn't stop early either
+    status = build(home, registry=reg)
+    assert status.state == "incomplete"
+    assert stages(home) == {"indexed": len(order) - 30, "failed": 30}
+
+
+def test_failed_units_are_retried_after_fresh_work(tmp_path, full, monkeypatch):
+    home = tmp_path / "h"
+    bad = tuple(g for s, p, g, y in corpus.all_units() if s == "FAKEA" and y == 2020)
+    status = build(home, registry=corpus.registry(split_broken={"FAKEA": bad}), end=date(2020, 12, 31))
+    assert status.state == "incomplete" and set(_failed(home)) == set(bad)
+    added = []
+    real_add = Index.add
+
+    def add(self, unit, dps, vecs):
+        added.append(unit.unit_id)
+        real_add(self, unit, dps, vecs)
+    monkeypatch.setattr(Index, "add", add)
+    status = build(home)  # fixed now; 2021 is new work
+    fresh = [g for s, p, g, y in corpus.all_units() if y == 2021]
+    assert sorted(added[:len(fresh)]) == sorted(fresh)
+    assert sorted(added[len(fresh):]) == sorted(bad)
+    assert status.state == "done"
+    assert snapshot(home) == full[1]
+
+
+# ---- govinfo unreachable ------------------------------------------------------------------
+class Outage:
+    """A transport whose calls numbered first..first+n-1 (from 1) fail with a network error."""
+
+    def __init__(self, inner, first: int, n: int):
+        self.inner, self.first, self.n = inner, first, n
+        self.count = 0
+        self.lock = threading.Lock()
+
+    def __call__(self, url, params, headers=None):
+        with self.lock:
+            self.count += 1
+            down = self.first <= self.count < self.first + self.n
+        if down:
+            raise ConnectionError("network is down")
+        return self.inner(url, params, headers)
+
+
+def _record_waits(monkeypatch, waits=(0.001, 0.002, 0.004)):
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", waits)
+    seen = []
+    real = indexer._Run._outage_wait
+
+    def spy(self, seconds):
+        seen.append(seconds)
+        return real(self, seconds)
+    monkeypatch.setattr(indexer._Run, "_outage_wait", spy)
+    return seen
+
+
+def _max_attempts(home: Path) -> int:
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        return conn.execute("SELECT max(attempts) FROM units").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _logged(home: Path, what: str) -> list[str]:
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        return [m for (m,) in conn.execute("SELECT message FROM errors WHERE unit_id=?", (what,))]
+    finally:
+        conn.close()
+
+
+def test_outage_while_downloading_waits_without_failing_units(tmp_path, full, monkeypatch):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    # call 20 is among the 2021 downloads; 90 calls is 15 unit attempts of 6 tries each
+    status = build(home, transport=Outage(corpus.transport(), 20, 90))
+    assert status.state == "done"
+    assert stages(home) == {"indexed": N_UNITS}
+    assert _max_attempts(home) == 0          # no unit was charged for the outage
+    assert len(waits) >= 5 and waits[:3] == [0.001, 0.002, 0.004] and max(waits) == 0.004
+    assert _logged(home, "govinfo unreachable")
+    assert snapshot(home) == full[1]
+
+
+def test_outage_while_listing_waits_then_lists(tmp_path, full, monkeypatch):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    status = build(home, transport=Outage(corpus.transport(), 1, 60))  # from the first listing call
+    assert waits and status.state == "done"
+    assert stages(home) == {"indexed": N_UNITS} and _max_attempts(home) == 0
+    assert snapshot(home) == full[1]
+
+
+def test_one_unit_answering_500_is_failed_not_an_outage(tmp_path, monkeypatch):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    bad = "FAKEA-2020-02-g2"
+    t = corpus.transport()
+    t.routes[f"/content/{bad}.htm"] = Response(500, {}, b"")
+    status = build(home, transport=t)
+    assert set(_failed(home)) == {bad} and _failed(home)[bad][0] == 3
+    assert stages(home) == {"indexed": N_UNITS - 1, "failed": 1}
+    assert waits == [] and not _logged(home, "govinfo unreachable")
+    assert status.state == "incomplete"
+
+
+def test_stop_during_an_outage_wait_returns_promptly(tmp_path, full, monkeypatch):
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", (600.0,))
+    home = tmp_path / "h"
+    stop = threading.Event()
+    threading.Timer(0.5, stop.set).start()
+    began = time.monotonic()
+    status = build(home, transport=Outage(corpus.transport(), 20, 10 ** 9), stop=stop)
+    assert time.monotonic() - began < 5
+    assert status.state == "paused" and "failed" not in stages(home) and _max_attempts(home) == 0
+    build(home)
+    assert snapshot(home) == full[1]
+
+
+def test_listing_refused_makes_the_run_incomplete(tmp_path, full):
+    home = tmp_path / "h"
+    t = corpus.transport()
+    del t.routes["/published/2020-01-01/2020-12-31"]  # answers 404
+    status = build(home, transport=t)
+    assert status.state == "incomplete"
+    assert any("FAKEA" in r and "2020-01-01..2020-12-31" in r and "listing" in r for r in status.reasons)
+    assert any("FAKEB" in r and "2020" in r for r in status.reasons)
+    assert "FAKEB 2020s" in status.counts  # 2021 indexed
+    assert stages(home) == {"indexed": N_UNITS - 6}  # 2020: 4 FAKEA + 2 FAKEB never listed
+    status = build(home)
+    assert status.state == "done" and status.reasons == []
+    assert snapshot(home) == full[1]
+
+
+# ---- pausing never hangs ------------------------------------------------------------------
+def test_stop_during_a_long_retry_after_returns_promptly_and_resumes(tmp_path, full):
+    home = tmp_path / "h"
+    stop = threading.Event()
+    inner = corpus.transport()
+    target = "/content/FAKEA-2021-01-g1.htm"
+
+    def slow(url, params, headers=None):
+        if url.endswith(target):
+            threading.Timer(0.3, stop.set).start()
+            return Response(429, {"Retry-After": "3600"}, b"")
+        return inner(url, params, headers)
+    began = time.monotonic()
+    status = build(home, client=GovInfo("k", transport=slow), stop=stop)  # real clock and sleep
+    assert time.monotonic() - began < 5
+    assert status.state == "paused"
+    assert "failed" not in stages(home) and _max_attempts(home) == 0
+    build(home)  # the next run resumes the unit
+    assert stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]
+
+
+def test_graceful_stop_does_not_wait_for_a_stuck_download(tmp_path, full, monkeypatch):
+    monkeypatch.setattr(indexer, "JOIN_TIMEOUT", 0.5)
+    home = tmp_path / "h"
+    stop = threading.Event()
+    release = threading.Event()
+    inner = corpus.transport()
+
+    def stuck(url, params, headers=None):
+        if url.endswith("/content/FAKEA-2021-01-g2.htm"):
+            stop.set()
+            release.wait(30)  # a request that hangs (no Retry-After to interrupt)
+        return inner(url, params, headers)
+    began = time.monotonic()
+    status = build(home, client=GovInfo("k", transport=stuck), stop=stop)
+    assert time.monotonic() - began < 5
+    assert status.state == "paused"
+    release.set()
+    for t in threading.enumerate():
+        if t.name == "crecsearch-download":
+            t.join(10)
+    build(home)
+    assert stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]
