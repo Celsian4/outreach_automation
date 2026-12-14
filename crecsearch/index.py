@@ -1,0 +1,594 @@
+"""The Record index: SQLite (+ FTS5) for units, debates and passages, int8 vector shards on disk.
+
+Layout under `home`: `record.db` and `vectors/<source>/<year>.npy` with `<year>.ids.npy`
+(the passages' SQLite rowids, row for row). The `shards` table is the truth for how many
+shard rows are committed: `add` keeps new vectors in `pending_vectors` (same transaction as
+the passages), `flush_shards` writes each touched shard to a temporary file, renames it into
+place and only then commits the new row count. A shard row with an odd `gen` is being
+rewritten without deleted rows; opening the index writable finishes any interrupted rewrite,
+truncates shards that ran ahead of the database and drops leftover temporary files.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+import time
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Iterable, Iterator, Sequence
+
+import numpy as np
+
+from crecsearch.config import DEFAULTS, Config
+from crecsearch.model import Debate, Passage, Unit
+
+DB_NAME = "record.db"
+OLD_AFTER_SECONDS = 600
+_READ_TRIES = 5
+_CHUNK = 500
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS units(
+    id INTEGER PRIMARY KEY, source TEXT NOT NULL, unit_id TEXT NOT NULL, package_id TEXT NOT NULL,
+    date TEXT NOT NULL, year INTEGER NOT NULL, congress INTEGER NOT NULL, session INTEGER NOT NULL,
+    chamber TEXT NOT NULL, edition TEXT NOT NULL, volume INTEGER NOT NULL, title TEXT NOT NULL,
+    pdf_url TEXT NOT NULL, details_url TEXT NOT NULL, scanned INTEGER NOT NULL,
+    page_first TEXT, page_last TEXT, UNIQUE(source, unit_id));
+CREATE INDEX IF NOT EXISTS units_source_year ON units(source, year);
+CREATE TABLE IF NOT EXISTS debates(
+    id INTEGER PRIMARY KEY, unit INTEGER NOT NULL, source TEXT NOT NULL,
+    debate_id TEXT NOT NULL UNIQUE, unit_id TEXT NOT NULL, heading TEXT NOT NULL,
+    date TEXT NOT NULL, chamber TEXT NOT NULL, ordinal INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS debates_unit ON debates(unit);
+CREATE TABLE IF NOT EXISTS passages(
+    id INTEGER PRIMARY KEY, unit INTEGER NOT NULL, debate INTEGER NOT NULL, source TEXT NOT NULL,
+    passage_id TEXT NOT NULL UNIQUE, debate_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    text TEXT NOT NULL, page_start TEXT NOT NULL, page_end TEXT NOT NULL, citation TEXT NOT NULL,
+    pdf_url TEXT NOT NULL, scanned INTEGER NOT NULL,
+    year INTEGER NOT NULL, chamber TEXT NOT NULL, edition TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS passages_unit ON passages(unit);
+CREATE INDEX IF NOT EXISTS passages_debate ON passages(debate, ordinal);
+CREATE INDEX IF NOT EXISTS passages_source_year ON passages(source, year);
+CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
+    text, content='passages', content_rowid='id',
+    tokenize='porter unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS passages_ai AFTER INSERT ON passages BEGIN
+    INSERT INTO passages_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS passages_ad AFTER DELETE ON passages BEGIN
+    INSERT INTO passages_fts(passages_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TABLE IF NOT EXISTS pending_vectors(
+    passage INTEGER PRIMARY KEY, source TEXT NOT NULL, year INTEGER NOT NULL, vec BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS shards(
+    source TEXT NOT NULL, year INTEGER NOT NULL, rows INTEGER NOT NULL,
+    gen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source, year));
+"""
+
+_UNIT_COLS = ("source, unit_id, package_id, date, congress, session, chamber, edition, volume, "
+              "title, pdf_url, details_url, scanned, page_first, page_last")
+_DEBATE_COLS = "source, debate_id, unit_id, heading, date, chamber, ordinal"
+_PASSAGE_COLS = ("source, passage_id, debate_id, ordinal, text, page_start, page_end, citation, "
+                 "pdf_url, scanned")
+
+
+class IndexMissing(Exception):
+    """A read-only index was asked for where none has been built or synced yet."""
+
+
+class ReadOnlyIndex(Exception):
+    """A write was attempted on an index opened read-only."""
+
+
+@dataclass(frozen=True)
+class IndexFilters:
+    """Restrictions on keyword search; None means no restriction."""
+    year_from: int | None = None
+    year_to: int | None = None
+    chambers: frozenset[str] | set[str] | None = None
+    sources: frozenset[str] | set[str] | None = None
+
+
+def _atomic_save(path: Path, arr: np.ndarray) -> None:
+    """Write `arr` as .npy to `<path>.tmp`, fsync, then rename over `path`."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as fh:
+        np.save(fh, arr)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(path: Path) -> None:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _unit(row) -> Unit:
+    (source, unit_id, package_id, day, congress, session, chamber, edition, volume, title,
+     pdf_url, details_url, scanned, first, last) = row
+    return Unit(source=source, unit_id=unit_id, package_id=package_id, date=date.fromisoformat(day),
+                congress=congress, session=session, chamber=chamber, edition=edition,
+                volume=volume, title=title, pdf_url=pdf_url, details_url=details_url,
+                scanned=bool(scanned), pages=None if first is None else (first, last))
+
+
+def _debate(row) -> Debate:
+    source, debate_id, unit_id, heading, day, chamber, ordinal = row
+    return Debate(source=source, debate_id=debate_id, unit_id=unit_id, heading=heading,
+                  date=date.fromisoformat(day), chamber=chamber, ordinal=ordinal)
+
+
+def _passage(row) -> Passage:
+    source, passage_id, debate_id, ordinal, text, start, end, citation, pdf_url, scanned = row
+    return Passage(source=source, passage_id=passage_id, debate_id=debate_id, ordinal=ordinal,
+                   text=text, page_start=start, page_end=end, citation=citation,
+                   pdf_url=pdf_url, scanned=bool(scanned))
+
+
+def _match_expression(terms: Iterable[str]) -> str:
+    """Plain words to an FTS5 expression: each word a quoted string, OR-joined."""
+    seen: dict[str, None] = {}
+    for term in terms:
+        term = term.strip()
+        if term:
+            seen.setdefault(term, None)
+    return " OR ".join('"' + t.replace('"', '""') + '"' for t in seen)
+
+
+def _check_name(source: str) -> None:
+    if not source or "/" in source or "\\" in source or source in (".", "..") or "\0" in source:
+        raise ValueError(f"source name not usable as a folder name: {source!r}")
+
+
+def swap_in(new_dir: Path, current: Path) -> Path | None:
+    """Make `new_dir` the current index: `current` → `current.old-<ts>`, `new_dir` → `current`.
+
+    Returns the moved-aside old index (None if there was none). Open readers keep reading it;
+    `remove_old` deletes it once it is 10 minutes old (the nightly job calls it).
+    """
+    new_dir, current = Path(new_dir), Path(current)
+    if not (new_dir / DB_NAME).is_file():
+        raise FileNotFoundError(f"no Record index in {new_dir}")
+    old = None
+    if current.exists():
+        ts = int(time.time())
+        while (current.parent / f"{current.name}.old-{ts}").exists():
+            ts += 1
+        old = current.parent / f"{current.name}.old-{ts}"
+        os.rename(current, old)
+    try:
+        os.rename(new_dir, current)
+    except OSError:
+        if old is not None:
+            os.rename(old, current)
+        raise
+    return old
+
+
+def remove_old(current: Path, *, min_age: int = OLD_AFTER_SECONDS, now: float | None = None) -> list[Path]:
+    """Delete `current.old-<ts>` folders older than `min_age` seconds; returns those removed."""
+    current = Path(current)
+    now = time.time() if now is None else now
+    removed = []
+    for path in sorted(current.parent.glob(f"{current.name}.old-*")):
+        try:
+            ts = int(path.name.rsplit("-", 1)[1])
+        except ValueError:
+            continue
+        if now - ts >= min_age:
+            shutil.rmtree(path)
+            removed.append(path)
+    return removed
+
+
+class Index:
+    def __init__(self, home: Path, *, readonly: bool = False):
+        self.home = Path(home)
+        self.readonly = readonly
+        db = self.home / DB_NAME
+        self.config: Config | None = None
+        if readonly:
+            if not db.is_file():
+                raise IndexMissing(f"no Record index at {self.home}")
+            self.conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True,
+                                        isolation_level=None, check_same_thread=False, timeout=30)
+            if not self._has_table("passages"):
+                self.conn.close()
+                raise IndexMissing(f"no Record index at {self.home}")
+        else:
+            self.home.mkdir(parents=True, exist_ok=True)
+            (self.home / "vectors").mkdir(exist_ok=True)
+            self.conn = sqlite3.connect(db, isolation_level=None, check_same_thread=False,
+                                        timeout=30)
+            self.conn.executescript(_SCHEMA)
+            self.config = Config(self.conn)
+            self._recover()
+        # Shards are read relative to this directory handle, so a reader opened before
+        # `swap_in` keeps reading the index it opened.
+        self._dir_fd = os.open(self.home, os.O_RDONLY)
+
+    # ---- lifecycle -------------------------------------------------------------------
+    def close(self) -> None:
+        self.conn.close()
+        if self._dir_fd is not None:
+            os.close(self._dir_fd)
+            self._dir_fd = None
+
+    def __enter__(self) -> "Index":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def setting(self, name: str) -> str:
+        """An index-build setting, read without writing (works read-only, without `meta`)."""
+        default = DEFAULTS[name]
+        try:
+            row = self.conn.execute("SELECT value FROM meta WHERE name=?", (name,)).fetchone()
+        except sqlite3.OperationalError:
+            return default
+        return default if row is None else row[0]
+
+    # ---- writing ---------------------------------------------------------------------
+    def has_unit(self, source: str, unit_id: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM units WHERE source=? AND unit_id=?",
+                                 (source, unit_id)).fetchone() is not None
+
+    def add(self, unit: Unit, debates_passages: Sequence[tuple[Debate, Sequence[Passage]]],
+            vectors: np.ndarray) -> None:
+        """Store one unit, its debates and passages and their (pending) vectors in one transaction."""
+        self._writable()
+        _check_name(unit.source)
+        n = sum(len(ps) for _, ps in debates_passages)
+        if not isinstance(vectors, np.ndarray) or vectors.dtype != np.int8 or vectors.ndim != 2:
+            raise ValueError("vectors must be a 2-D int8 array")
+        if vectors.shape[0] != n:
+            raise ValueError(f"{vectors.shape[0]} vectors for {n} passages")
+        width = self._width()
+        if width is not None and vectors.shape[1] != width:
+            raise ValueError(f"vectors have {vectors.shape[1]} dims; the index holds {width}")
+        for d, ps in debates_passages:
+            if d.unit_id != unit.unit_id or any(p.debate_id != d.debate_id for p in ps):
+                raise ValueError(f"debate {d.debate_id} does not belong to unit {unit.unit_id}")
+        if self.has_unit(unit.source, unit.unit_id):
+            raise ValueError(f"unit already indexed: {unit.source} {unit.unit_id}")
+        year = unit.date.year
+        first, last = unit.pages if unit.pages else (None, None)
+        c = self.conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            unit_row = c.execute(
+                f"INSERT INTO units({_UNIT_COLS}, year) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (unit.source, unit.unit_id, unit.package_id, unit.date.isoformat(), unit.congress,
+                 unit.session, unit.chamber, unit.edition, unit.volume, unit.title, unit.pdf_url,
+                 unit.details_url, int(unit.scanned), first, last, year)).lastrowid
+            i = 0
+            for d, ps in debates_passages:
+                debate_row = c.execute(
+                    f"INSERT INTO debates(unit, {_DEBATE_COLS}) VALUES (?,?,?,?,?,?,?,?)",
+                    (unit_row, d.source, d.debate_id, d.unit_id, d.heading, d.date.isoformat(),
+                     d.chamber, d.ordinal)).lastrowid
+                for p in ps:
+                    pid = c.execute(
+                        f"INSERT INTO passages(unit, debate, {_PASSAGE_COLS}, year, chamber, edition)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (unit_row, debate_row, p.source, p.passage_id, p.debate_id, p.ordinal,
+                         p.text, p.page_start, p.page_end, p.citation, p.pdf_url, int(p.scanned),
+                         year, d.chamber, unit.edition)).lastrowid
+                    c.execute("INSERT INTO pending_vectors(passage, source, year, vec) VALUES (?,?,?,?)",
+                              (pid, p.source, year, vectors[i].tobytes()))
+                    i += 1
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+    def flush_shards(self) -> int:
+        """Append pending vectors to their shards; returns how many vectors were written."""
+        self._writable()
+        groups = self.conn.execute(
+            "SELECT source, year FROM pending_vectors GROUP BY source, year ORDER BY source, year"
+        ).fetchall()
+        written = 0
+        for source, year in groups:
+            rows, _gen = self._shard_row(source, year) or (0, 0)
+            mat_path, ids_path = self._paths(source, year)
+            pend = self.conn.execute(
+                "SELECT passage, vec FROM pending_vectors WHERE source=? AND year=? ORDER BY passage",
+                (source, year)).fetchall()
+            new_ids = np.array([r[0] for r in pend], dtype=np.int64)
+            new_mat = np.frombuffer(b"".join(r[1] for r in pend), dtype=np.int8)
+            new_mat = new_mat.reshape(len(pend), -1)
+            if rows:
+                old_mat = np.load(mat_path)[:rows]
+                old_ids = np.load(ids_path)[:rows]
+                if old_mat.shape[1] != new_mat.shape[1]:
+                    raise ValueError(f"shard {source}/{year} has {old_mat.shape[1]} dims, "
+                                     f"pending vectors have {new_mat.shape[1]}")
+                new_mat = np.concatenate([old_mat, new_mat])
+                new_ids = np.concatenate([old_ids, new_ids])
+            mat_path.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_save(mat_path, new_mat)
+            _atomic_save(ids_path, new_ids)
+            self._commit_shard(source, year, len(new_ids))
+            written += len(pend)
+        return written
+
+    def _commit_shard(self, source: str, year: int, rows: int) -> None:
+        c = self.conn
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("INSERT INTO shards(source, year, rows, gen) VALUES (?,?,?,0) "
+                      "ON CONFLICT(source, year) DO UPDATE SET rows=excluded.rows",
+                      (source, year, rows))
+            c.execute("DELETE FROM pending_vectors WHERE source=? AND year=?", (source, year))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+    def remove_source(self, name: str, years: tuple[int, int] | None = None) -> int:
+        """Delete a source's units, debates, passages, keyword rows and vectors; returns passages removed."""
+        if years is None:
+            return self._delete_units("source=?", (name,))
+        return self._delete_units("source=? AND year BETWEEN ? AND ?", (name, years[0], years[1]))
+
+    def replace_daily_with_bound(self, year: int) -> int:
+        """Drop the daily edition for `year` (the bound edition replaces it) unless kept by setting."""
+        self._writable()
+        if self.setting("keep_daily_where_bound") == "1":
+            return 0
+        return self._delete_units("edition='daily' AND year=?", (year,))
+
+    def _delete_units(self, where: str, params: tuple) -> int:
+        self._writable()
+        c = self.conn
+        units = f"SELECT id FROM units WHERE {where}"
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            touched = c.execute(f"SELECT DISTINCT source, year FROM passages WHERE unit IN ({units})",
+                                params).fetchall()
+            c.execute(f"DELETE FROM pending_vectors WHERE passage IN "
+                      f"(SELECT id FROM passages WHERE unit IN ({units}))", params)
+            removed = c.execute(f"DELETE FROM passages WHERE unit IN ({units})", params).rowcount
+            c.execute(f"DELETE FROM debates WHERE unit IN ({units})", params)
+            c.execute(f"DELETE FROM units WHERE {where}", params)
+            rewrite = []
+            for source, year in touched:
+                shard = self._shard_row(source, year)
+                if shard is None:
+                    continue
+                rows, gen = shard
+                ids = np.load(self._paths(source, year)[1])[:rows]
+                alive = self._alive(source, year)
+                keep = int(np.isin(ids, alive).sum())
+                if keep != rows:
+                    # odd gen: being rewritten; readers retry, a crash is finished on open
+                    c.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
+                              (keep, gen + 1, source, year))
+                    rewrite.append((source, year))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        for source, year in rewrite:
+            self._rewrite(source, year)
+        return removed
+
+    def _alive(self, source: str, year: int) -> np.ndarray:
+        """Rowids that belong in the committed shard: stored passages not still pending."""
+        rows = self.conn.execute(
+            "SELECT id FROM passages WHERE source=? AND year=? "
+            "AND id NOT IN (SELECT passage FROM pending_vectors)", (source, year)).fetchall()
+        return np.array([r[0] for r in rows], dtype=np.int64)
+
+    def _rewrite(self, source: str, year: int) -> None:
+        """Rewrite a shard without the rows whose passages are gone, then mark it done."""
+        mat_path, ids_path = self._paths(source, year)
+        ids = np.load(ids_path) if ids_path.exists() else np.zeros(0, dtype=np.int64)
+        mask = np.isin(ids, self._alive(source, year))
+        mat = np.load(mat_path) if mat_path.exists() else None
+        if mat is not None and len(mat) == len(ids):
+            mat = mat[mask]
+        elif mat is None or len(mat) != int(mask.sum()):
+            # the vector file was replaced and the ids file not: mat is already filtered
+            raise RuntimeError(f"shard {source}/{year} is damaged: {mat_path} and {ids_path} "
+                               "do not match; remove the source for that year and re-index it")
+        ids = ids[mask]
+        if len(ids) == 0:
+            self.conn.execute("DELETE FROM shards WHERE source=? AND year=?", (source, year))
+            mat_path.unlink(missing_ok=True)
+            ids_path.unlink(missing_ok=True)
+            return
+        _atomic_save(mat_path, mat)
+        _atomic_save(ids_path, ids)
+        self.conn.execute("UPDATE shards SET rows=?, gen=gen+1 WHERE source=? AND year=?",
+                          (len(ids), source, year))
+
+    def _recover(self) -> None:
+        """Bring shard files in line with the database after an interrupted run."""
+        vdir = self.home / "vectors"
+        for tmp in vdir.rglob("*.tmp"):
+            tmp.unlink()
+        known = set()
+        for source, year, rows, gen in self.conn.execute(
+                "SELECT source, year, rows, gen FROM shards").fetchall():
+            mat_path, ids_path = self._paths(source, year)
+            known.update((mat_path, ids_path))
+            if gen % 2:
+                self._rewrite(source, year)
+                continue
+            if not (mat_path.exists() and ids_path.exists()):
+                raise RuntimeError(f"shard {source}/{year} is missing its files")
+            for path in (mat_path, ids_path):
+                arr = np.load(path, mmap_mode="r")
+                if len(arr) < rows:
+                    raise RuntimeError(f"{path} holds {len(arr)} rows; the index expects {rows}")
+                if len(arr) > rows:
+                    _atomic_save(path, np.array(arr[:rows]))
+                del arr
+        for path in vdir.rglob("*.npy"):
+            if path not in known:
+                path.unlink()  # a shard written but never committed
+
+    # ---- reading ---------------------------------------------------------------------
+    def coverage(self) -> dict[str, dict[int, int]]:
+        """Passages stored, per source and year."""
+        out: dict[str, dict[int, int]] = {}
+        for source, year, n in self.conn.execute(
+                "SELECT source, year, count(*) FROM passages GROUP BY source, year ORDER BY source, year"):
+            out.setdefault(source, {})[year] = n
+        return out
+
+    def vectors(self, sources: Iterable[str] | None = None, year_from: int | None = None,
+                year_to: int | None = None) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        """(int8 vectors, int64 passage rowids) per committed shard, memory-mapped."""
+        sql, params = "SELECT source, year FROM shards WHERE 1", []
+        if sources is not None:
+            sources = list(sources)
+            sql += f" AND source IN ({','.join('?' * len(sources))})"
+            params += sources
+        if year_from is not None:
+            sql += " AND year >= ?"
+            params.append(year_from)
+        if year_to is not None:
+            sql += " AND year <= ?"
+            params.append(year_to)
+        for source, year in self.conn.execute(sql + " ORDER BY source, year", params).fetchall():
+            got = self._read_shard(source, year)
+            if got is not None:
+                yield got
+
+    def _read_shard(self, source: str, year: int) -> tuple[np.ndarray, np.ndarray] | None:
+        mat = ids = None
+        for _ in range(_READ_TRIES):
+            before = self._shard_row(source, year)
+            if before is None:
+                return None
+            mat = self._open_npy(f"vectors/{source}/{year}.npy")
+            ids = self._open_npy(f"vectors/{source}/{year}.ids.npy")
+            after = self._shard_row(source, year)
+            if after is None:
+                return None
+            if mat is not None and ids is not None and before == after and before[1] % 2 == 0:
+                n = min(before[0], len(mat), len(ids))
+                return mat[:n], ids[:n]
+            time.sleep(0.01)  # a rewrite is under way; it takes a moment
+        if mat is not None and ids is not None and len(mat) == len(ids):
+            return mat, ids  # one consistent generation; rows already deleted just won't resolve
+        return None
+
+    def _open_npy(self, rel: str) -> np.ndarray | None:
+        try:
+            fd = os.open(rel, os.O_RDONLY, dir_fd=self._dir_fd)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd, "rb") as fh:
+            version = np.lib.format.read_magic(fh)
+            if version == (1, 0):
+                shape, fortran, dtype = np.lib.format.read_array_header_1_0(fh)
+            else:
+                shape, fortran, dtype = np.lib.format.read_array_header_2_0(fh)
+            if shape[0] == 0:
+                return np.zeros(shape, dtype=dtype)
+            return np.memmap(fh, dtype=dtype, mode="r", offset=fh.tell(), shape=shape,
+                             order="F" if fortran else "C")
+
+    def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int) -> list[tuple[int, float]]:
+        """Keyword search: (passage rowid, BM25 score, higher is better), best first."""
+        expr = _match_expression(query_terms)
+        if not expr or limit <= 0:
+            return []
+        filters = filters or IndexFilters()
+        sql = ("SELECT p.id, bm25(passages_fts) AS score FROM passages_fts "
+               "JOIN passages p ON p.id = passages_fts.rowid WHERE passages_fts MATCH ?")
+        params: list = [expr]
+        if filters.year_from is not None:
+            sql += " AND p.year >= ?"
+            params.append(filters.year_from)
+        if filters.year_to is not None:
+            sql += " AND p.year <= ?"
+            params.append(filters.year_to)
+        for col, values in (("chamber", filters.chambers), ("source", filters.sources)):
+            if values is not None:
+                values = sorted(values)
+                sql += f" AND p.{col} IN ({','.join('?' * len(values))})"
+                params += values
+        sql += " ORDER BY score LIMIT ?"
+        params.append(limit)
+        return [(rowid, -float(score)) for rowid, score in self.conn.execute(sql, params)]
+
+    def passages(self, ids: Iterable[int]) -> list[Passage]:
+        """Passages by rowid, in the order given; unknown rowids are skipped."""
+        ids = [int(i) for i in ids]
+        found: dict[int, Passage] = {}
+        for start in range(0, len(ids), _CHUNK):
+            chunk = ids[start:start + _CHUNK]
+            for row in self.conn.execute(
+                    f"SELECT id, {_PASSAGE_COLS} FROM passages WHERE id IN ({','.join('?' * len(chunk))})",
+                    chunk):
+                found[row[0]] = _passage(row[1:])
+        return [found[i] for i in ids if i in found]
+
+    def passage_rowids(self, debate_id: str) -> list[int]:
+        """Rowids of a debate's passages, in order."""
+        return [r[0] for r in self.conn.execute(
+            "SELECT id FROM passages WHERE debate_id=? ORDER BY ordinal", (debate_id,))]
+
+    def debate(self, debate_id: str) -> tuple[Debate, Unit, list[Passage]]:
+        row = self.conn.execute(
+            f"SELECT d.id, {', '.join('d.' + c.strip() for c in _DEBATE_COLS.split(','))}, "
+            f"{', '.join('u.' + c.strip() for c in _UNIT_COLS.split(','))} "
+            "FROM debates d JOIN units u ON u.id = d.unit WHERE d.debate_id=?", (debate_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no debate {debate_id!r}")
+        d = _debate(row[1:8])
+        u = _unit(row[8:])
+        ps = [_passage(r) for r in self.conn.execute(
+            f"SELECT {_PASSAGE_COLS} FROM passages WHERE debate=? ORDER BY ordinal", (row[0],))]
+        return d, u, ps
+
+    # ---- helpers ---------------------------------------------------------------------
+    def _writable(self) -> None:
+        if self.readonly:
+            raise ReadOnlyIndex(f"the index at {self.home} is open read-only")
+
+    def _has_table(self, name: str) -> bool:
+        try:
+            return self.conn.execute("SELECT 1 FROM sqlite_master WHERE name=?",
+                                     (name,)).fetchone() is not None
+        except sqlite3.DatabaseError:
+            return False
+
+    def _paths(self, source: str, year: int) -> tuple[Path, Path]:
+        base = self.home / "vectors" / source
+        return base / f"{year}.npy", base / f"{year}.ids.npy"
+
+    def _shard_row(self, source: str, year: int) -> tuple[int, int] | None:
+        row = self.conn.execute("SELECT rows, gen FROM shards WHERE source=? AND year=?",
+                                (source, year)).fetchone()
+        return None if row is None else (row[0], row[1])
+
+    def _width(self) -> int | None:
+        row = self.conn.execute("SELECT length(vec) FROM pending_vectors LIMIT 1").fetchone()
+        if row is not None:
+            return row[0]
+        row = self.conn.execute("SELECT source, year FROM shards LIMIT 1").fetchone()
+        if row is not None:
+            return int(np.load(self._paths(*row)[0], mmap_mode="r").shape[1])
+        return None
+
+    swap_in = staticmethod(swap_in)
+    remove_old = staticmethod(remove_old)
