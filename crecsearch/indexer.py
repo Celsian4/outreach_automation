@@ -14,10 +14,13 @@ and saves; a second Ctrl+C stops at once. Stopping never waits more than JOIN_TI
 download thread (it is crash-safe), and the govinfo client's waits check for a stop.
 
 Failures: a unit failing MAX_ATTEMPTS times is marked failed and the run goes on; units failed
-in an earlier run are tried again after this run's fresh work. When govinfo looks unreachable
-(OUTAGE_AFTER requests in a row failing after all their retries) the download thread waits,
-longer each time up to 15 minutes, and charges no unit for it. A run that finishes with a
-listing or units failed ends "incomplete", with the reasons in its Status.
+in an earlier run are tried again after this run's fresh work. A request failing in a way
+that may be govinfo's (network error, 429/5xx after every retry, 401/403) is not charged until
+a different request shows whether govinfo answers: if it does, the failure was the request's
+own and is charged (a listing gets MAX_ATTEMPTS tries too); if not, govinfo is down, nothing is
+charged, and the download thread waits, longer each time up to 15 minutes, probing between
+waits. A run that finishes with a listing or units failed ends "incomplete", with the reasons
+in its Status.
 """
 from __future__ import annotations
 
@@ -57,7 +60,7 @@ QUEUE_UNITS = 64         # bound of the in-memory queue when raw files aren't ke
 STATUS_EVERY = 5.0       # seconds between on_status calls while waiting
 WAIT = 0.2               # seconds the embed loop waits for downloads
 EMBED_FAIL_LIMIT = 25    # this many embedding/storing failures in a row stop the run
-OUTAGE_AFTER = 5         # requests in a row failing after their retries: govinfo is down
+OUTAGE_AFTER = 5         # units in a row failing as if govinfo were down: probe it now
 OUTAGE_WAITS = (30.0, 60.0, 120.0, 240.0, 480.0, 900.0)  # seconds between tries while down
 JOIN_TIMEOUT = 10.0      # seconds a stopping run waits for the download thread
 _replace = os.replace    # (a seam for the interruption tests)
@@ -185,9 +188,9 @@ class _Run:
         self.embed_error: BaseException | None = None  # too many failures in a row
         self.listing = True                      # False on the retry pass
         self.failed_listings: dict[tuple[str, date, date], str] = {}
-        self.unreachable = 0                     # requests in a row govinfo didn't answer
         self.outage_waits = 0                    # waits so far in the current outage
         self.held: list[tuple[str, str, str]] = []  # failures not yet charged to their units
+        self.good: Callable[[], object] | None = None  # repeats the last request govinfo answered
         self.thread: threading.Thread | None = None
         self._new_pass()
         self.last_status = clock()
@@ -251,33 +254,59 @@ class _Run:
             self.download_done.set()
             self.ready.set()
 
-    # govinfo reachability: failures that may be govinfo's, not the request's, are held
-    # until govinfo answers something (then charged) or OUTAGE_AFTER come in a row (then
-    # dropped, and the thread waits before each further try)
-    def _answered(self) -> None:
-        self.unreachable = 0
+    # govinfo reachability. A unit failure that may be govinfo's is held, not charged, until
+    # govinfo is seen to answer a different request (then it is charged: the failure was the
+    # unit's) or not (an outage: dropped, and the thread waits). That is settled by the next
+    # unit that answers, or by a probe when OUTAGE_AFTER are held, when a pass over a year ends
+    # with some held, and after each listing failure, so the same requests are never retried
+    # on and on without either charging them or waiting.
+    def _answered(self, good: Callable[[], object] | None = None) -> None:
+        if good is not None:
+            self.good = good
         self.outage_waits = 0
-        self._charge_held()
-
-    def _charge_held(self) -> None:
         held, self.held = self.held, []
         for source, unit_id, message in held:
             self.progress.mark_failure(source, unit_id, message)
 
-    def _not_answered(self, source: str, exc: BaseException,
-                      unit: tuple[str, str] | None = None) -> None:
-        self.unreachable += 1
-        if self.unreachable < OUTAGE_AFTER:
-            if unit is not None:
-                self.held.append((*unit, _message(exc)))
-            return
-        if self.unreachable == OUTAGE_AFTER:
-            self.held = []  # the outage's, not the units'
-            self.progress.log_error(source, "govinfo unreachable",
-                                    f"{_message(exc)}; waiting and trying again")
-        wait = OUTAGE_WAITS[min(self.outage_waits, len(OUTAGE_WAITS) - 1)]
-        self.outage_waits += 1
-        self._outage_wait(wait)
+    def _probe(self, source: str) -> bool:
+        """True if govinfo answers a request other than the failing ones: the last request it
+        answered in this run, else (or if that fails) a one-day listing. An answer is a success
+        or an error of the request's own (404, say). False if neither answers or the run stops."""
+        src = self.srcs[source]
+        day = self.end
+        probes = [p for p in (self.good, lambda: next(iter(src.list_units(self.client, day, day)), None))
+                  if p is not None]
+        for probe in probes:
+            if self._halted():
+                return False
+            try:
+                probe()
+            except Exception as exc:
+                if isinstance(exc, Stopped) or self._halted():
+                    return False
+                if _unreachable(exc):
+                    continue
+            return True
+        return False
+
+    def _settle(self, source: str, failure: str) -> bool:
+        """Settle the held failures (and the caller's `failure`). Govinfo answers a probe: they
+        are charged and True is returned. It doesn't: an outage; they are dropped, the error
+        logged, and this waits (OUTAGE_WAITS, probing after each) until govinfo answers or the
+        run stops, then returns False (nothing charged; the requests are tried again)."""
+        if self._probe(source):
+            self._answered()
+            return True
+        self.held = []  # the outage's, not the units'
+        self.progress.log_error(source, "govinfo unreachable", f"{failure}; waiting and trying again")
+        while not self._halted():
+            wait = OUTAGE_WAITS[min(self.outage_waits, len(OUTAGE_WAITS) - 1)]
+            self.outage_waits += 1
+            self._outage_wait(wait)
+            if not self._halted() and self._probe(source):
+                self._answered()
+                break
+        return False
 
     def _outage_wait(self, seconds: float) -> None:
         """Wait `seconds` (real time), returning early when the run stops."""
@@ -293,10 +322,12 @@ class _Run:
         last = min(self.end, date(year, 12, 31))
         if self.progress.is_listed(name, first, last):
             return
+        src = self.srcs[name]
+        tries = 0
         while not self._halted():  # (stopped: not recorded as listed, so listed again next time)
             units = []
             try:
-                for ref in self.srcs[name].list_units(self.client, first, last):
+                for ref in src.list_units(self.client, first, last):
                     if self._halted():
                         return
                     units.append((ref.granule_id, ref.package_id, year))
@@ -304,13 +335,17 @@ class _Run:
                 if isinstance(exc, Stopped) or self._halted():
                     return
                 if _unreachable(exc):
-                    self._not_answered(name, exc)
-                    continue  # list again (after a wait once govinfo counts as down)
-                self._answered()
+                    if not self._settle(name, _message(exc)):
+                        continue  # govinfo was down: list again, uncharged
+                    tries += 1
+                    if tries < MAX_ATTEMPTS:
+                        continue  # govinfo answers others: this listing's own failure
+                else:
+                    self._answered()
                 self.progress.log_error(name, f"listing {first}..{last}", _message(exc))
                 self.failed_listings[(name, first, last)] = _message(exc)
                 return
-            self._answered()
+            self._answered(lambda: next(iter(src.list_units(self.client, first, last)), None))
             self.progress.add_listed(name, first, last, units)
             self.failed_listings.pop((name, first, last), None)
             return
@@ -333,12 +368,14 @@ class _Run:
                     if isinstance(exc, Stopped) or self._halted():
                         return  # still "listed": downloaded next run
                     if _unreachable(exc):
-                        self._not_answered(source, exc, item.key)
+                        self.held.append((source, unit_id, _message(exc)))
+                        if len(self.held) >= OUTAGE_AFTER:
+                            self._settle(source, _message(exc))
                     else:
                         self._answered()
                         self.progress.mark_failure(source, unit_id, _message(exc))
                     continue
-                self._answered()
+                self._answered(lambda src=self.srcs[source], ref=item.ref: src.fetch(self.client, ref))
                 raw = RawUnit(item.ref, raw.summary, raw.html)
                 if self.keep_raw:
                     _write_raw(self.home, raw)  # disk errors are fatal, not the unit's fault
@@ -355,7 +392,8 @@ class _Run:
                             if self._halted():
                                 return  # still "listed": downloaded again next run
                     self.ready.set()
-            self._charge_held()  # a pass ended with no outage: those failures were the units'
+            if self.held and not self._halted():  # settle before trying them again
+                self._settle(self.held[-1][0], self.held[-1][2])
 
     # ---- embed loop (the only code using the Index) -----------------------------------
     def embed(self) -> None:

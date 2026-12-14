@@ -643,6 +643,68 @@ def test_one_unit_answering_500_is_failed_not_an_outage(tmp_path, monkeypatch):
     assert status.state == "incomplete"
 
 
+def _guard(seconds: float = 15.0) -> tuple[threading.Event, threading.Timer]:
+    """A stop event set after `seconds`: a run that never ends comes back "paused" instead of hanging."""
+    stop = threading.Event()
+    timer = threading.Timer(seconds, stop.set)
+    timer.daemon = True
+    timer.start()
+    return stop, timer
+
+
+def test_two_units_answering_500_at_the_end_of_a_year_fail_and_the_run_moves_on(tmp_path, monkeypatch):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    bad = ("FAKEB-2021-01-g1", "FAKEB-2021-01-g2")  # the last two units of 2021, the first year
+    assert [u for _, u in _units_in_order() if "2021" in u][-2:] == list(bad)
+    t = corpus.transport()
+    for g in bad:
+        t.routes[f"/content/{g}.htm"] = Response(500, {}, b"")
+    stop, timer = _guard()
+    status = build(home, transport=t, stop=stop)
+    timer.cancel()
+    assert status.state == "incomplete"
+    assert set(_failed(home)) == set(bad) and all(a == 3 for a, _ in _failed(home).values())
+    assert stages(home) == {"indexed": N_UNITS - 2, "failed": 2}  # 2020 and 2019 indexed
+    assert waits == [] and not _logged(home, "govinfo unreachable")
+    for g in bad:  # 3 attempts of 6 tries; the probes asked for something else
+        assert len([c for c in t.calls if c[0].endswith(f"/content/{g}.htm")]) == 18
+
+
+def test_listing_answering_503_for_good_is_skipped_and_the_run_moves_on(tmp_path, full, monkeypatch):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    route = "/published/2020-01-01/2020-12-31"  # FAKEA's and FAKEB's 2020 listings
+    t = corpus.transport()
+    good = t.routes[route]
+    t.routes[route] = Response(503, {}, b"")
+    stop, timer = _guard()
+    status = build(home, transport=t, stop=stop)
+    timer.cancel()
+    assert status.state == "incomplete"
+    assert any("FAKEA" in r and "2020-01-01..2020-12-31" in r and "listing" in r for r in status.reasons)
+    assert any("FAKEB" in r and "2020-01-01..2020-12-31" in r for r in status.reasons)
+    assert stages(home) == {"indexed": N_UNITS - 6}  # 2021 and 2019 indexed; 2020 never listed
+    for name in SOURCES:  # MAX_ATTEMPTS listings of 6 tries each
+        assert len([c for c in t.calls if c[0].endswith(route) and c[1]["collection"] == name]) == 18
+    assert waits == [] and not _logged(home, "govinfo unreachable")
+    t.routes[route] = good
+    status = build(home, transport=t)
+    assert status.state == "done"
+    assert snapshot(home) == full[1]
+
+
+def test_outage_at_the_end_of_a_year_charges_nothing(tmp_path, full, monkeypatch):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    # calls 1-5 list 2021, 6-17 fetch its six units: the outage starts at its last two
+    status = build(home, transport=Outage(corpus.transport(), 14, 36))
+    assert waits and status.state == "done"
+    assert stages(home) == {"indexed": N_UNITS} and _max_attempts(home) == 0
+    assert _logged(home, "govinfo unreachable")
+    assert snapshot(home) == full[1]
+
+
 def test_stop_during_an_outage_wait_returns_promptly(tmp_path, full, monkeypatch):
     monkeypatch.setattr(indexer, "OUTAGE_WAITS", (600.0,))
     home = tmp_path / "h"
