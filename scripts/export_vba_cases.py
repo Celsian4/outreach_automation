@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import vba_cases  # noqa: E402
-from templatemerge import celltext, overrides  # noqa: E402
+from templatemerge import celltext, merge, overrides  # noqa: E402
 from templatemerge.model import normalise_name, resolve_path  # noqa: E402
 
 OUT = ROOT / "vba" / "tests" / "cases.txt"
@@ -99,11 +99,79 @@ def celltext_cases(c: Cases) -> None:
         c.add("cell_to_paragraphs", {"text": text}, lambda text=text: celltext.cell_to_paragraphs(text))
 
 
+SAMPLE_HTML = (ROOT / "tests" / "fixtures" / "outlook_sample.html").read_text(encoding="utf-8")
+
+FIELD_VALUES = {"firstname": "Jane", "company": "AT&T", "id": "A B&C/\u00e9\U0001F600~._-",
+                "co": "{Company} [Intro] <b>x</b>\r\nline2\nline3\rcr", "to": "j@x.com",
+                "jose": "Jos\u00e9 \u201cZo\u00eb\u201d \U0001F600"}
+
+FIELD_HTML = [
+    "<p>{Company}</p>", "<p>Hi {<span class=SpellE>FirstName</span>},</p>",
+    "<p>{First<span\nstyle='color:red'>Name</span>}</p>", "<p>{FirstName} at {Company}</p>",
+    "<p>{{x}}</p>", "<p>{{{FirstName}}}</p>",
+    "<style>p {margin:0} {Hidden}</style><!-- {AlsoHidden} --><p>{FirstName}</p>",
+    "<STYLE type=x>{a}</style ><p>{Co}</p><script>{b}</SCRIPT>", "<p><![if !supportLists]>1.<![endif]>{FirstName}</p>",
+    "<p>{<span>FirstName</span>} {firstname} {Co}</p>", "<p>{First Name} {<span>First</span>&nbsp;Name}</p>",
+    "<p>{ First Name }</p>", "<p>{First&nbsp;&nbsp;Name}{&nbsp;Co&nbsp;}</p>",
+    "<p>{First-Name} {{literal}} {FirstName} [\\Intro] [/ Intro] [/Intro] [Intro] {a}</p>",
+    "<style>p {margin:0}</style><p>ok</p>",
+    '<p><a href="https://x.com/?id={ID}&amp;n=%7bFirstName%7d" title="For {FirstName}">link</a></p>',
+    "<style>a[href^='{x}'] {color:red}</style><p>x</p>",
+    "<img src={ID} alt='{Jose}' data-x=\"%7BCo%7D\"><a HREF = '{Missing}'>m</a>",
+    "<a href=\"{ID}\" broken=\"{Co}>x</a>", "<!-- unclosed {Co} <p>{FirstName}</p>", "<p>a < b {Co} </p>",
+    "<p>{Jose} \U0001F600 {FirstName}</p>", "<p>{x</p><p>y}</p>", "{" + "a" * 45 + "}",
+    "<p>{Co}} {{Co} {Co\n}</p>", "<p>[ /Intro] [/Intro x] [/" + "b" * 41 + "] [\\]</p>",
+    "<!-->{Co}<p>x</p>", "<td 5x={Co} -y={ID} a.b={Co}>v</td>", "<p>{Missing} {Company}</p>", SAMPLE_HTML,
+]
+FIELD_TEXTS = [
+    "Proposal for {Company}", "{FIRSTNAME}", "{{x}} {FirstName}", "{{x}}", "{Missing}",
+    "Hi {First.Name}", "Hi {First Name} \u00a0{\u00a0Co\u00a0}", "{Jose} and {Co}", "", "{ }", "{}",
+]
+
+
+def visible_text_units(html: str) -> list:
+    """merge.visible_text with offsets in UTF-16 units, as VBA counts them."""
+    text, index = merge.visible_text(html)
+    starts, unit = [], 0
+    for ch in html:
+        starts.append(unit)
+        unit += 2 if ord(ch) > 0xFFFF else 1
+    offsets: list[str] = []
+    for ch, i in zip(text, index):
+        offsets.append(str(starts[i]))
+        if ord(ch) > 0xFFFF:
+            offsets.append(str(starts[i] + 1))
+    return [text, offsets]
+
+
+def merge_field_cases(c: Cases) -> None:
+    for html in FIELD_HTML:
+        c.add("visible_text", {"html": html}, lambda html=html: visible_text_units(html))
+        c.add("find_fields", {"text": html, "is_html": "1"},
+              lambda html=html: sorted(merge.find_fields(html, is_html=True)))
+        c.add("fill_fields", {"text": html, "values": FIELD_VALUES, "is_html": "1"},
+              lambda html=html: merge.fill_fields(html, FIELD_VALUES, is_html=True))
+        c.add("field_spellings", {"text": html, "is_html": "1"},
+              lambda html=html: merge.field_spellings(html, is_html=True))
+        c.add("suspicious_markers", {"text": html, "is_html": "1"},
+              lambda html=html: merge.suspicious_markers(html, is_html=True))
+    for text in FIELD_TEXTS:
+        c.add("find_fields", {"text": text, "is_html": "0"},
+              lambda text=text: sorted(merge.find_fields(text, is_html=False)))
+        c.add("fill_fields", {"text": text, "values": FIELD_VALUES, "is_html": "0"},
+              lambda text=text: merge.fill_fields(text, FIELD_VALUES, is_html=False))
+        c.add("field_spellings", {"text": text, "is_html": "0"},
+              lambda text=text: merge.field_spellings(text, is_html=False))
+        c.add("suspicious_markers", {"text": text, "is_html": "0"},
+              lambda text=text: merge.suspicious_markers(text, is_html=False))
+
+
 def build_cases() -> list[dict]:
     c = Cases()
     model_cases(c)
     override_cases(c)
     celltext_cases(c)
+    merge_field_cases(c)
     return c.items
 
 

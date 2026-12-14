@@ -129,10 +129,71 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         r = TM_CellText.CellToInlineHtml(a.Item("text"))
     Case "cell_to_paragraphs"
         Set r = TM_CellText.CellToParagraphs(a.Item("text"))
+    Case "visible_text"
+        Set r = VisibleTextResult(a.Item("html"))
+    Case "find_fields"
+        Set r = TM_Util.SortedList(TM_Merge.FindFields(a.Item("text"), Flag(a.Item("is_html"))).Keys())
+    Case "fill_fields"
+        Dim vals As TMMap
+        Set vals = a.Item("values")
+        r = TM_Merge.FillFields(a.Item("text"), vals, Flag(a.Item("is_html")))
+    Case "field_spellings"
+        Set r = TM_Merge.FieldSpellings(a.Item("text"), Flag(a.Item("is_html")))
+    Case "suspicious_markers"
+        Set r = TM_Merge.SuspiciousMarkers(a.Item("text"), Flag(a.Item("is_html")))
     Case Else
         mNotWired = True
     End Select
 End Sub
+
+' [visible text, [0-based html offsets]] like merge.visible_text.
+Private Function VisibleTextResult(ByVal html As String) As Collection
+    Dim idx() As Long, text As String, out As New Collection, offsets As New Collection, i As Long
+    text = TM_Merge.VisibleText(html, idx)
+    For i = 1 To Len(text)
+        offsets.Add CStr(idx(i) - 1)
+    Next i
+    out.Add text
+    out.Add offsets
+    Set VisibleTextResult = out
+End Function
+
+' ---------------------------------------------------------------- VBA-only tests
+
+Private Sub Check(ByVal name As String, ByVal ok As Boolean, ByVal detail As String, _
+                  ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    If ok Then
+        passed = passed + 1
+    Else
+        failed = failed + 1
+        failures = failures & "FAIL " & name & vbLf & "  " & Shown(detail) & vbLf
+    End If
+End Sub
+
+Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim secs As Double
+    secs = PerfFillFields()
+    Check "PerfFillFields", secs <= 2, "took " & Format$(secs, "0.00") & " s (limit 2 s)", passed, failed, failures
+End Sub
+
+' Review Focus 2: a ~200 KB Outlook-like body with 5 fields per block must fill quickly.
+Private Function PerfFillFields() As Double
+    Dim sb As New TMSb, i As Long, html As String, values As New TMMap, t As Double, out As String
+    For i = 1 To 600
+        sb.Add "<p class=MsoNormal><span style='font-family:""Calibri"",sans-serif'>Dear {<span class=SpellE>FirstName</span>}, "
+        sb.Add "thanks from {Company} &amp; team. Ref {ID} for {To} / {Co}.<o:p></o:p></span></p>" & vbCrLf
+    Next i
+    html = sb.Text
+    values.Add "firstname", "Jane"
+    values.Add "company", "AT&T"
+    values.Add "id", "42"
+    values.Add "to", "j@x.com"
+    values.Add "co", "X"
+    t = Timer
+    out = TM_Merge.FillFields(html, values, True)
+    PerfFillFields = Timer - t
+    If InStr(out, "{") > 0 Then PerfFillFields = 99
+End Function
 
 ' ---------------------------------------------------------------- runner
 
@@ -182,6 +243,7 @@ Public Function RunGolden(ByVal path As String) As String
             End If
         End If
     Loop
+    RunUnitTests passed, failed, failures
     Dim summary As String, i As Long
     summary = "Passed " & passed & " of " & (passed + failed) & "; failed " & failed & "; not wired " & unwired
     If unwiredFns.Count > 0 Then
