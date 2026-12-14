@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 PY="${1:-python3}"
 "$PY" scripts/export_vba_cases.py
 "$PY" -m pytest -q | tail -1
-out="$(python3 scripts/run_vba_lo.py vba --skip TMClassicOutlook.cls --skip TM_Main.bas --entry TM_Tests.RunGolden --arg "$PWD/vba/tests/cases.txt" 2>/dev/null)"
+out="$(python3 scripts/run_vba_lo.py vba vba/tests --skip TM_Main.bas --entry TM_Tests.RunGolden --arg "$PWD/vba/tests/cases.txt" 2>/dev/null)"
 printf '%s\n' "$out" | head -40
 first="$(printf '%s\n' "$out" | head -1)"
 case "$first" in

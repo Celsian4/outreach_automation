@@ -557,6 +557,161 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     Check "PerfApplyFont", secs <= 2, "took " & Format$(secs, "0.00") & " s (limit 2 s)", passed, failed, failures
     UnitStopButton passed, failed, failures
     UnitRunCheckReadsWorkbook passed, failed, failures
+    UnitOutlookAdapter passed, failed, failures
+End Sub
+
+' ---------------------------------------------------------------- Outlook adapter (tests/test_outlook.py)
+
+' FakeItem with the TEAM recipients and the given attachments ("name|cid|hidden|broken" each).
+Private Function ComItem(ParamArray atts() As Variant) As TMFakeComItem
+    Dim item As New TMFakeComItem, i As Long, parts As Variant
+    item.Recipients.AddExisting "Team Inbox", "/o=ExchangeLabs/cn=Recipients/cn=team", 2, "team@us.com", ""
+    item.Recipients.AddExisting "Bob Smith", "b@us.com", 2, "", ""
+    item.Recipients.AddExisting "Jane Doe", "/o=ExchangeLabs/cn=jane", 1, "", "jane@us.com"
+    For i = LBound(atts) To UBound(atts)
+        parts = Split(CStr(atts(i)), "|")
+        item.Attachments.AddExisting CStr(parts(0)), CStr(parts(1)), CStr(parts(2)), (CStr(parts(3)) = "1")
+    Next i
+    Set ComItem = item
+End Function
+
+Private Function ComItemAtts() As TMFakeComItem
+    Set ComItemAtts = ComItem("logo.png|img1||0", "old.pdf|||0", "other.png|unused||0")
+End Function
+
+Private Function ComAdapter(ByVal item As TMFakeComItem) As TMClassicOutlook
+    Dim app As New TMFakeComApp, ol As New TMClassicOutlook
+    Set app.NextItem = item
+    ol.InitForTests app
+    Set ComAdapter = ol
+End Function
+
+' make_plan: To replaced with j@x.com unless edits are given as "kind=mode:a,b;..." ("" = none).
+Private Function ComPlan(Optional ByVal edits As String = "to=replace:j@x.com") As TMRowPlan
+    Dim plan As New TMRowPlan, part As Variant, kv As Variant, ed As TMRecipientEdit, addr As Variant, ma As Variant
+    plan.Row = 2
+    plan.Template = "/t/t.oft"
+    plan.ToList.Add "j@x.com"
+    plan.Subject = "Hello Jane"
+    plan.Html = "<p>Hi Jane</p>"
+    plan.Attachments.Add "/t/a.pdf"
+    plan.FileName = "j"
+    If Len(edits) > 0 Then
+        For Each part In Split(edits, ";")
+            kv = Split(CStr(part), "=")
+            ma = Split(CStr(kv(1)), ":")
+            Set ed = New TMRecipientEdit
+            ed.Mode = CStr(ma(0))
+            If Len(CStr(ma(1))) > 0 Then
+                For Each addr In Split(CStr(ma(1)), ",")
+                    ed.Addresses.Add CStr(addr)
+                Next addr
+            End If
+            plan.RecipientEdits.Add CStr(kv(0)), ed
+        Next part
+    End If
+    Set ComPlan = plan
+End Function
+
+' "Name:type,..." of the item's recipients.
+Private Function ComRecipients(ByVal item As TMFakeComItem) As String
+    Dim r As TMFakeComRecipient, s As String
+    For Each r In item.Recipients.Items
+        If Len(s) > 0 Then s = s & ","
+        s = s & r.Name & ":" & r.RecipientType
+    Next r
+    ComRecipients = s
+End Function
+
+Private Function ComAttachmentNames(ByVal item As TMFakeComItem) As String
+    Dim a As TMFakeComAttachment, s As String
+    For Each a In item.Attachments.Items
+        If Len(s) > 0 Then s = s & ","
+        s = s & a.FileName
+    Next a
+    ComAttachmentNames = s
+End Function
+
+Private Sub UnitOutlookAdapter(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
+    Dim item As TMFakeComItem, removed As Collection, info As TMTemplateInfo, app As TMFakeComApp
+    Dim ol As TMClassicOutlook, e As String
+
+    Set item = ComItemAtts()
+    Set removed = ComAdapter(item).BuildEmail(ComPlan(), "/t/x.msg", "msg", True)
+    Check "OutlookBuildRemoves", TM_Util.JoinList(removed, ",") = "old.pdf,other.png" And _
+          ComAttachmentNames(item) = "logo.png", TM_Util.JoinList(removed, ",") & " / " & ComAttachmentNames(item), _
+          passed, failed, failures
+    Check "OutlookBuildRecipients", ComRecipients(item) = "Team Inbox:2,Bob Smith:2,j@x.com:1" And item.Recipients.Resolved, _
+          ComRecipients(item), passed, failed, failures
+    Check "OutlookBuildFields", item.Subject = "Hello Jane" And item.HTMLBody = "<p>Hi Jane</p>" And _
+          TM_Util.JoinList(item.Attachments.Added, ",") = "/t/a.pdf", item.Subject & " / " & item.HTMLBody, _
+          passed, failed, failures
+    Check "OutlookBuildSavesMsgAndDiscards", TM_Util.JoinList(item.Saved, ",") = "/t/x.msg|9" And _
+          TM_Util.JoinList(item.ClosedModes, ",") = "1" And item.OtherCalls = 0, _
+          TM_Util.JoinList(item.Saved, ",") & " closed " & TM_Util.JoinList(item.ClosedModes, ","), passed, failed, failures
+
+    Set item = ComItemAtts()
+    Set removed = ComAdapter(item).BuildEmail(ComPlan(), "/t/x.oft", "oft", False)
+    Check "OutlookKeepDeletesNothing", removed.Count = 0 And item.Attachments.Count = 3, ComAttachmentNames(item), _
+          passed, failed, failures
+    Check "OutlookOftUsesType2", TM_Util.JoinList(item.Saved, ",") = "/t/x.oft|2", TM_Util.JoinList(item.Saved, ","), _
+          passed, failed, failures
+
+    ' Review Focus 4: a failed save still closes (discards) the item and never saves, sends or shows it.
+    Set item = ComItem()
+    item.SaveError = "disk full"
+    On Error Resume Next
+    ComAdapter(item).BuildEmail ComPlan(), "/t/x.oft", "oft", False
+    e = Err.Description
+    On Error GoTo 0
+    Check "BuildClosesItemOnSaveFailure", e = "disk full" And TM_Util.JoinList(item.ClosedModes, ",") = "1" And _
+          item.Saved.Count = 0 And item.OtherCalls = 0, "error """ & e & """ closed " & _
+          TM_Util.JoinList(item.ClosedModes, ","), passed, failed, failures
+
+    Set item = ComItem("sig.png||1|0", "broken.pdf|||1")
+    Set removed = ComAdapter(item).BuildEmail(ComPlan(), "/t/x.oft", "oft", True)
+    Check "OutlookHiddenFlagCountsAsInline", TM_Util.JoinList(removed, ",") = "broken.pdf", TM_Util.JoinList(removed, ","), _
+          passed, failed, failures
+
+    Set item = ComItemAtts()
+    Set info = ComAdapter(item).ReadTemplate("/t/t.oft")
+    Check "OutlookReadTemplate", info.Path = "/t/t.oft" And TM_Util.JoinList(info.AttachmentNames, ",") = "old.pdf,other.png" _
+          And info.IsHtml And info.Subject = "S" And info.Html = item.HTMLBody, _
+          info.Path & " / " & TM_Util.JoinList(info.AttachmentNames, ","), passed, failed, failures
+    Check "OutlookReadTemplateRecipients", TM_Util.JoinList(info.ToList, ",") = "jane@us.com" And _
+          TM_Util.JoinList(info.CcList, ",") = "team@us.com,b@us.com" And info.BccList.Count = 0, _
+          TM_Util.JoinList(info.ToList, ",") & " / " & TM_Util.JoinList(info.CcList, ","), passed, failed, failures
+    Check "OutlookReadTemplateDiscards", TM_Util.JoinList(item.ClosedModes, ",") = "1" And item.Saved.Count = 0, _
+          TM_Util.JoinList(item.ClosedModes, ","), passed, failed, failures
+
+    Set item = ComItem()
+    item.BodyFormat = 3
+    Check "OutlookReadTemplateNonHtml", Not ComAdapter(item).ReadTemplate("/t/t.oft").IsHtml, "", passed, failed, failures
+
+    Set item = ComItem()
+    Set app = New TMFakeComApp
+    Set app.NextItem = item
+    app.CreateError = "not a template"
+    Set ol = New TMClassicOutlook
+    ol.InitForTests app
+    Set info = ol.ReadTemplate("/t/t.msg")
+    Check "OutlookFallsBackToOpenSharedItem", TM_Util.JoinList(app.SharedPaths, ",") = "/t/t.msg" And info.Subject = "S", _
+          TM_Util.JoinList(app.SharedPaths, ","), passed, failed, failures
+
+    Set item = ComItem()
+    ComAdapter(item).BuildEmail ComPlan(""), "/t/x.oft", "oft", False
+    Check "OutlookUntouchedLinesKeepEntries", ComRecipients(item) = "Team Inbox:2,Bob Smith:2,Jane Doe:1" And _
+          Not item.Recipients.Resolved, ComRecipients(item), passed, failed, failures
+
+    Set item = ComItem()
+    ComAdapter(item).BuildEmail ComPlan("cc=add:boss@us.com;to=replace:a@x.com,b@x.com;bcc=replace:"), "/t/x.oft", "oft", False
+    Check "OutlookAddAndReplaceRecipients", _
+          ComRecipients(item) = "Team Inbox:2,Bob Smith:2,boss@us.com:2,a@x.com:1,b@x.com:1", ComRecipients(item), _
+          passed, failed, failures
+
+    Set item = ComItem()
+    ComAdapter(item).BuildEmail ComPlan("cc=replace:"), "/t/x.oft", "oft", False
+    Check "OutlookCcNoneRemovesOnlyCc", ComRecipients(item) = "Jane Doe:1", ComRecipients(item), passed, failed, failures
 End Sub
 
 ' ---------------------------------------------------------------- Office-only checks

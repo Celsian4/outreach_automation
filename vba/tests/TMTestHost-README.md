@@ -14,24 +14,26 @@ The pure modules (everything except `TMClassicOutlook.cls`, `TM_Main.bas` and
 ```vb
 Option Explicit
 
-' Removes every TM* module, imports the current ones from ../ and runs the self-test.
+' Removes every TM* module, imports the current ones from ../ and ./ and runs the self-test.
 Public Sub LoadAndRun()
     Dim proj As Object, comp As Object, i As Long, folder As String, f As String, skip As String
-    Dim report As String, n As Integer
-    folder = ThisWorkbook.Path & "/../"
-    skip = "|TMClassicOutlook.cls|TM_Main.bas|TMForm.frm|"
+    Dim report As String, n As Integer, pass As Integer
+    skip = "|TM_Main.bas|TMForm.frm|"
     Set proj = ThisWorkbook.VBProject
     For i = proj.VBComponents.Count To 1 Step -1
         Set comp = proj.VBComponents(i)
         If Left$(comp.Name, 2) = "TM" Then proj.VBComponents.Remove comp
     Next i
-    f = Dir(folder & "*.*")
-    Do While f <> ""
-        If (Right$(f, 4) = ".bas" Or Right$(f, 4) = ".cls") And InStr(skip, "|" & f & "|") = 0 Then
-            proj.VBComponents.Import folder & f
-        End If
-        f = Dir()
-    Loop
+    For pass = 1 To 2
+        If pass = 1 Then folder = ThisWorkbook.Path & "/../" Else folder = ThisWorkbook.Path & "/"
+        f = Dir(folder & "*.*")
+        Do While f <> ""
+            If (Right$(f, 4) = ".bas" Or Right$(f, 4) = ".cls") And InStr(skip, "|" & f & "|") = 0 Then
+                proj.VBComponents.Import folder & f
+            End If
+            f = Dir()
+        Loop
+    Next pass
     report = Application.Run("TM_Tests.RunGolden", ThisWorkbook.Path & "/cases.txt")
     n = FreeFile
     Open ThisWorkbook.Path & "/results.txt" For Output As #n
