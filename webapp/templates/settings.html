@@ -14,7 +14,7 @@
   {% for f in fields %}
   <label>{{ f.label }}
     {% if f.number %}
-    <input name="{{ f.name }}" type="number" min="1" max="{{ f.max }}" step="1" value="{{ f.value }}" required>
+    <input name="{{ f.name }}" type="number" min="{{ f.min }}" max="{{ f.max }}" step="1" value="{{ f.value }}" required>
     {% else %}
     <input name="{{ f.name }}" value="{{ f.value }}">
     {% endif %}
@@ -22,4 +22,16 @@
   {% endfor %}
   <button type="submit">Save settings</button>
 </form>
+<h2>Record index (change with crecsearch config on the Mac)</h2>
+{% if index_settings is none %}
+<p class="muted">{{ not_indexed }}</p>
+{% else %}
+<table>
+  <tbody>
+  {% for name, value in index_settings %}
+  <tr><th>{{ name }}</th><td>{{ value }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% endblock %}

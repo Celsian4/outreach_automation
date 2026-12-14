@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ debate.heading }} - Record search{% endblock %}
+{% block content %}
+<p><a href="/record">Record search</a></p>
+<h1>{{ debate.heading }}</h1>
+<p class="muted">{{ helpers.chamber(debate.chamber) }}, {{ helpers.date(debate.date) }}
+  ({{ helpers.congress(unit.congress, unit.session) }}) - {{ debate.source }}
+  <a href="{{ unit.details_url }}" rel="noopener noreferrer">govinfo</a></p>
+{% if unit.scanned %}<p class="scanned">{{ scanned_label }}</p>{% endif %}
+{% for p, spans in passages %}
+<section class="card">
+  <blockquote>{{ helpers.marked(p.text, spans) }}</blockquote>
+  <p>{{ p.citation }} <a href="{{ p.pdf_url }}" rel="noopener noreferrer">PDF page</a></p>
+</section>
+{% endfor %}
+{% endblock %}
