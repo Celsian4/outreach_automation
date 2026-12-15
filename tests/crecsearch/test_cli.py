@@ -151,7 +151,7 @@ def test_sources_list_shows_each_real_sources_years(env, capsys):
     out = capsys.readouterr().out.splitlines()
     assert "CREC: enabled 1994-present" in out
     assert "CRECB-digital: enabled 2000-present" in out
-    assert "CRECB-scanned: enabled 1873-1999 (not available in this version)" in out
+    assert "CRECB-scanned: enabled 1873-1999" in out  # registered since Task 5
     # a range stored by an older version, wider than the source: shown as the source's years
     assert env("sources", "add", "CRECB-digital", "--from", "1873") == 0
     assert "CRECB-digital enabled for 2000-present." in capsys.readouterr().out

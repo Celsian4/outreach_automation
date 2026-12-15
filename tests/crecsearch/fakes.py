@@ -91,13 +91,17 @@ class FakeEmbedder:
 
 
 def make_pdf(pages: list[str]) -> bytes:
-    """A minimal hand-written PDF with one line of Helvetica text per page (no pypdf needed)."""
+    """A minimal hand-written PDF of Helvetica text, one text line per "\\n"-separated line of
+    each page (no pypdf needed)."""
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", None,
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
     for text in pages:
-        esc = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        stream = f"BT /F1 12 Tf 72 720 Td ({esc}) Tj ET"
+        shows = []
+        for k, line in enumerate(text.split("\n")):
+            esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            shows.append(("T* " if k else "") + f"({esc}) Tj")
+        stream = f"BT /F1 12 Tf 14 TL 72 720 Td {' '.join(shows)} ET"
         objs.append(f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}\nendstream")
         content = len(objs)
         objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "

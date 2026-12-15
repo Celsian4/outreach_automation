@@ -84,3 +84,4 @@ available = DEFAULT_REGISTRY.available
 
 # the built-in sources register themselves in DEFAULT_REGISTRY (imported last: they use the above)
 from crecsearch.sources import govinfo_articles as _govinfo_articles  # noqa: E402,F401
+from crecsearch.sources import crecb_scanned as _crecb_scanned  # noqa: E402,F401
