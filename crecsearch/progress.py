@@ -213,6 +213,14 @@ class Progress:
         out = [r for r in rows if (r[0], r[1]) not in exclude]
         return out if limit is None else out[:limit]
 
+    def fetched(self, source: str, limit: int) -> list[tuple[str, str]]:
+        """(package_id, unit_id) of up to `limit` units of a source that were downloaded (in
+        this run or an earlier one), latest first: requests govinfo once answered."""
+        with self._lock:
+            return self.conn.execute(
+                "SELECT package_id, unit_id FROM units WHERE source=? AND stage IN "
+                "('downloaded', 'indexed') ORDER BY updated DESC LIMIT ?", (source, limit)).fetchall()
+
     def stage_of(self, source: str, unit_id: str) -> tuple[str, int] | None:
         with self._lock:
             row = self.conn.execute("SELECT stage, attempts FROM units WHERE source=? AND unit_id=?",

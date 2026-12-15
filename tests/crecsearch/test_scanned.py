@@ -816,16 +816,17 @@ def test_outage_probe_after_a_scanned_fetch_asks_for_the_summary_only(tmp_path, 
 
 
 class _ContentOutage:
-    """Summaries and listings answer, but from the 2nd PDF request on, `n` PDF requests fail."""
+    """Summaries and listings answer, but from the `first` PDF request on (counting from 1,
+    ranged requests too), `n` PDF requests fail."""
 
-    def __init__(self, inner, n):
-        self.inner, self.n, self.count = inner, n, 0
+    def __init__(self, inner, n, first=2):
+        self.inner, self.n, self.first, self.count = inner, n, first, 0
         self.calls = inner.calls
 
     def __call__(self, url, params, headers=None):
         if url.endswith("/pdf"):
             self.count += 1
-            if 2 <= self.count < 2 + self.n:
+            if self.first <= self.count < self.first + self.n:
                 self.calls.append((url, dict(params), dict(headers or {})))
                 return Response(500, {}, b"")
         return self.inner(url, params, headers)
@@ -853,6 +854,149 @@ def test_content_outage_with_summaries_answering_waits_and_charges_nothing(tmp_p
     conn = sqlite3.connect(tmp_path / "progress.db")
     assert conn.execute("SELECT max(attempts), count(*) FROM units").fetchone() == (0, 3)
     assert conn.execute("SELECT count(*) FROM units WHERE stage='failed'").fetchone() == (0,)
+
+
+def _spy_waits(monkeypatch) -> list[float]:
+    from crecsearch import indexer
+    waits: list[float] = []
+    real = indexer._Run._outage_wait
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", (0.001,))
+    monkeypatch.setattr(indexer._Run, "_outage_wait",
+                        lambda self, sec: (waits.append(sec), real(self, sec))[1])
+    return waits
+
+
+def _scanned_run(home, transport, years, stop=None):
+    reg = Registry()
+    reg.register(ScannedSource(today=lambda: TODAY))
+    clock = FakeClock()
+    client = GovInfo("k", transport=transport, clock=clock, sleep=clock.sleep)
+    return run(home, client, FakeEmbedder(8), sources=["CRECB-scanned"], start=date(min(years), 1, 1),
+               end=date(max(years), 12, 31), stop=stop or threading.Event(), registry=reg)
+
+
+def _units(home) -> list[tuple[str, int, int]]:
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        return conn.execute("SELECT stage, max(attempts), count(*) FROM units GROUP BY stage "
+                            "ORDER BY stage").fetchall()
+    finally:
+        conn.close()
+
+
+def _guarded(seconds: float = 20.0) -> tuple[threading.Event, threading.Timer]:
+    """A stop event set after `seconds`: a run that never ends comes back "paused"."""
+    stop = threading.Event()
+    timer = threading.Timer(seconds, stop.set)
+    timer.daemon = True
+    timer.start()
+    return stop, timer
+
+
+def test_content_outage_from_the_runs_first_pdf_charges_nothing(tmp_path, monkeypatch):  # r3 A
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    t = _ContentOutage(w.transport([1940, 1941, 1942]), 200, first=1)
+    stop, timer = _guarded()
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert waits and status.state == "done", status
+    assert _units(tmp_path) == [("indexed", 0, 3)]
+
+
+def test_content_outage_from_a_later_years_first_pdf_charges_nothing(tmp_path, monkeypatch):  # r3 A
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    w.part(88, 1, [date(1942, 3, 4), date(1942, 3, 5), date(1942, 3, 6)])
+    t = _ContentOutage(w.transport([1940, 1941, 1942, 1943]), 200, first=4)  # 1942 first, then 1941
+    stop, timer = _guarded()
+    status = _scanned_run(tmp_path, t, [1941, 1942], stop)
+    timer.cancel()
+    assert waits and status.state == "done", status
+    assert _units(tmp_path) == [("indexed", 0, 6)]
+
+
+def test_content_outage_on_a_resumed_run_charges_nothing(tmp_path, monkeypatch):  # r3 A
+    """The year was listed by an earlier run that stopped before any download: no request of
+    this run has answered when the content downloads fail, and the listing still answers."""
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    inner = w.transport([1940, 1941, 1942])
+    stop = threading.Event()
+
+    def stop_at_the_first_pdf(url, params, headers=None):
+        if url.endswith("/pdf"):
+            stop.set()
+            return Response(500, {}, b"")
+        return inner(url, params, headers)
+    status = _scanned_run(tmp_path, stop_at_the_first_pdf, [1941], stop)
+    assert status.state == "paused" and _units(tmp_path) == [("listed", 0, 3)]
+    t = _ContentOutage(w.transport([1940, 1941, 1942]), 200, first=1)
+    stop, timer = _guarded()
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert waits and status.state == "done", status
+    assert _units(tmp_path) == [("indexed", 0, 3)]
+
+
+def test_content_outage_probes_units_an_earlier_run_fetched(tmp_path, monkeypatch):  # r3 A
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    w.part(88, 1, [date(1942, 3, 4), date(1942, 3, 5), date(1942, 3, 6)])
+    status = _scanned_run(tmp_path, w.transport([1941, 1942, 1943]), [1942])
+    assert status.state == "done" and _units(tmp_path) == [("indexed", 0, 3)]
+    t = _ContentOutage(w.transport([1940, 1941, 1942, 1943]), 200, first=1)
+    stop, timer = _guarded()
+    status = _scanned_run(tmp_path, t, [1941, 1942], stop)
+    timer.cancel()
+    assert waits and status.state == "done", status
+    assert _units(tmp_path) == [("indexed", 0, 6)]
+    assert any("1942" in c[0] and c[2].get("Range") for c in t.calls)  # probed 1942's content
+
+
+def test_one_unit_failing_for_good_while_the_probes_own_requests_fail_is_failed(tmp_path, monkeypatch):
+    """r3 B: the last unit's PDF answers 500 for good, and so does every ranged request (the
+    good units' probes fail for reasons of their own): the unit is failed, the run ends."""
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    gids = w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    pkg = "GPO-CRECB-1941-pt3-v87"
+    w.routes[f"/packages/{pkg}/granules/{gids[2]}/pdf"] = Response(500, {}, b"")
+    inner = w.transport([1940, 1941, 1942])
+
+    def t(url, params, headers=None):
+        if (headers or {}).get("Range"):
+            inner.calls.append((url, dict(params), dict(headers or {})))
+            return Response(500, {}, b"")
+        return inner(url, params, headers)
+    stop, timer = _guarded()
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert status.state == "incomplete", status
+    assert _units(tmp_path) == [("failed", 3, 1), ("indexed", 0, 2)]
+    assert waits == []  # govinfo was seen to answer: never an outage
+
+
+def test_a_held_set_failing_past_the_give_up_is_charged_and_the_run_ends(tmp_path, monkeypatch):
+    """r3 B backstop: every PDF of the only year answers 500 for good and none ever answered
+    (indistinguishable from a content outage): after OUTAGE_GIVE_UP seconds of waiting the held
+    units are charged, so the run ends instead of waiting forever."""
+    from crecsearch import indexer
+    waits = _spy_waits(monkeypatch)
+    monkeypatch.setattr(indexer, "OUTAGE_GIVE_UP", 0.005)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    t = _ContentOutage(w.transport([1940, 1941, 1942]), 10 ** 9, first=1)
+    stop, timer = _guarded()
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert status.state == "incomplete", status
+    assert _units(tmp_path) == [("failed", 3, 3)]
+    assert waits
 
 
 def test_line_end_hyphen_across_a_page_break_joins_with_the_headers_out():  # fix round 2

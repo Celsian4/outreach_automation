@@ -37,8 +37,9 @@ class RawUnit:
 
 
 class Source(Protocol):
-    """A record source. Optionally it has `probe(client, ref)`, a cheap request about a unit it
-    fetched (the indexer's outage probe; without it the unit is fetched again). Optionally it
+    """A record source. Optionally it has `probe(client, ref)`, a cheap request for a unit's
+    content (the indexer's outage probe, about units fetched or failing; without it the unit is
+    fetched again). Optionally it
     also has `issue_parts(client, year) -> dict[date, set[str]]`,
     each day of calendar `year` it has published and the package ids printing it (for the bound
     edition, the ids its `list_units` gives, so the indexer can tell which days its listings
