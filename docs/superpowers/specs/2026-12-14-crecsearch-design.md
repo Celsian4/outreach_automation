@@ -13,6 +13,7 @@ Carter decided the following on 2026-12-14:
 - **Purpose:** legislative history for briefs. Results are found by topic and focus. Who spoke is read on the page afterward, so there is no member-by-member search.
 - **Output:** a ranked list of passages, each with an excerpt, an exact citation and a link to the page. It should be fast and cheap. An AI-written memo may come later and is out of scope now.
 - **Coverage:** all years, indexed in advance (bound Record 1873 to 2017, daily Record after that). Earlier records (Annals of Congress, Register of Debates, Congressional Globe) will be added later.
+- **Future sources (not built yet):** Annals of Congress, Register of Debates, Congressional Globe (pre-1873 debates); the House Journal and the Senate Journal, each as its own source so either can be turned on or off (added at Carter's request 2026-12-15).
 - **Matching:** meaning matching with an embedding model on Carter's own server (approach B). Nothing leaves the server at search time.
 - **Access:** Carter searches from the Mac at home. The work network blocks the site as a new domain, and that stays as it is.
 
