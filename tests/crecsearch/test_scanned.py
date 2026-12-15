@@ -160,35 +160,71 @@ def test_page_numbers_read_from_running_headers():
     assert ocr.page_numbers(header(7) + "\nwords") == ["7"]
     assert ocr.page_numbers("7 CONGRESSIONAL RECORD. MARCH 6,\nwords") == [None]
     # headers that disagree, or none readable: no page numbers at all (never guessed)
-    pages = [header(3), header(4), header(9), header(10)]
+    pages = [header(3), header(10), header(5), header(12)]
     assert ocr.page_numbers("\f".join(p + "\nwords" for p in pages)) == [None] * 4
+    pages = ["7 CONGRESSIONAL RECORD. MARCH 6,", "1873. CONGRESSIONAL RECORD. 4"]  # wrong sides
+    assert ocr.page_numbers("\f".join(p + "\nwords" for p in pages)) == [None] * 2
     assert ocr.page_numbers("garbled\nwords\fmore words") == [None, None]
     # a misread header (`1R` for 18, `13` for 15) is outvoted
     pages = [header(13), header(14), "13 CONGRESSIONAL RECORD. MARCH 6,", header(16)]
     assert ocr.page_numbers("\f".join(p + "\nwords" for p in pages)) == ["13", "14", "15", "16"]
 
 
-def test_page_header_disagreeing_with_the_offset_is_logged(caplog):
-    # a plate or a skipped page at the end: the last page's clear header reads 7, not 6
-    pages = [header(3), header(4), header(5), header(7)]
-    text = "\f".join(p + "\nwords" for p in pages)
-    assert ocr.page_numbers(text) == ["3", "4", "5", "6"]  # one disagreement: outvoted
-    assert ocr.header_mismatches(text) == [(4, "6", 7)]   # (PDF page, cited as, header reads)
-    # a bare number or a header read on the wrong side is not clear: not reported
-    assert ocr.header_mismatches("\f".join([header(3), header(4), "9\nwords"])) == []
-    assert ocr.header_mismatches(text_of("CRECB-1873", G73)) == []
-    assert ocr.header_mismatches(text_of("CRECB-1935", G35)) == []
-    raw = raw73()
-    body = ("\f".join([header(3) + "\nIN THE SENATE.\nTHURSDAY, March 6, 1873.\nThe Senate met.",
-                       header(4) + "\nwords", header(5) + "\nwords", header(7) + "\nwords"]))
+def _pages_text(*pages: str) -> str:
+    return "\f".join(p + "\nwords" for p in pages)
+
+
+_OPENING = "\nIN THE SENATE.\nTHURSDAY, March 6, 1873.\nThe Senate met."
+
+
+def test_plate_page_re_anchors_the_pages_after_it():
+    # an unnumbered plate between printed pages 4 and 5: the pages after it are cited by their
+    # own headers, never by the offset of the pages before it (and the plate as the page before)
+    text = _pages_text(header(3), header(4), "PLATE caption", header(5), header(6))
+    assert ocr.page_numbers(text) == ["3", "4", "4", "5", "6"]
+    # a skipped printed page (6 and 5 never scanned): the pages after it jump
+    assert ocr.page_numbers(_pages_text(header(3), header(4), header(7), header(8))) == [
+        "3", "4", "7", "8"]
+
+
+def test_plate_re_anchor_cites_and_links_the_header_page(caplog):
     caplog.set_level("WARNING", logger="crecsearch.sources.crecb_scanned")
-    unit = source().parse(RawUnit(raw.ref, raw.summary, body.encode()))
+    raw = raw73()
+    body = "\f".join([header(3) + _OPENING, header(4) + "\nfourth words.", "PLATE",
+                      header(5) + "\nfifth words.", header(6) + "\nsixth words."])
+    one = RawUnit(raw.ref, raw.summary, body.encode())
+    unit, debates = split(one)
     assert unit.pages == ("3", "6")
-    assert any(G73 in r.getMessage() and "PDF page 4" in r.getMessage() and "reads 7" in r.getMessage()
-               for r in caplog.records), caplog.text
-    caplog.clear()
-    source().parse(raw73())
-    assert not any("reads" in r.getMessage() for r in caplog.records), caplog.text
+    passages = [p for _, ps in debates for p in ps]
+    assert passages[0].citation == "1 Cong. Rec. 3-6 (1873)"
+    assert any(G73 in m and "PDF page 3 carries no printed number" in m for m in _messages(caplog))
+    src = source()
+    assert src._pdf_link(unit, "5", src._read(one, "senate", unit.date).numbers) == f"{PDF73}#page=4"
+    assert src._pdf_link(unit, "4", src._read(one, "senate", unit.date).numbers) == f"{PDF73}#page=2"
+
+
+@pytest.mark.parametrize("pages", [
+    [header(3), header(4), header(5), header(7)],            # last page alone reads 7, not 6
+    [header(3), header(4), header(7), header(6)],            # one page out of place (or misread)
+    [header(3), header(4), "plate", "plate", header(6), header(7)],  # page 5 and a plate: which?
+    [header(3), header(4), "no header", header(8), header(9)],  # a skip, but before or after?
+])
+def test_disagreeing_header_not_confirmed_refuses_the_unit(pages, caplog):
+    text = _pages_text(*pages)
+    assert ocr.page_numbers(text) == [None] * len(pages)
+    assert ocr.page_map(text).reason
+    raw = raw73()
+    body = "\f".join([pages[0] + _OPENING] + [p + "\nwords" for p in pages[1:]])
+    with pytest.raises(ValueError, match="running header"):
+        source().parse(RawUnit(raw.ref, raw.summary, body.encode()))
+
+
+def test_fixture_page_maps_need_no_re_anchor():
+    for era, g in (("CRECB-1873", G73), ("CRECB-1935", G35)):
+        m = ocr.page_map(text_of(era, g))
+        assert m.reason is None and m.notes == ()
+    # a bare number or a header read on the wrong side is not clear: it never re-anchors
+    assert ocr.page_numbers("\f".join([header(3), header(4), "9\nwords"])) == ["3", "4", "5"]
 
 
 def test_paragraphs_keep_page_breaks_inside_them():
@@ -442,7 +478,8 @@ def test_end_cuts_and_missing_ends_are_logged(caplog):  # M4
     raw = raw73()  # no next opening on its last pages
     body = header(3) + "\nIN THE SENATE.\nTHURSDAY, March 6, 1873.\nThe Senate met.\f" + header(4) + "\nwords."
     source().parse(RawUnit(raw.ref, raw.summary, body.encode()))
-    assert any(G73 in m and "no next unit" in m for m in _messages(caplog))
+    assert any(G73 in r.getMessage() and "no next unit" in r.getMessage() and r.levelname == "INFO"
+               for r in caplog.records), caplog.text  # routine on a unit's last pages: INFO
     caplog.clear()
     raw = raw73(fields=[{"name": "CRECBgranuleClass", "value": "SENATE"}])  # the House on PDF page 2 of 4
     source().parse(RawUnit(raw.ref, raw.summary, _two_chambers(2).encode()))

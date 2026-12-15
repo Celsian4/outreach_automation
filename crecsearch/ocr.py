@@ -6,12 +6,13 @@ with "\\f", lines as pypdf gives them (no indentation, OCR errors and all).
 - `page_numbers` reads the printed page of each PDF page from the running headers (`1873.
   CONGRESSIONAL RECORD. 3`, `4 CONGRESSIONAL RECORD. MARCH 6,`): every readable header votes
   for an offset (printed page minus PDF page index) and the pages of one granule are taken to
-  be consecutive. No clear winner: no page numbers (never guessed).
+  be consecutive. No clear winner: no page numbers (never guessed). Where a clearly readable
+  header disagrees, `page_map` re-anchors at it if the headers say unambiguously which pages
+  are which (a plate, a skipped page), and refuses the unit otherwise.
 - `trim` cuts the text a granule shares with its neighbours (the PDF's first and last pages
   are whole printed pages): what comes before the unit's own opening (`IN THE SENATE.` /
   `THURSDAY, March 6, 1873.`) and from the next unit's opening on. A day-level granule holding
   several chambers comes back in chamber sections; what can't be decided is kept and noted.
-- `header_mismatches` names the pages whose clearly readable header disagrees with the offset.
 - `clean` gives paragraphs with their printed page (and page breaks inside them): running
   headers, page-number lines and signature marks (`LXXIX--255`) dropped, words broken at a
   line end rejoined (a hard hyphen kept where both halves stand alone in the unit and the
@@ -33,7 +34,7 @@ from typing import Collection, Sequence
 
 from crecsearch.passages import Para
 
-__all__ = ["Trim", "clean", "header_mismatches", "is_heading", "is_speaker", "page_numbers", "page_offset",
+__all__ = ["PageMap", "Trim", "clean", "is_heading", "is_speaker", "page_map", "page_numbers", "page_offset",
            "split_debates", "trim", "vocabulary"]
 
 SOFT_HYPHEN = "­"
@@ -184,27 +185,76 @@ def page_offset(pages: Sequence[str], year: int | None = None) -> int | None:
     return offset if offset >= 1 else None
 
 
-def header_mismatches(text: str, year: int | None = None) -> list[tuple[int, str, int]]:
-    """(PDF page from 1, printed page by the offset, number its header reads) for each page
-    whose clearly readable header (a sided number) disagrees with the unit's offset: a plate
-    or a skipped page, or a misread. Empty when the offset can't be told."""
+@dataclass(frozen=True)
+class PageMap:
+    """The printed page of each PDF page (all None when refused), why it was refused (None:
+    usable), and the re-anchors made (one note each, for the log)."""
+    numbers: list[str | None]
+    reason: str | None = None
+    notes: tuple[str, ...] = ()
+
+
+def _runs(clear: list[tuple[int, int]]) -> list[tuple[int, list[int]]]:
+    """(offset, PDF pages) of each run of consecutive clear readings (page, number) with one
+    offset, in PDF order."""
+    runs: list[tuple[int, list[int]]] = []
+    for i, n in clear:
+        if runs and runs[-1][0] == n - i:
+            runs[-1][1].append(i)
+        else:
+            runs.append((n - i, [i]))
+    return runs
+
+
+def page_map(text: str, year: int | None = None) -> PageMap:
+    """Read the printed pages: one offset by majority (`page_offset`) while every clearly
+    readable header (a sided number) agrees with it; otherwise piecewise, from the clear
+    headers alone, re-anchoring where they move: each run of agreeing clear headers needs two
+    of them, a printed page skipped is a jump with no page between, and unnumbered inserts
+    (plates) are as many header-less pages between as the numbering falls back (each cited as
+    the page before it). A header that is ambiguous, unconfirmed or doesn't fit: refused,
+    never cited with a page the code knows may be wrong."""
     pages = _strip_controls(text).split("\f")
+    none = [None] * len(pages)
     offset = page_offset(pages, year)
-    if offset is None:
-        return []
-    out = []
-    for i, found in enumerate(_page_votes(pages, year)):
-        clear = [n for n, on_side in found if on_side]
-        if clear and i + offset not in clear:
-            out.append((i + 1, str(i + offset), clear[0]))
-    return out
+    sided = [sorted({n for n, on_side in found if on_side}) for found in _page_votes(pages, year)]
+    if offset is not None and all(not c or i + offset in c for i, c in enumerate(sided)):
+        return PageMap([str(i + offset) for i in range(len(pages))])
+    if not any(sided):
+        return PageMap(none, "no printed page number could be read from the running headers")
+    for i, c in enumerate(sided):
+        if len(c) > 1:
+            return PageMap(none, f"PDF page {i + 1}'s running header is ambiguous ({c})")
+    runs = _runs([(i, c[0]) for i, c in enumerate(sided) if c])
+    for off, at in runs:
+        if len(at) < 2:
+            return PageMap(none, f"PDF page {at[0] + 1}'s running header reads {at[0] + off}, "
+                                 f"which the other pages' headers don't confirm")
+    out = [runs[0][0] + i for i in range(runs[0][1][-1] + 1)]
+    notes = []
+    for (off, at), (new, nxt) in zip(runs, runs[1:]):
+        gap = nxt[0] - at[-1] - 1  # header-less pages between the two runs
+        if new > off and gap == 0:
+            notes.append(f"printed pages {out[-1] + 1}-{nxt[0] + new - 1} are not in the scan; "
+                         f"PDF page {nxt[0] + 1} on is cited by its header")
+        elif new < off and gap == off - new:
+            notes.append(f"PDF page{'s' if gap > 1 else ''} {at[-1] + 2}"
+                         f"{f'-{nxt[0]}' if gap > 1 else ''} {'carry' if gap > 1 else 'carries'} no printed number (a plate); "
+                         f"cited as page {out[-1]}; PDF page {nxt[0] + 1} on is cited by its header")
+        else:
+            return PageMap(none, f"the running headers move from page {out[-1]} (PDF page "
+                                 f"{at[-1] + 1}) to {nxt[0] + new} (PDF page {nxt[0] + 1}) in a "
+                                 f"way that doesn't say which pages are which")
+        out += [out[-1]] * gap
+        out += [new + i for i in range(nxt[0], nxt[-1] + 1)]
+    last = runs[-1][0]
+    out += [last + i for i in range(len(out), len(pages))]
+    return PageMap([str(n) for n in out], None, tuple(notes))
 
 
 def page_numbers(text: str, year: int | None = None) -> list[str | None]:
     """The printed page of each PDF page ("\\f"-separated), all None if it can't be told."""
-    pages = _strip_controls(text).split("\f")
-    offset = page_offset(pages, year)
-    return [None if offset is None else str(i + offset) for i in range(len(pages))]
+    return page_map(text, year).numbers
 
 
 # ---- trimming the neighbours' text ---------------------------------------------------------

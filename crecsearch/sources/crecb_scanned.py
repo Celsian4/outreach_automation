@@ -13,14 +13,15 @@ Parsing reads the date from the granule title, the chamber from the summary's
 `CRECBgranuleClass` field, else the title's prefix, else the chamber of the opening found in
 the text; the volume from the package (summary field and id, which must agree), congress and
 session from the package summary (else from the date). The printed page of each PDF page
-comes from the running headers (`ocr.page_numbers`); a unit whose page numbers can't be read
-is refused rather than cited with a guessed page. Text shared with the neighbouring units on
+comes from the running headers (`ocr.page_map`, re-anchored at a plate or a skipped page); a
+unit whose page numbers can't be read, or whose clear headers disagree in a way that doesn't
+say which page is which, is refused rather than cited with a guessed page. Text shared with the neighbouring units on
 the first and last PDF pages is trimmed (`ocr.trim`, once, with the chamber govinfo gives, so
 parse and split agree), then split into debates at headings (`ocr.split_debates`) and
 passages; every passage is flagged scanned and links to the PDF page it starts on. A
 day-level granule holding several chambers gives debates of each chamber (the unit's chamber
-is the first). Trim cuts, missing openings, undecided trims and page headers disagreeing with
-the page offset are logged at parse. The outage probe (`probe`) asks for the summary and the first bytes of the PDF.
+is the first). Trim cuts, missing openings, undecided trims and page re-anchors are logged at
+parse. The outage probe (`probe`) asks for the summary and the first bytes of the PDF.
 """
 from __future__ import annotations
 
@@ -118,11 +119,14 @@ def _granule_class(summary: dict) -> str | None:
 @dataclass(frozen=True)
 class _Own:
     """A unit's own text as read: the raw text, (chamber, paragraphs) per chamber section, the
-    trim, the page offset (None: unreadable) and the PDF's page count."""
+    trim, the printed page of each PDF page (all None: refused), why the pages were refused
+    (None: usable), the re-anchors made, and the PDF's page count."""
     text: str
     sections: list[tuple[str | None, list[Para]]]
     cut: ocr.Trim
-    offset: int | None
+    numbers: list[str | None]
+    refused: str | None
+    page_notes: tuple[str, ...]
     n_pages: int
 
 
@@ -233,12 +237,12 @@ class ScannedSource:
         """The unit's own text, trimmed once with the chamber govinfo gives (parse and split
         both read it so, so `unit.pages` and the passages agree), in chamber sections."""
         text = raw.html.decode("utf-8", errors="replace")  # (ocr strips controls, keeping \f)
-        numbers = ocr.page_numbers(text, day.year)
+        pages = ocr.page_map(text, day.year)
+        numbers = pages.numbers
         cut = ocr.trim(text, chamber, day)
         words = ocr.vocabulary(cut.text, numbers)
         sections = [(ch or chamber, ocr.clean(seg, numbers, words=words)) for ch, seg in cut.segments]
-        return _Own(text, sections, cut, int(numbers[0]) if numbers[0] is not None else None,
-                    text.count("\f") + 1)
+        return _Own(text, sections, cut, numbers, pages.reason, pages.notes, text.count("\f") + 1)
 
     def _log(self, granule_id: str, chamber: str | None, day: date, own: _Own) -> None:
         cut, n = own.cut, own.n_pages
@@ -246,8 +250,8 @@ class ScannedSource:
             log.warning("%s: its opening (%s, %s) was not found; all its text is kept",
                         granule_id, chamber or "any chamber", day)
         if cut.end_page is None:
-            log.warning("%s: no next unit's opening found on its last pages; all its text to the "
-                        "end is kept", granule_id)
+            log.info("%s: no next unit's opening found on its last pages; all its text to the "
+                     "end is kept", granule_id)
         elif cut.end_page < n - 1:
             log.warning("%s: the next unit's opening found on PDF page %d of %d; %d lines cut, "
                         "more than its last page's tail", granule_id, cut.end_page + 1, n,
@@ -257,11 +261,8 @@ class ScannedSource:
                      cut.end_page + 1, cut.end_lines)
         for note in cut.notes:
             log.warning("%s: %s", granule_id, note)
-        if own.offset is not None:
-            for pdf_page, cited, reads in ocr.header_mismatches(own.text, day.year):
-                log.warning("%s: PDF page %d's running header reads %d, but the unit's page "
-                            "offset makes it %s (cited as %s)", granule_id, pdf_page, reads,
-                            cited, cited)
+        for note in own.page_notes:
+            log.warning("%s: %s", granule_id, note)
 
     def parse(self, raw: RawUnit) -> Unit:
         ref, s = raw.ref, raw.summary
@@ -292,9 +293,9 @@ class ScannedSource:
         if chamber is None:
             raise ValueError(f"{granule_id}: chamber unknown (no CRECBgranuleClass, title prefix "
                              f"or opening for {day} in the text)")
-        if own.offset is None:
-            raise ValueError(f"{granule_id}: no printed page number could be read from the running "
-                             f"headers; not indexed rather than cited with a guessed page")
+        if own.refused is not None:
+            raise ValueError(f"{granule_id}: {own.refused}; not indexed rather than cited with a "
+                             f"page that may be wrong")
         self._log(granule_id, given, day, own)
         paras = [p for _, ps in own.sections for p in ps]
         pages = (paras[0].page, paras[-1].page_end) if paras else None
@@ -316,8 +317,8 @@ class ScannedSource:
         sections = {x.strip() for x in cfg.get("sections").split(",")}
         _, given = self._title_and_chamber(raw.summary)
         own = self._read(raw, given, unit.date)
-        if own.offset is None:
-            raise ValueError(f"{unit.unit_id}: no printed page number could be read")
+        if own.refused is not None:
+            raise ValueError(f"{unit.unit_id}: {own.refused}")
         out = []
         for chamber, paras in own.sections:
             chamber = chamber or unit.chamber
@@ -335,7 +336,7 @@ class ScannedSource:
                     Passage(source=unit.source, passage_id=f"{debate.debate_id}-p{i}",
                             debate_id=debate.debate_id, ordinal=i, text=text, page_start=first,
                             page_end=last, citation=cite(unit, first, last),
-                            pdf_url=self._pdf_link(unit, first, own.offset, own.n_pages),
+                            pdf_url=self._pdf_link(unit, first, own.numbers),
                             scanned=True)
                     for i, (text, first, last) in enumerate(make_passages(group, cfg))]
                 if passages:
@@ -343,11 +344,12 @@ class ScannedSource:
         return out
 
     @staticmethod
-    def _pdf_link(unit: Unit, page: str, offset: int, n_pages: int) -> str:
-        """The granule PDF, at the PDF page holding printed page `page` when it has several."""
-        if n_pages < 2:
+    def _pdf_link(unit: Unit, page: str, numbers: list[str | None]) -> str:
+        """The granule PDF, at the (first) PDF page holding printed page `page` when it has
+        several."""
+        if len(numbers) < 2 or page not in numbers:
             return unit.pdf_url
-        return f"{unit.pdf_url}#page={int(page) - offset + 1}"
+        return f"{unit.pdf_url}#page={numbers.index(page) + 1}"
 
 
 CRECB_SCANNED = ScannedSource()
