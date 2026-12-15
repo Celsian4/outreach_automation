@@ -1011,3 +1011,125 @@ def test_line_end_hyphen_across_a_page_break_joins_with_the_headers_out():  # fi
     unit, debates = split(raw)
     text = " ".join(p.text for _, ps in debates for p in ps)
     assert "committee on pensions" in text and "com-mittee" not in text
+
+
+# ---- fix round 4: a held unit's own cheap probe never excuses it; an offline Mac loses nothing
+class _FullPdfFails:
+    """Every whole (non-Range) PDF download answers 500 for good, while listings, summaries
+    and ranged requests answer; optionally, every request raises a network error for `offline`
+    calls from the first PDF request on (the Mac losing its network)."""
+
+    def __init__(self, inner, offline=0):
+        self.inner, self.offline, self.calls = inner, offline, inner.calls
+        self.full = 0
+        self.started = False
+
+    def __call__(self, url, params, headers=None):
+        if url.endswith("/pdf"):
+            self.started = True
+        if self.started and self.offline > 0:
+            self.offline -= 1
+            raise ConnectionError("network is down")
+        if url.endswith("/pdf") and not (headers or {}).get("Range"):
+            self.full += 1
+            self.calls.append((url, dict(params), dict(headers or {})))
+            return Response(500, {}, b"")
+        return self.inner(url, params, headers)
+
+
+@pytest.mark.parametrize("n_units", [1, 3])
+def test_held_unit_whose_own_probe_answers_while_its_download_fails_is_failed(
+        tmp_path, monkeypatch, n_units):
+    """r4: nothing fetched yet (no unit to vouch for content); each unit's summary and Range
+    head answer while its whole download fails. Its own cheap probe doesn't show its download
+    works: it is charged each time, failed after its attempts, and the run ends."""
+    from crecsearch.govinfo import BACKOFF
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)][:n_units])
+    t = _FullPdfFails(w.transport([1940, 1941, 1942]))
+    stop, timer = _guarded(8)
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert status.state == "incomplete", status
+    assert _units(tmp_path) == [("failed", 3, n_units)]
+    assert waits == []  # govinfo answered: never an outage
+    # per attempt: the download and at most one whole-fetch probe, each with its retries
+    assert t.full <= n_units * 3 * 2 * (len(BACKOFF) + 1)
+
+
+def test_held_unit_whose_own_probe_answers_after_an_outage_wait_is_charged(tmp_path, monkeypatch):
+    """r4, the same after an outage wait: the network is down from the first PDF on, then
+    back; the unit's summary and Range head answer but its whole download keeps failing. Its
+    own probe answering after the wait doesn't excuse it: failed after its attempts."""
+    waits = _spy_waits(monkeypatch)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4)])
+    t = _FullPdfFails(w.transport([1940, 1941, 1942]), offline=40)
+    stop, timer = _guarded(8)
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert waits, "the network outage was waited out"
+    assert status.state == "incomplete", status
+    assert _units(tmp_path) == [("failed", 3, 1)]
+    assert t.full <= 3 * 2 * 6
+
+
+def test_network_down_past_the_give_up_charges_nothing(tmp_path, monkeypatch):
+    """r4 Minor: the listing itself unreachable (the Mac offline) for longer than
+    OUTAGE_GIVE_UP: the units aren't charged; the run waits on and finishes once back."""
+    from crecsearch import indexer
+    waits = _spy_waits(monkeypatch)
+    monkeypatch.setattr(indexer, "OUTAGE_GIVE_UP", 0.005)
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    inner = w.transport([1940, 1941, 1942])
+    state = {"left": 600, "started": False}
+
+    def t(url, params, headers=None):
+        if url.endswith("/pdf"):
+            state["started"] = True
+        if state["started"] and state["left"] > 0:
+            state["left"] -= 1
+            raise ConnectionError("network is down")
+        return inner(url, params, headers)
+    stop, timer = _guarded(8)
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert status.state == "done", status
+    assert _units(tmp_path) == [("indexed", 0, 3)]
+    assert sum(waits) > 0.005 * 3  # waited well past the give-up while offline
+
+
+def test_flapping_probes_back_off_and_give_up_across_settles(tmp_path, monkeypatch):
+    """r4 backoff: the last unit's download fails for good while govinfo's content flaps:
+    each settle's first probe finds it down, the probe after the wait finds it up, so the
+    unit is retried uncharged. The waits must grow (only a real download or listing resets
+    them, not a probe), and the give-up counts the waits of all those settles, so the unit is
+    charged in the end and the run finishes instead of cycling forever."""
+    from crecsearch import indexer
+    waits = _spy_waits(monkeypatch)
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", (0.001, 0.002, 0.004))
+    monkeypatch.setattr(indexer, "OUTAGE_GIVE_UP", 0.05)
+    w = ScannedWorld()
+    gids = w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    inner = w.transport([1940, 1941, 1942])
+    seen = {"pdf": set(), "probes": 0}
+
+    def t(url, params, headers=None):
+        ranged = bool((headers or {}).get("Range"))
+        if url.endswith("/pdf"):
+            if gids[2] in url and not ranged:
+                return Response(500, {}, b"")  # the last unit's download fails for good
+            if (url in seen["pdf"] or gids[2] in url) and seen["probes"] % 2:
+                return Response(500, {}, b"")  # content down during odd probes
+            seen["pdf"].add(url)
+        elif "/published/" in url and seen["pdf"]:
+            seen["probes"] += 1  # a probe's one-day listing: down, up, down, up ...
+        return inner(url, params, headers)
+    stop, timer = _guarded(10)
+    status = _scanned_run(tmp_path, t, [1941], stop)
+    timer.cancel()
+    assert status.state == "incomplete", status
+    assert _units(tmp_path) == [("failed", 3, 1), ("indexed", 0, 2)]
+    assert len(waits) >= 3 and max(waits) > waits[0], waits

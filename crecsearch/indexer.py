@@ -77,7 +77,7 @@ WAIT = 0.2               # seconds the embed loop waits for downloads
 EMBED_FAIL_LIMIT = 25    # this many embedding/storing failures in a row stop the run
 OUTAGE_AFTER = 5         # units in a row failing as if govinfo were down: probe it now
 OUTAGE_WAITS = (30.0, 60.0, 120.0, 240.0, 480.0, 900.0)  # seconds between tries while down
-OUTAGE_GIVE_UP = 3600.0  # seconds of waiting on one held set before it is charged after all
+OUTAGE_GIVE_UP = 3600.0  # seconds of waiting with only content down before the held are charged
 PROBE_UNITS = 3          # distinct units whose content the outage probe asks for
 JOIN_TIMEOUT = 10.0      # seconds a stopping run waits for the download thread
 _replace = os.replace    # (a seam for the interruption tests)
@@ -219,6 +219,7 @@ class _Run:
         self.listing = True                      # False on the retry pass
         self.failed_listings: dict[tuple[str, date, date], str] = {}
         self.outage_waits = 0                    # waits so far in the current outage
+        self.outage_waited = 0.0                 # of which seconds with only content down
         self.held: list[tuple[UnitRef, str]] = []  # failures not yet charged to their units
         self.good: dict[str, deque[UnitRef]] = {}  # per source: units fetched lately, latest first
         self.thread: threading.Thread | None = None
@@ -304,8 +305,11 @@ class _Run:
     # unit's) or not (an outage: dropped, and the thread waits). That is settled by the next
     # unit that answers, or by a probe when OUTAGE_AFTER are held, when a pass over a year ends
     # with some held, and after each listing failure, so the same requests are never retried
-    # on and on without either charging them or waiting. Waiting on one held set ends after
-    # OUTAGE_GIVE_UP seconds: then it is charged, so no run waits forever.
+    # on and on without either charging them or waiting. A unit is retried uncharged only
+    # after an outage wait, the waits grow until real work answers, and a held unit whose own
+    # cheap probe answers is never excused by it. Waiting while only content fails ends after
+    # OUTAGE_GIVE_UP seconds (then the held set is charged); waiting while the listing fails
+    # too (offline) never charges anything.
     def _answered(self, ref: UnitRef | None = None) -> None:
         if ref is not None:
             good = self.good.setdefault(ref.source, deque(maxlen=PROBE_UNITS))
@@ -313,6 +317,7 @@ class _Run:
                 good.remove(ref)
             good.appendleft(ref)
         self.outage_waits = 0
+        self.outage_waited = 0.0
         held, self.held = self.held, []
         for ref_, message in held:
             self.progress.mark_failure(ref_.source, ref_.granule_id, message)
@@ -345,70 +350,111 @@ class _Run:
                 units.append(ref)
         return units, fetched
 
-    def _probe(self, source: str, held: Sequence[tuple[UnitRef, str]] = ()) -> bool:
-        """True if govinfo answers: a one-day listing, and (when there are units to ask about)
-        the content of one of up to PROBE_UNITS distinct units, those fetched lately first,
-        then the held ones; when every such cheap probe fails, one fetched unit is fetched
-        whole (the content path itself: a probe of its own, a Range request say, may fail
-        while downloads answer). The listing and the summaries can answer while the content
-        downloads fail, which is an outage too. An answer is a success or an error of the
-        request's own (404, say). False if govinfo doesn't answer or the run stops. A held unit
-        that answers is taken out of `self.held` (retried, not charged)."""
+    def _ask(self, ask: Callable[[], object]) -> bool | None:
+        """Make one probe request: True if govinfo answers it (a success or an error of the
+        request's own, 404 say), False if it doesn't, None if the run stops."""
+        if self._halted():
+            return None
+        try:
+            ask()
+        except Exception as exc:
+            if isinstance(exc, Stopped) or self._halted():
+                return None
+            if _unreachable(exc):
+                return False
+        return True
+
+    def _probe(self, source: str, held: Sequence[tuple[UnitRef, str]] = ()
+               ) -> tuple[str, list[tuple[UnitRef, str]]]:
+        """Is govinfo answering? Returns (state, charge):
+        - "offline": a one-day listing doesn't answer (the network or govinfo is down), or the
+          run stops;
+        - "content": the listing answers but no unit's content does: the cheap probe (its
+          summary plus the first bytes of its PDF, say) of up to PROBE_UNITS distinct units,
+          those fetched lately first, then the held ones, nor one fetched unit fetched whole
+          (a probe of its own, a Range request say, may fail while downloads answer);
+        - "up": the listing and some unit's content answer.
+        A held unit's own cheap probe answering doesn't show its download works: it is
+        fetched whole. If that answers, "up"; if not, "up" too (govinfo answers), but the
+        unit is in `charge`: its failure is its own, so it is never retried uncharged."""
         src = self.srcs[source]
         day = self.end
+        listed = self._ask(lambda: next(iter(src.list_units(self.client, day, day)), None))
+        if not listed:
+            return "offline", []
         units, fetched = self._probe_units(source, held)
-        asks = [(None, lambda: next(iter(src.list_units(self.client, day, day)), None))]
-        asks += [(ref, self._asks(self.srcs[ref.source], ref)) for ref in units]
-        asks += [(None, self._asks(self.srcs[ref.source], ref, whole=True)) for ref in
-                 [r for r in fetched if callable(getattr(self.srcs[r.source], "probe", None))][:1]]
-        listing = True
-        for ref, ask in asks:
-            if self._halted():
-                return False
-            try:
-                ask()
-            except Exception as exc:
-                if isinstance(exc, Stopped) or self._halted():
-                    return False
-                if _unreachable(exc):
-                    if listing:
-                        return False  # the listing doesn't answer: an outage
-                    continue  # this unit's content doesn't answer: ask another
-            if not listing or not units:
-                self.held = [h for h in self.held if h[0] != ref]
-                return True
-            listing = False
-        return False
+        if not units:
+            return "up", []
+        for ref in units:
+            unit_src = self.srcs[ref.source]
+            answered = self._ask(self._asks(unit_src, ref))
+            if answered is None:
+                return "offline", []
+            if not answered:
+                continue  # this unit's content doesn't answer: ask another
+            if ref in fetched or not callable(getattr(unit_src, "probe", None)):
+                return "up", []  # (a held unit fetched whole as its probe: its download works)
+            whole = self._ask(self._asks(unit_src, ref, whole=True))
+            if whole is None:
+                return "offline", []
+            if whole:
+                return "up", []
+            return "up", [h for h in held if h[0] == ref][:1] or [(ref, "download failed")]
+        for ref in [r for r in fetched if callable(getattr(self.srcs[r.source], "probe", None))][:1]:
+            answered = self._ask(self._asks(self.srcs[ref.source], ref, whole=True))
+            if answered is None:
+                return "offline", []
+            if answered:
+                return "up", []
+        return "content", []
+
+    def _charge(self, charge: Sequence[tuple[UnitRef, str]],
+                held: list[tuple[UnitRef, str]]) -> list[tuple[UnitRef, str]]:
+        """Charge the units in `charge` and return `held` without them."""
+        refs = [ref for ref, _ in charge]
+        for ref, message in charge:
+            self.progress.mark_failure(ref.source, ref.granule_id, message)
+        return [h for h in held if h[0] not in refs]
 
     def _settle(self, source: str, failure: str) -> bool:
         """Settle the held failures (and the caller's `failure`). Govinfo answers a probe: they
         are charged and True is returned. It doesn't: an outage; the error is logged, and this
         waits (OUTAGE_WAITS, probing after each) until govinfo answers (they are dropped,
-        uncharged: False, the requests are tried again) or the run stops (False), or until it
-        has waited OUTAGE_GIVE_UP seconds: then they are charged after all (True)."""
-        if self._probe(source, self.held):
+        uncharged: False, the requests are tried again) or the run stops (False). A held unit
+        whose own probe answered while its download failed is charged either way. The waits
+        grow until real work (a download, a listing) answers, not a probe, so no unit is retried
+        at the first wait over and over. Seconds waited while the listing answered but content
+        didn't count towards OUTAGE_GIVE_UP, across settles until real work answers: past it
+        they are charged after all (True), so a failure of the units' own that looks like an
+        outage never holds the run forever. Waits while the listing itself doesn't answer (the
+        Mac offline) never count: those go on, uncharged, until govinfo is back or the run
+        stops."""
+        state, charge = self._probe(source, self.held)
+        self.held = self._charge(charge, self.held)
+        if state == "up":
             self._answered()
             return True
         held, self.held = self.held, []  # the outage's, not the units', unless it never ends
         self.progress.log_error(source, "govinfo unreachable", f"{failure}; waiting and trying again")
-        waited = 0.0
         while not self._halted():
+            if state == "content" and self.outage_waited >= OUTAGE_GIVE_UP:
+                self.progress.log_error(source, "govinfo unreachable",
+                                        f"{failure}; content still failing after "
+                                        f"{self.outage_waited:.0f} s of waiting: charged to the units")
+                self._charge(held, [])
+                self.outage_waited = 0.0
+                return True
             wait = OUTAGE_WAITS[min(self.outage_waits, len(OUTAGE_WAITS) - 1)]
             self.outage_waits += 1
             self._outage_wait(wait)
-            waited += wait
             if self._halted():
                 break
-            if self._probe(source, held):
-                self._answered()
-                break
-            if waited >= OUTAGE_GIVE_UP:
-                self.progress.log_error(source, "govinfo unreachable",
-                                        f"{failure}; still failing after {waited:.0f} s of waiting: "
-                                        "charged to the units")
-                for ref, message in held:
-                    self.progress.mark_failure(ref.source, ref.granule_id, message)
-                return True
+            if state == "content":  # waited while govinfo answered all but content
+                self.outage_waited += wait
+            state, charge = self._probe(source, held)
+            held = self._charge(charge, held)
+            if state == "up":
+                break  # over: the rest are tried again, uncharged
         return False
 
     def _outage_wait(self, seconds: float) -> None:
