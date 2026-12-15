@@ -796,18 +796,74 @@ def test_outage_probe_after_a_scanned_fetch_asks_for_the_summary_only(tmp_path, 
     status, t = _run(tmp_path, w, [1941], ["CRECB-scanned"])
     assert status.state == "incomplete"  # the unit failed (charged: govinfo answered the probes)
     called = [c[0] for c in t.calls]
-    pdfs = [c for c in called if c.endswith("/pdf")]
+    pdfs = [c[0] for c in t.calls if c[0].endswith("/pdf") and not c[2].get("Range")]
     for gid in gids[:2]:  # downloaded once each: the probes never fetch a whole PDF again
         assert pdfs.count(f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/pdf") == 1
     probed = [gid for gid in gids[:2]
               if called.count(f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/summary") > 1]
     assert probed  # the probe was the last good unit's summary
+    ranged = [c for c in t.calls if c[0].endswith("/pdf") and c[2].get("Range")]
+    assert ranged  # the probe: the last good unit's summary plus the first bytes of its PDF
+    assert all(c[2]["Range"] == "bytes=0-1023" for c in ranged)
     src = ScannedSource(today=lambda: TODAY)
     client, t = _client(_fetch_routes(b""))
     src.probe(client, UnitRef("CRECB-scanned", P73, G73))
-    assert [c[0] for c in t.calls] == [f"https://api.govinfo.gov/packages/{P73}/granules/{G73}/summary"]
-    from crecsearch.sources.govinfo_articles import ArticleSource  # the same probe applies there
-    client, t = _client(_fetch_routes(b""))
-    ArticleSource("CREC", "CREC", "daily", (1994, None), today=lambda: TODAY).probe(
-        client, UnitRef("CREC", P73, G73))
-    assert [c[0] for c in t.calls] == [f"https://api.govinfo.gov/packages/{P73}/granules/{G73}/summary"]
+    assert [(c[0], c[2].get("Range")) for c in t.calls] == [
+        (f"https://api.govinfo.gov/packages/{P73}/granules/{G73}/summary", None),
+        (f"https://api.govinfo.gov/packages/{P73}/granules/{G73}/pdf", "bytes=0-1023")]
+    from crecsearch.sources.govinfo_articles import ArticleSource  # CREC probes by fetching again
+    assert getattr(ArticleSource, "probe", None) is None
+
+
+class _ContentOutage:
+    """Summaries and listings answer, but from the 2nd PDF request on, `n` PDF requests fail."""
+
+    def __init__(self, inner, n):
+        self.inner, self.n, self.count = inner, n, 0
+        self.calls = inner.calls
+
+    def __call__(self, url, params, headers=None):
+        if url.endswith("/pdf"):
+            self.count += 1
+            if 2 <= self.count < 2 + self.n:
+                self.calls.append((url, dict(params), dict(headers or {})))
+                return Response(500, {}, b"")
+        return self.inner(url, params, headers)
+
+
+def test_content_outage_with_summaries_answering_waits_and_charges_nothing(tmp_path, monkeypatch):
+    from crecsearch import indexer
+    waits = []
+    real = indexer._Run._outage_wait
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", (0.001,))
+    monkeypatch.setattr(indexer._Run, "_outage_wait",
+                        lambda self, sec: (waits.append(sec), real(self, sec))[1])
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    reg = Registry()
+    reg.register(ScannedSource(today=lambda: TODAY))
+    clock = FakeClock()
+    t = _ContentOutage(w.transport([1940, 1941, 1942]), 40)
+    client = GovInfo("k", transport=t, clock=clock, sleep=clock.sleep)
+    status = run(tmp_path, client, FakeEmbedder(8), sources=["CRECB-scanned"],
+                 start=date(1941, 1, 1), end=date(1941, 12, 31), stop=threading.Event(), registry=reg)
+    assert waits  # an outage: the run waited
+    assert status.state == "done", status  # and finished: no unit was marked failed
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "progress.db")
+    assert conn.execute("SELECT max(attempts), count(*) FROM units").fetchone() == (0, 3)
+    assert conn.execute("SELECT count(*) FROM units WHERE stage='failed'").fetchone() == (0,)
+
+
+def test_line_end_hyphen_across_a_page_break_joins_with_the_headers_out():  # fix round 2
+    """`com-` at the foot of a page, the running header, then `mittee`: the vocabulary is
+    built from the cleaned text, so the header's first token isn't taken for the right half
+    and `mittee` doesn't count as a standalone word (which would keep `com-mittee`)."""
+    pages = [header(3) + "\nSENATE\nWEDNESDAY, MARCH 6, 1873\nPAYMENT OF PENSIONS.\n"
+             "Mr. SMITH. The com bill went to the com-",
+             header(4) + "\nmittee on pensions, and the com adjourned."]
+    raw = raw73()
+    raw = RawUnit(raw.ref, raw.summary, "\f".join(pages).encode())
+    unit, debates = split(raw)
+    text = " ".join(p.text for _, ps in debates for p in ps)
+    assert "committee on pensions" in text and "com-mittee" not in text

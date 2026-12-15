@@ -157,10 +157,6 @@ class ArticleSource:
         html = client.content(link)
         return RawUnit(ref, {**summary, PACKAGE_KEY: self._package(client, ref.package_id)}, html)
 
-    def probe(self, client: "GovInfo", ref: UnitRef) -> dict:
-        """A cheap request about a fetched unit, for the indexer's outage probe: its summary."""
-        return client.summary(ref.package_id, ref.granule_id)
-
     def _package(self, client: "GovInfo", package_id: str) -> dict:
         if package_id in self._packages:
             self._packages.move_to_end(package_id)

@@ -20,7 +20,7 @@ parse and split agree), then split into debates at headings (`ocr.split_debates`
 passages; every passage is flagged scanned and links to the PDF page it starts on. A
 day-level granule holding several chambers gives debates of each chamber (the unit's chamber
 is the first). Trim cuts, missing openings, undecided trims and page headers disagreeing with
-the page offset are logged at parse. The outage probe (`probe`) asks for the summary only.
+the page offset are logged at parse. The outage probe (`probe`) asks for the summary and the first bytes of the PDF.
 """
 from __future__ import annotations
 
@@ -195,10 +195,14 @@ class ScannedSource:
         return RawUnit(ref, {**summary, PACKAGE_KEY: self._package(client, ref.package_id)},
                        text.encode("utf-8"))
 
-    def probe(self, client: "GovInfo", ref: UnitRef) -> dict:
+    def probe(self, client: "GovInfo", ref: UnitRef) -> bytes:
         """A cheap request about a fetched unit, for the indexer's outage probe: its summary
-        (never its PDF again, 18-28 MB for 1935)."""
-        return client.summary(ref.package_id, ref.granule_id)
+        plus the first bytes of its PDF (a Range request down the same content path as
+        `fetch`, never the whole PDF again: 18-28 MB for 1935)."""
+        link = (client.summary(ref.package_id, ref.granule_id).get("download") or {}).get("pdfLink")
+        if not link:
+            raise ValueError(f"{ref.granule_id}: no pdfLink in its summary")
+        return client.content_head(link)
 
     def _package(self, client: "GovInfo", package_id: str) -> dict:
         if package_id in self._packages:
@@ -231,7 +235,7 @@ class ScannedSource:
         text = raw.html.decode("utf-8", errors="replace")  # (ocr strips controls, keeping \f)
         numbers = ocr.page_numbers(text, day.year)
         cut = ocr.trim(text, chamber, day)
-        words = ocr.vocabulary(cut.text)
+        words = ocr.vocabulary(cut.text, numbers)
         sections = [(ch or chamber, ocr.clean(seg, numbers, words=words)) for ch, seg in cut.segments]
         return _Own(text, sections, cut, int(numbers[0]) if numbers[0] is not None else None,
                     text.count("\f") + 1)

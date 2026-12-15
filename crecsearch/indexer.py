@@ -321,12 +321,15 @@ class _Run:
 
     def _probe(self, source: str) -> bool:
         """True if govinfo answers a request other than the failing ones: the last request it
-        answered in this run, else (or if that fails) a one-day listing. An answer is a success
-        or an error of the request's own (404, say). False if neither answers or the run stops."""
+        answered in this run, else a one-day listing. An answer is a success or an error of the
+        request's own (404, say). False if it doesn't answer or the run stops. A listing is asked
+        only when there is no such request: the listing and the summaries can answer while the
+        content downloads (the units' PDFs and pages) fail, which is an outage too, so a request
+        that answered before and is now unreachable ends the probe."""
         src = self.srcs[source]
         day = self.end
         probes = [p for p in (self.good, lambda: next(iter(src.list_units(self.client, day, day)), None))
-                  if p is not None]
+                  if p is not None][:1]
         for probe in probes:
             if self._halted():
                 return False
@@ -336,7 +339,7 @@ class _Run:
                 if isinstance(exc, Stopped) or self._halted():
                     return False
                 if _unreachable(exc):
-                    continue
+                    return False
             return True
         return False
 

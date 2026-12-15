@@ -428,12 +428,18 @@ def _drop_edges(lines: list[str], printed: str | None) -> list[str]:
 _WORD = re.compile(r"[A-Za-z]+")
 
 
-def vocabulary(text_or_pages: str | Sequence[Sequence[str]]) -> set[str]:
+def vocabulary(text_or_pages: str | Sequence[Sequence[str]],
+               pages: Sequence[str | None] | None = None) -> set[str]:
     """The unit's words (lower case, split at hyphens and other non-letters), without the
     halves of words broken at a line end (the last word of a line ending in a hyphen or a soft
-    hyphen, the first word of the line after it): the words `_joint` asks about."""
+    hyphen, the first word of the line after it): the words `_joint` asks about. Given text
+    ("\\f" between pages), it is read as `clean` reads it, without each page's running header,
+    page number and debris (`pages`: the printed page numbers, default none known), so a word
+    broken across a page break pairs its halves."""
     if isinstance(text_or_pages, str):
-        text_or_pages = [_lines(p) for p in _strip_controls(text_or_pages).split("\f")]
+        raw = _strip_controls(text_or_pages).split("\f")
+        nums = list(pages) if pages is not None else [None] * len(raw)
+        text_or_pages = [_drop_edges(_lines(p), nums[i]) for i, p in enumerate(raw)]
     out: set[str] = set()
     broken = False
     for lines in text_or_pages:

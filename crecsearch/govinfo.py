@@ -52,6 +52,18 @@ def _httpx_transport(url: str, params: dict, headers: dict | None = None) -> Res
     import httpx
 
     try:
+        if (headers or {}).get("Range"):
+            # a ranged request: read at most the bytes asked for, even if the server ignores
+            # the Range header and answers 200 with the whole file
+            want = int(headers["Range"].rsplit("-", 1)[1]) + 1
+            with httpx.stream("GET", url, params=params, headers=headers, timeout=60.0,
+                              follow_redirects=True) as r:
+                body = b""
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) >= want:
+                        break
+                return Response(r.status_code, dict(r.headers), body[:want])
         r = httpx.get(url, params=params, headers=headers, timeout=60.0, follow_redirects=True)
     except httpx.TransportError as e:
         raise ConnectionError(str(e)) from e
@@ -106,8 +118,8 @@ class GovInfo:
             self._wait(wait)
 
     # -- requests -----------------------------------------------------
-    def _get(self, url: str, params: dict | None = None) -> bytes:
-        headers = {"X-Api-Key": self._key}
+    def _get(self, url: str, params: dict | None = None, extra: dict | None = None) -> bytes:
+        headers = {"X-Api-Key": self._key, **(extra or {})}
         last_status = 0
         for attempt in range(len(BACKOFF) + 1):
             self._throttle()
@@ -161,6 +173,11 @@ class GovInfo:
     def content(self, url: str) -> bytes:
         """Raw bytes of a content link from a summary's `download` block."""
         return self._get(url)
+
+    def content_head(self, url: str, size: int = 1024) -> bytes:
+        """The first `size` bytes of a content link (an HTTP Range request, reading no more
+        than that): a small request down the same path as `content`, to probe it with."""
+        return self._get(url, extra={"Range": f"bytes=0-{size - 1}"})[:size]
 
 
 def _retry_after(headers: dict) -> float | None:
