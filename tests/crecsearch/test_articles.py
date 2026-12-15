@@ -360,3 +360,68 @@ def test_indexer_runs_crecb_fixture(tmp_path):
         assert (unit.volume, unit.congress, unit.edition) == (151, 109, "bound")
         assert passages[0].citation.startswith("151 Cong. Rec. 2899")
         assert passages[-1].citation.endswith(" (2005)")
+
+
+# ---- bound citation year (the volume's) ------------------------------------------------------
+def _late(gid_year: int, *, granule_date: str | None, issued: str, header_year: int = 2005,
+          legislative_day: str | None = None):
+    """The CRECB fixture moved to a late part: package CRECB-{gid_year}-pt20, printed in Jan 2006."""
+    ref, s, html = crecb()
+    pkg = f"CRECB-{gid_year}-pt20"
+    gid = f"{pkg}-Pg28001-3"
+    s.update(granuleId=gid, packageId=pkg, dateIssued=issued)
+    for key, value in (("granuleDate", granule_date), ("legislativeDay", legislative_day)):
+        if value is None:
+            s.pop(key, None)
+        else:
+            s[key] = value
+    html = html.replace(b"Volume 151 (2005), Part 3", f"Volume 151 ({header_year}), Part 20".encode())
+    return RawUnit(UnitRef("CRECB-digital", pkg, gid), s, html)
+
+
+def test_late_december_bound_debate_cites_the_volume_year():
+    raw = _late(2005, granule_date="2005-12-21", issued="2006-01-03")
+    src = get("CRECB-digital")
+    unit = src.parse(raw)
+    assert (unit.date, unit.year) == (date(2005, 12, 21), 2005)
+    [(_, passages)] = src.split(unit, raw, cfg())
+    assert all(p.citation.endswith(" (2005)") for p in passages)
+
+
+def test_bound_debate_after_new_year_in_old_volume_cites_the_volume_year():
+    raw = _late(2005, granule_date="2006-01-02", issued="2006-01-03")
+    unit = get("CRECB-digital").parse(raw)
+    assert (unit.date, unit.year) == (date(2006, 1, 2), 2005)
+    [(_, passages)] = get("CRECB-digital").split(unit, raw, cfg())
+    assert passages[0].citation.endswith(" (2005)")
+
+
+def test_bound_date_never_taken_from_a_publication_date_in_another_year():
+    raw = _late(2005, granule_date=None, issued="2006-01-03")
+    with pytest.raises(ValueError, match="date"):
+        get("CRECB-digital").parse(raw)
+    raw = _late(2005, granule_date=None, legislative_day="2005-12-21", issued="2006-01-03")
+    assert get("CRECB-digital").parse(raw).date == date(2005, 12, 21)
+    raw = _late(2005, granule_date=None, issued="2005-12-30")  # in the volume's year: usable
+    unit = get("CRECB-digital").parse(raw)
+    assert (unit.date, unit.year) == (date(2005, 12, 30), 2005)
+
+
+def test_bound_volume_year_cross_checked_with_the_header():
+    with pytest.raises(ValueError, match="year"):
+        get("CRECB-digital").parse(_late(2005, granule_date="2005-12-21", issued="2006-01-03",
+                                         header_year=2006))
+    ref, s, html = crecb()  # no year in the package id: the header's
+    raw = _late(2005, granule_date="2005-12-21", issued="2006-01-03")
+    s.update(granuleId="CRECB-X-Pg1-1", packageId="CRECB-X")
+    unit = get("CRECB-digital").parse(RawUnit(UnitRef("CRECB-digital", "CRECB-X", "CRECB-X-Pg1-1"),
+                                              s, raw.html))
+    assert unit.year == 2005
+    unit = get("CRECB-digital").parse(RawUnit(UnitRef("CRECB-digital", "CRECB-X", "CRECB-X-Pg1-1"),
+                                              s, no_header(raw.html).replace(b"(2005)", b"")))
+    assert unit.year == 2005  # neither: the debate date's year (granuleDate), never dateIssued's
+
+
+def test_bound_debate_dated_outside_its_volume_is_refused():
+    with pytest.raises(ValueError, match="outside volume year"):
+        get("CRECB-digital").parse(_late(2005, granule_date="2007-03-01", issued="2006-01-03"))

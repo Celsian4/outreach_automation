@@ -127,12 +127,15 @@ def _fsync_dir(path: Path) -> None:
 
 
 def _unit(row) -> Unit:
+    """A Unit from the _UNIT_COLS columns followed by `year`."""
     (source, unit_id, package_id, day, congress, session, chamber, edition, volume, title,
-     pdf_url, details_url, scanned, first, last) = row
-    return Unit(source=source, unit_id=unit_id, package_id=package_id, date=date.fromisoformat(day),
+     pdf_url, details_url, scanned, first, last, year) = row
+    day = date.fromisoformat(day)
+    return Unit(source=source, unit_id=unit_id, package_id=package_id, date=day,
                 congress=congress, session=session, chamber=chamber, edition=edition,
                 volume=volume, title=title, pdf_url=pdf_url, details_url=details_url,
-                scanned=bool(scanned), pages=None if first is None else (first, last))
+                scanned=bool(scanned), pages=None if first is None else (first, last),
+                volume_year=None if year == day.year else year)
 
 
 def _debate(row) -> Debate:
@@ -334,7 +337,7 @@ class Index:
                                  f"than the unit's ({unit.source})")
         if self.has_unit(unit.source, unit.unit_id):
             raise ValueError(f"unit already indexed: {unit.source} {unit.unit_id}")
-        year = unit.date.year
+        year = unit.year  # a bound unit's volume year
         first, last = unit.pages if unit.pages else (None, None)
         c = self.conn
         c.execute("BEGIN IMMEDIATE")
@@ -644,7 +647,7 @@ class Index:
     def debate(self, debate_id: str) -> tuple[Debate, Unit, list[Passage]]:
         row = self.conn.execute(
             f"SELECT d.id, {', '.join('d.' + c.strip() for c in _DEBATE_COLS.split(','))}, "
-            f"{', '.join('u.' + c.strip() for c in _UNIT_COLS.split(','))} "
+            f"{', '.join('u.' + c.strip() for c in _UNIT_COLS.split(','))}, u.year "
             "FROM debates d JOIN units u ON u.id = d.unit WHERE d.debate_id=?", (debate_id,)).fetchone()
         if row is None:
             raise KeyError(f"no debate {debate_id!r}")

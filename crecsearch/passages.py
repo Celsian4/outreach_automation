@@ -28,7 +28,7 @@ _TERMINAL = re.compile(r"(?:[.?!:;]|--|;\s+(?:and|or))[\"'`)\]]*$")  # ends a se
 _SEPARATOR = re.compile(r"^\s*_{3,}\s*$")
 _PAGE_RANGE = re.compile(r"^\s*([A-Z]?)(\d+)\s*(?:-\s*([A-Z]?)(\d+))?\s*$")
 _HEADER_PAGES = re.compile(r"^\[Pages? ([^\]]+)\]$")
-_VOLUME = re.compile(r"\bVolume (\d+)\b")
+_VOLUME = re.compile(r"\bVolume (\d+)\b(?: \((\d{4})\))?")  # bound: `Volume 151 (2005)`
 _CHAMBERS = {"[senate]": "senate", "[house]": "house", "[house of representatives]": "house",
              "[extensions of remarks]": "extensions", "[extensions]": "extensions",
              "[daily digest]": "digest"}
@@ -58,6 +58,7 @@ class Header:
     volume: int | None = None
     chamber: str | None = None
     pages: tuple[str, str] | None = None
+    year: int | None = None  # the bound volume's year (`Volume 151 (2005)`); daily has none
 
 
 def parse_page_range(value: str | int | None) -> tuple[str, str] | None:
@@ -134,23 +135,25 @@ def _read(html: bytes) -> tuple[str, list[str], list[str]]:
 
 
 def _header(title: str, lines: list[str]) -> Header:
-    volume = chamber = pages = None
+    volume = chamber = pages = year = None
     for line in lines:
         m = _VOLUME.search(line)
         if m and volume is None:
-            volume = int(m.group(1))
+            volume, year = int(m.group(1)), (int(m.group(2)) if m.group(2) else None)
         chamber = chamber or _CHAMBERS.get(line.lower())
         m = _HEADER_PAGES.match(line)
         if m and pages is None:
             pages = parse_page_range(m.group(1))
     if volume is None:
         m = _VOLUME.search(title)
-        volume = int(m.group(1)) if m else None
-    return Header(volume, chamber, pages)
+        if m:
+            volume, year = int(m.group(1)), (int(m.group(2)) if m.group(2) else None)
+    return Header(volume, chamber, pages, year)
 
 
 def read_header(html: bytes) -> Header:
-    """Volume, chamber and page range from the body's header block (volume also from <title>)."""
+    """Volume (with a bound volume's year), chamber and page range from the body's header block
+    (volume and year also from <title>)."""
     title, header, _ = _read(html)
     return _header(title, header)
 

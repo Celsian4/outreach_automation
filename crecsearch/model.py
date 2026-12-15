@@ -22,6 +22,15 @@ class Unit:
     details_url: str
     scanned: bool
     pages: tuple[str, str] | None
+    # the bound volume's year when it differs from the date's (a debate of Jan 1-3 printed in
+    # the previous year's volume); None: the date's year. See `year`.
+    volume_year: int | None = None
+
+    @property
+    def year(self) -> int:
+        """The year the unit is cited and filed under: a bound unit's volume year, else the
+        year of its date."""
+        return self.volume_year if self.volume_year is not None else self.date.year
 
 
 @dataclass(frozen=True)

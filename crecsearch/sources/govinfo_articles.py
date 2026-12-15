@@ -36,6 +36,7 @@ CLASSES = {"SENATE": "senate", "HOUSE": "house", "EXTENSIONS": "extensions", "DA
 _PREFIX_CHAMBER = {"S": "senate", "H": "house", "E": "extensions", "D": "digest"}
 _PAGE_IN_ID = re.compile(r"-Pg([A-Z]?\d+)(?:-\d+)?$")
 _DATE_IN_ID = re.compile(r"-(\d{4}-\d{2}-\d{2})(?=-|$)")
+_YEAR_IN_PACKAGE = re.compile(r"[A-Z]+-(\d{4})-")  # `CRECB-2005-pt3`
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -123,7 +124,12 @@ class ArticleSource:
             raise ValueError(f"summary is for package {s.get('packageId')!r}, not {package_id!r}")
         header = read_header(raw.html)
         package = s.get(PACKAGE_KEY) or {}
-        day = self._date(s, granule_id, package_id)
+        volume_year = self._volume_year(package_id, header.year, granule_id)
+        day = self._date(s, granule_id, package_id, volume_year)
+        if self.edition == "bound":
+            volume_year = volume_year or day.year  # the debate's date, never dateIssued's
+            if day.year not in (volume_year, volume_year + 1):
+                raise ValueError(f"{granule_id}: dated {day}, outside volume year {volume_year}")
         volume = _int(package.get("volume")) or header.volume
         if volume is None:
             raise ValueError(f"{granule_id}: no volume in the package summary or the text")
@@ -142,16 +148,42 @@ class ArticleSource:
             title=" ".join(clean_text(str(s.get("title") or "")).split()) or "Untitled",
             pdf_url=f"{PUBLIC}/content/pkg/{package_id}/pdf/{granule_id}.pdf",
             details_url=self._details(s, package_id, granule_id),
-            scanned=False, pages=pages)
+            scanned=False, pages=pages,
+            volume_year=volume_year if volume_year not in (None, day.year) else None)
 
-    def _date(self, s: dict, granule_id: str, package_id: str) -> date:
-        # the daily edition is cited by its issue date; the bound edition by the day of the debate
-        keys = ("dateIssued", "granuleDate") if self.edition == "daily" else ("granuleDate", "dateIssued")
-        for value in [s.get(k) for k in keys] + [
-                m.group(1) for m in (_DATE_IN_ID.search(granule_id), _DATE_IN_ID.search(package_id)) if m]:
+    def _volume_year(self, package_id: str, header_year: int | None, granule_id: str) -> int | None:
+        """A bound unit's volume year, from the package id (`CRECB-2005-pt3`) and the header
+        (`Volume 151 (2005)`), which must agree; None for the daily edition or if neither has it."""
+        if self.edition != "bound":
+            return None
+        m = _YEAR_IN_PACKAGE.match(package_id)
+        id_year = int(m.group(1)) if m else None
+        if id_year is not None and header_year is not None and id_year != header_year:
+            raise ValueError(f"{granule_id}: volume year {header_year} in the text, "
+                             f"{id_year} in the package id")
+        return id_year if id_year is not None else header_year
+
+    def _date(self, s: dict, granule_id: str, package_id: str, volume_year: int | None) -> date:
+        # the daily edition is cited by its issue date; the bound edition by the day of the
+        # debate. A bound granule's dateIssued is its part's date (2005-03-10 for a debate of
+        # 2005-02-28; January of the next year for a late-December debate), so it is used only
+        # as a last resort and only when it falls in the volume's year.
+        if self.edition == "daily":
+            values = [s.get("dateIssued"), s.get("granuleDate")]
+        else:
+            values = [s.get("granuleDate"), s.get("legislativeDay")]
+        values += [m.group(1) for m in (_DATE_IN_ID.search(granule_id), _DATE_IN_ID.search(package_id)) if m]
+        for value in values:
             day = _day(value) if value else None
             if day is not None:
                 return day
+        if self.edition == "bound":
+            day = _day(s.get("dateIssued")) if s.get("dateIssued") else None
+            if day is not None and day.year == volume_year:
+                return day
+            raise ValueError(f"{granule_id}: no debate date in the summary or the id (dateIssued "
+                             f"{s.get('dateIssued')!r} is the part's, not usable for volume year "
+                             f"{volume_year})")
         raise ValueError(f"{granule_id}: no date in the summary or the id")
 
     @staticmethod

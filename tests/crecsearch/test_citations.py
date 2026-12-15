@@ -43,3 +43,12 @@ def test_bluebook_month_abbreviations(month, abbr):
 def test_empty_page_refused():
     with pytest.raises(ValueError):
         cite(daily(vol=171, d=date(2025, 9, 3)), "", "S1")
+
+
+def test_bound_citation_year_is_the_volume_year():
+    # a debate of Jan 2, 2013 printed in volume 158 (2012) is cited with the volume's year
+    u = unit("B2", source="CRECB-digital", edition="bound", volume=158, day=date(2013, 1, 2),
+             volume_year=2012)
+    assert u.year == 2012
+    assert cite(u, "1234", "1234") == "158 Cong. Rec. 1234 (2012)"
+    assert daily(vol=171, d=date(2025, 9, 3)).year == 2025  # no volume year: the date's

@@ -196,6 +196,17 @@ def test_remove_source_year_range(ix):
     assert _counts(ix)["passages"] == 2
 
 
+def test_bound_unit_filed_under_its_volume_year(ix):
+    # a debate of Jan 2, 2013 printed in volume 158 (2012): stored, filtered and cited as 2012
+    u = f.unit("B1", source="CRECB-digital", edition="bound", day=date(2013, 1, 2), volume_year=2012)
+    add(ix, u, ["late session words"])
+    ix.flush_shards()
+    assert ix.coverage() == {"CRECB-digital": {2012: 1}}
+    assert ix.debate("B1-d0")[1] == u
+    assert len(ix.fts(["late"], IndexFilters(year_from=2012, year_to=2012), 10)) == 1
+    assert ix.fts(["late"], IndexFilters(year_from=2013), 10) == []
+
+
 def test_bound_replaces_daily_for_year(ix):
     assert ix.setting("keep_daily_where_bound") == "0"
     expect = {}
