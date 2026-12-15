@@ -12,11 +12,14 @@ if TYPE_CHECKING:
     from crecsearch.govinfo import GovInfo
 
 
-# Which source covers which years (Ruling H). Bound volumes from DIGITAL_BOUND_FROM on have
-# text (CRECB-digital); earlier ones are scans (CRECB-scanned). The daily edition (CREC) is
-# indexed from DAILY_FROM, the bound edition before it.
+# Which source covers which years. Bound volumes from DIGITAL_BOUND_FROM on have text
+# (CRECB-digital, to the present); SCANNED_FROM to DIGITAL_BOUND_FROM - 1 are scans
+# (CRECB-scanned, Ruling H). The daily edition (CREC) is on govinfo from DAILY_FROM. Where both
+# editions exist the bound one is preferred: the indexer skips (and later drops) a year's daily
+# edition once the bound edition covers that year, unless keep_daily_where_bound is 1.
+SCANNED_FROM = 1873
 DIGITAL_BOUND_FROM = 2000
-DAILY_FROM = 2018
+DAILY_FROM = 1994
 
 
 @dataclass(frozen=True)
@@ -34,8 +37,12 @@ class RawUnit:
 
 
 class Source(Protocol):
+    """A record source. Optionally it also has `issue_days(client, year) -> set[date]`, the
+    days of calendar `year` it has published; daily and bound sources that have it take part in
+    preferring the bound edition (see crecsearch.indexer)."""
     name: str
     years: tuple[int, int | None]
+    edition: str  # "bound" or "daily"
 
     def list_units(self, client: "GovInfo", start: date, end: date) -> Iterator[UnitRef]: ...
 

@@ -59,9 +59,12 @@ def words(text: str) -> int:
 
 # ---- registry ------------------------------------------------------------------------------
 def test_sources_registered_with_years():
-    assert (DIGITAL_BOUND_FROM, DAILY_FROM) == (2000, 2018)
+    # the daily edition from its first year on govinfo, the born-digital bound edition from
+    # Ruling H's split year, both to the present (the bound edition is preferred where it exists)
+    assert (DIGITAL_BOUND_FROM, DAILY_FROM) == (2000, 1994)
     assert get("CREC").years == (DAILY_FROM, None)
-    assert get("CRECB-digital").years == (DIGITAL_BOUND_FROM, DAILY_FROM - 1)
+    assert get("CRECB-digital").years == (DIGITAL_BOUND_FROM, None)
+    assert (get("CREC").edition, get("CRECB-digital").edition) == ("daily", "bound")
     assert {"CREC", "CRECB-digital"} <= set(DEFAULT_REGISTRY.available())
 
 
@@ -246,14 +249,15 @@ def test_list_units_skips_front_matter_issue_and_other_collections():
     assert [r.granule_id for r in refs] == [CREC_G, f"{CREC_PKG}-pt1-PgD904", f"{CREC_PKG}-pt2-PgS6600"]
     assert all(r.source == "CREC" and r.package_id == CREC_PKG for r in refs)
     assert t.calls[0][1]["collection"] == "CREC"
-    routes = {
-        "/published/2005-01-01/2005-12-31": page([CRECB_PKG, "GPO-CRECB-2005-pt1-v151-1"]),
+    routes = {  # a bound listing runs to today (late parts), and keeps the volume's parts
+        f"/published/2005-01-01/{TODAY}": page([CRECB_PKG, "GPO-CRECB-2005-pt1-v151-1",
+                                                "CRECB-2006-pt1"]),
         f"/packages/{CRECB_PKG}/granules": ok({"granules": [
             _granule(f"{CRECB_PKG}-issue-2005-02-28", "ISSUE"), _granule(CRECB_G, "SENATE")],
             "nextPage": None}),
     }
     client, t = _client(routes)
-    refs = list(get("CRECB-digital").list_units(client, date(2005, 1, 1), date(2005, 12, 31)))
+    refs = list(_sources().get("CRECB-digital").list_units(client, date(2005, 1, 1), date(2005, 12, 31)))
     assert [r.granule_id for r in refs] == [CRECB_G]
     assert t.calls[0][1]["collection"] == "CRECB"
 
@@ -341,7 +345,7 @@ def test_indexer_runs_crecb_fixture(tmp_path):
     ref, s, html = crecb()
     base = f"/packages/{CRECB_PKG}/granules/{CRECB_G}"
     routes = {
-        "/published/2005-01-01/2005-12-31": page([CRECB_PKG]),
+        f"/published/2005-01-01/{TODAY}": page([CRECB_PKG]),
         f"/packages/{CRECB_PKG}/granules": ok({"granules": [
             _granule(f"{CRECB_PKG}-issue-2005-02-28", "ISSUE"), _granule(CRECB_G, "SENATE")],
             "nextPage": None}),
@@ -350,10 +354,8 @@ def test_indexer_runs_crecb_fixture(tmp_path):
         f"/packages/{CRECB_PKG}/summary": ok(load("CRECB-2005", "package-summary.json")),
     }
     client, _ = _client(routes)
-    reg = Registry()
-    reg.register(get("CRECB-digital"))
     status = run(tmp_path, client, FakeEmbedder(8), sources=["CRECB-digital"], start=date(2005, 1, 1),
-                 end=date(2005, 12, 31), stop=threading.Event(), registry=reg)
+                 end=date(2005, 12, 31), stop=threading.Event(), registry=_sources())
     assert status.state == "done", status
     with Index(tmp_path) as ix:
         debate, unit, passages = ix.debate(CRECB_G)
@@ -425,3 +427,313 @@ def test_bound_volume_year_cross_checked_with_the_header():
 def test_bound_debate_dated_outside_its_volume_is_refused():
     with pytest.raises(ValueError, match="outside volume year"):
         get("CRECB-digital").parse(_late(2005, granule_date="2007-03-01", issued="2006-01-03"))
+
+
+# ---- bound edition first: late parts, coverage, the swap ------------------------------------
+TODAY = date(2026, 12, 15)
+
+
+def _sources() -> Registry:
+    """Fresh CREC and CRECB-digital sources (no package cache shared), today fixed."""
+    reg = Registry()
+    reg.register(ArticleSource("CREC", "CREC", "daily", (DAILY_FROM, None), today=lambda: TODAY))
+    reg.register(ArticleSource("CRECB-digital", "CRECB", "bound", (DIGITAL_BOUND_FROM, None),
+                               today=lambda: TODAY))
+    return reg
+
+
+def _htm(header: str, title: str, text: str) -> bytes:
+    return (f"<html><head><title>{title}</title></head><body><pre>\n{header}\n\n\n"
+            f"                         {title}\n\n  {text}\n</pre></body></html>").encode()
+
+
+class World:
+    """A synthetic govinfo with daily issues and bound parts, served through FakeTransport."""
+
+    def __init__(self) -> None:
+        self.routes: dict = {}
+        self.daily: dict[int, list[str]] = {}
+        self.bound: list[tuple[str, date]] = []  # (package, dateIssued)
+
+    def _article(self, pkg: str, gid: str, cls: str, summary: dict, html: bytes) -> dict:
+        url = f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/htm"
+        self.routes[f"/packages/{pkg}/granules/{gid}/summary"] = ok(
+            dict(summary, granuleId=gid, packageId=pkg, granuleClass=cls,
+                 download={"htmLink": url}))
+        self.routes[f"/packages/{pkg}/granules/{gid}/htm"] = Response(200, {}, html)
+        return {"granuleId": gid, "granuleClass": cls}
+
+    def daily_issue(self, day: date) -> str:
+        pkg, vol = f"CREC-{day.isoformat()}", day.year - 1854
+        gid = f"{pkg}-pt1-PgS{day.timetuple().tm_yday}"
+        self.daily.setdefault(day.year, []).append(pkg)
+        header = (f"[Congressional Record Volume {vol}, Number 1 ({day:%A, %B} {day.day}, {day.year})]"
+                  f"\n[Senate]\n[Page S{day.timetuple().tm_yday}]\n[From the U.S. Government "
+                  f"Publishing Office, www.gpo.gov]")
+        g = self._article(pkg, gid, "SENATE",
+                          {"title": f"DAILY {day}", "dateIssued": day.isoformat()},
+                          _htm(header, f"DAILY {day}", f"Mr. SMITH. Daily words of {day}."))
+        self.routes[f"/packages/{pkg}/granules"] = ok({"granules": [g], "nextPage": None})
+        self.routes[f"/packages/{pkg}/summary"] = ok({"volume": str(vol)})
+        return gid
+
+    def bound_part(self, vol_year: int, part: int, days: list[date], issued: date | None = None) -> list[str]:
+        """Part `part` of the volume for `vol_year`: one ISSUE granule and one article per day."""
+        pkg, vol = f"CRECB-{vol_year}-pt{part}", vol_year - 1854
+        granules, gids = [], []
+        for i, day in enumerate(days):
+            granules.append({"granuleId": f"{pkg}-issue-{day.isoformat()}", "granuleClass": "ISSUE",
+                             "dateIssued": day.isoformat()})
+            page_no = 1000 * part + i
+            gid = f"{pkg}-Pg{page_no}-1"
+            header = (f"[Congressional Record (Bound Edition), Volume {vol} ({vol_year}), Part {part}]"
+                      f"\n[Senate]\n[Page {page_no}]\n[From the U.S. Government Publishing Office, "
+                      f"www.gpo.gov]")
+            granules.append(self._article(
+                pkg, gid, "SENATE", {"title": f"BOUND {day}", "granuleDate": day.isoformat(),
+                                     "dateIssued": (issued or days[-1]).isoformat()},
+                _htm(header, f"BOUND {day}", f"Mr. SMITH. Bound words of {day}.")))
+            gids.append(gid)
+        self.routes[f"/packages/{pkg}/granules"] = ok({"granules": granules, "nextPage": None})
+        self.routes[f"/packages/{pkg}/summary"] = ok({"volume": str(vol)})
+        self.bound.append((pkg, issued or days[-1]))
+        return gids
+
+    def transport(self, years) -> FakeTransport:
+        routes = dict(self.routes)
+        for y in years:
+            routes[f"/published/{y}-01-01/{y}-12-31?collection=CREC"] = page(self.daily.get(y, []))
+            routes[f"/published/{y}-01-01/{TODAY}?collection=CREC"] = page(self.daily.get(y, []))
+            routes[f"/published/{y}-01-01/{TODAY}?collection=CRECB"] = page(
+                [p for p, d in self.bound if d >= date(y, 1, 1)])
+        return FakeTransport(routes)
+
+
+def _index(home, world: World, years, *, sources=("CREC", "CRECB-digital"), keep: str | None = None):
+    if keep is not None:
+        with Index(home) as ix:
+            ix.config.set("keep_daily_where_bound", keep)
+    t = world.transport(range(min(years), max(years) + 1))
+    clock = FakeClock()
+    client = GovInfo("k", transport=t, clock=clock, sleep=clock.sleep)
+    status = run(home, client, FakeEmbedder(8), sources=list(sources), start=date(min(years), 1, 1),
+                 end=date(max(years), 12, 31), stop=threading.Event(), registry=_sources())
+    return status, t
+
+
+def _editions(home) -> dict[int, set[str]]:
+    with Index(home, readonly=True) as ix:
+        rows = ix.conn.execute("SELECT DISTINCT year, edition FROM passages").fetchall()
+    out: dict[int, set[str]] = {}
+    for year, edition in rows:
+        out.setdefault(year, set()).add(edition)
+    return out
+
+
+def _daily_progress(home, year: int) -> int:
+    with sqlite3.connect(home / "progress.db") as c:
+        return c.execute("SELECT count(*) FROM units WHERE source='CREC' AND year=?", (year,)).fetchone()[0]
+
+
+def test_late_bound_part_is_listed_under_its_volume_year():
+    w = World()
+    late = w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    old = w.bound_part(2019, 5, [date(2019, 6, 3)], issued=date(2023, 5, 1))  # published years later
+    new = w.bound_part(2021, 1, [date(2021, 3, 1)])
+    client, _ = _client(w.transport(range(2019, 2022)).routes)
+    src = _sources().get("CRECB-digital")
+
+    def listed(year):
+        return [r.granule_id for r in src.list_units(client, date(year, 1, 1), date(year, 12, 31))]
+    assert listed(2020) == late
+    assert listed(2019) == old
+    assert listed(2021) == new
+
+
+def test_late_bound_part_indexed_and_cited_under_its_volume_year(tmp_path):
+    w = World()
+    late = w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    status, _ = _index(tmp_path, w, [2020, 2021], sources=["CRECB-digital"])
+    assert status.state == "done", status
+    with Index(tmp_path) as ix:
+        assert ix.coverage() == {"CRECB-digital": {2020: 2, 2021: 1}}
+        _, unit, passages = ix.debate(late[1])
+        assert (unit.date, unit.year) == (date(2021, 1, 2), 2020)
+        assert passages[0].citation == "166 Cong. Rec. 30001 (2020)"
+
+
+def test_issue_days_span_the_volume_boundary():
+    w = World()
+    w.daily_issue(date(2021, 1, 2))
+    w.daily_issue(date(2021, 3, 1))
+    w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    client, _ = _client(w.transport(range(2020, 2022)).routes)
+    reg = _sources()
+    assert reg.get("CREC").issue_days(client, 2021) == {date(2021, 1, 2), date(2021, 3, 1)}
+    assert reg.get("CRECB-digital").issue_days(client, 2021) == {date(2021, 1, 2), date(2021, 3, 1)}
+    assert reg.get("CRECB-digital").issue_days(client, 2020) == {date(2020, 12, 21)}
+
+
+def test_bound_year_already_covered_skips_the_daily_edition(tmp_path):
+    w = World()
+    for day in (date(2016, 3, 1), date(2016, 3, 2)):
+        w.daily_issue(day)
+    w.bound_part(2016, 2, [date(2016, 3, 1), date(2016, 3, 2)])
+    status, t = _index(tmp_path, w, [2016])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2016: {"bound"}}
+    assert not any("/packages/CREC-" in c[0] for c in t.calls)  # daily never listed or fetched
+    assert _daily_progress(tmp_path, 2016) == 0
+
+
+def test_bound_year_arriving_after_the_daily_edition_swaps_it(tmp_path):
+    w = World()
+    days = [date(2021, 3, 1), date(2021, 3, 2)]
+    for day in days:
+        w.daily_issue(day)
+    status, _ = _index(tmp_path, w, [2021])  # no bound volume yet: the daily edition
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2021: {"daily"}}
+    w.bound_part(2021, 1, days[:1])  # the first part only: the daily edition stays
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2021: {"daily", "bound"}}
+    w.bound_part(2021, 2, days[1:])  # the year is complete: the daily edition goes
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2021: {"bound"}}
+    assert _daily_progress(tmp_path, 2021) == 0
+    with Index(tmp_path, readonly=True) as ix:
+        assert ix.fts(["daily"], None, 10) == []
+        assert len(ix.fts(["bound"], None, 10)) == 2
+    status, t = _index(tmp_path, w, [2021])  # and stays so, without asking govinfo again
+    assert status.state == "done" and _editions(tmp_path) == {2021: {"bound"}}
+    assert not any("/packages/" in c[0] for c in t.calls)
+
+
+def test_keep_daily_where_bound_keeps_both_editions(tmp_path):
+    w = World()
+    days = [date(2021, 3, 1), date(2021, 3, 2)]
+    for day in days:
+        w.daily_issue(day)
+    w.daily_issue(date(2016, 3, 1))
+    w.bound_part(2016, 2, [date(2016, 3, 1)])
+    status, _ = _index(tmp_path, w, [2016, 2021], keep="1")
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2016: {"daily", "bound"}, 2021: {"daily"}}
+    w.bound_part(2021, 1, days)  # a bound year arriving later: both stay searchable
+    status, _ = _index(tmp_path, w, [2016, 2021])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2016: {"daily", "bound"}, 2021: {"daily", "bound"}}
+    assert _daily_progress(tmp_path, 2021) == 2
+
+
+def test_unknown_bound_coverage_holds_the_daily_edition_back(tmp_path):
+    w = World()
+    w.daily_issue(date(2016, 3, 1))
+    w.bound_part(2016, 2, [date(2016, 3, 1)])
+    w.routes["/packages/CRECB-2016-pt2/granules"] = [  # listed once, then refused
+        w.routes["/packages/CRECB-2016-pt2/granules"], Response(404, {}, b"")]
+    status, _ = _index(tmp_path, w, [2016])
+    assert status.state == "incomplete"
+    assert any("bound edition coverage of 2016" in r for r in status.reasons), status.reasons
+    assert _editions(tmp_path) == {2016: {"bound"}}  # the daily edition waits, not indexed twice
+    w.routes["/packages/CRECB-2016-pt2/granules"] = w.routes["/packages/CRECB-2016-pt2/granules"][0]
+    status, _ = _index(tmp_path, w, [2016])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2016: {"bound"}}
+
+
+def test_nightly_update_relists_uncovered_bound_years_and_swaps(tmp_path):
+    from crecsearch import cli
+    w = World()
+    days = [date(2021, 3, 1), date(2021, 3, 2)]
+    for day in days:
+        w.daily_issue(day)
+    current = {"t": w.transport(range(2021, TODAY.year + 1))}
+    clock = FakeClock()
+    deps = cli.Deps(env={"GOVINFO_API_KEY": "k"}, registry=_sources(), platform="linux",
+                    today=lambda: TODAY, make_embedder=lambda cfg: FakeEmbedder(8),
+                    make_client=lambda key, share: GovInfo(key, transport=current["t"], clock=clock,
+                                                           sleep=clock.sleep))
+    home = str(tmp_path / "home")
+    assert cli.main(["index", "--from", "2021", "--to", "2021", "--home", home], deps) == 0
+    assert _editions(tmp_path / "home") == {2021: {"daily"}}
+    w.bound_part(2021, 1, days)  # GPO publishes the bound 2021 volume five years on
+    current["t"] = w.transport(range(2021, TODAY.year + 1))
+    assert cli.main(["update", "--home", home], deps) == 0
+    assert _editions(tmp_path / "home") == {2021: {"bound"}}
+
+
+def test_removing_the_bound_source_forgets_its_coverage(tmp_path):
+    from crecsearch.progress import Progress
+    w = World()
+    w.daily_issue(date(2016, 3, 1))
+    w.bound_part(2016, 2, [date(2016, 3, 1)])
+    _index(tmp_path, w, [2016])
+    with Progress(tmp_path / "progress.db") as p:
+        assert p.bound_covered(2016) == ["CRECB-digital"]
+        p.forget("CRECB-digital", 2016, 2016)  # as `crecsearch sources remove CRECB-digital` does
+        assert p.bound_covered(2016) == [] and p.covered_years() == {}
+
+
+def test_swap_waits_for_the_previous_volumes_late_part(tmp_path):
+    # Jan 2, 2021 is printed in volume 2020's last part: until that part is indexed, the daily
+    # edition of 2021 stays, even though the bound edition covers 2021 on govinfo
+    w = World()
+    for day in (date(2021, 1, 2), date(2021, 3, 1)):
+        w.daily_issue(day)
+    late = w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    good = w.routes[f"/packages/CRECB-2020-pt30/granules/{late[1]}/htm"]
+    w.routes[f"/packages/CRECB-2020-pt30/granules/{late[1]}/htm"] = Response(404, {}, b"")
+    status, _ = _index(tmp_path, w, [2020, 2021])
+    assert status.state == "incomplete"
+    assert _editions(tmp_path) == {2020: {"bound"}, 2021: {"bound"}}  # 2021: daily never listed
+    w.routes[f"/packages/CRECB-2020-pt30/granules/{late[1]}/htm"] = good
+    status, _ = _index(tmp_path, w, [2020, 2021])
+    assert status.state == "done", status
+    with Index(tmp_path, readonly=True) as ix:
+        assert ix.debate(late[1])[1].year == 2020
+
+
+def test_swap_of_indexed_daily_waits_for_the_previous_volumes_late_part(tmp_path):
+    w = World()
+    for day in (date(2021, 1, 2), date(2021, 3, 1)):
+        w.daily_issue(day)
+    status, _ = _index(tmp_path, w, [2020, 2021])  # daily first, no bound volume yet
+    assert _editions(tmp_path) == {2021: {"daily"}}
+    late = w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    good = w.routes[f"/packages/CRECB-2020-pt30/granules/{late[1]}/htm"]
+    w.routes[f"/packages/CRECB-2020-pt30/granules/{late[1]}/htm"] = Response(404, {}, b"")
+    status, _ = _index(tmp_path, w, [2020, 2021])
+    assert status.state == "incomplete"
+    assert _editions(tmp_path) == {2020: {"bound"}, 2021: {"daily", "bound"}}  # Jan 2 kept
+    w.routes[f"/packages/CRECB-2020-pt30/granules/{late[1]}/htm"] = good
+    status, _ = _index(tmp_path, w, [2020, 2021])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2020: {"bound"}, 2021: {"bound"}}
+
+
+def test_failed_bound_listing_never_swaps_on_partial_knowledge(tmp_path):
+    w = World()
+    days = [date(2021, 3, 1), date(2021, 3, 2)]
+    for day in days:
+        w.daily_issue(day)
+    w.bound_part(2021, 1, days[:1])
+    _index(tmp_path, w, [2021])
+    assert _editions(tmp_path) == {2021: {"daily", "bound"}}
+    w.bound_part(2021, 2, days[1:])
+    good = w.routes["/packages/CRECB-2021-pt2/granules"]
+    w.routes["/packages/CRECB-2021-pt2/granules"] = [Response(404, {}, b""), good]
+    status, _ = _index(tmp_path, w, [2021])  # the listing fails; coverage alone would say yes
+    assert status.state == "incomplete"
+    assert _editions(tmp_path) == {2021: {"daily", "bound"}}  # Mar 2 still searchable
+    w.routes["/packages/CRECB-2021-pt2/granules"] = good
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "done" and _editions(tmp_path) == {2021: {"bound"}}
+    with Index(tmp_path, readonly=True) as ix:
+        assert len(ix.fts(["bound"], None, 10)) == 2

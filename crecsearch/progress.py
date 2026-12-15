@@ -4,7 +4,9 @@ A unit's stage moves listed -> downloaded -> indexed, or to failed after MAX_ATT
 "indexed" is written only after the Index commit (and shard flush) that stored the unit, so a
 crash in between leaves the unit "downloaded" and the indexer, finding it already stored,
 just marks it. Listing is recorded per (source, date range) in `listings`, so a resumed run
-doesn't list again what it has already listed. Each saved batch is logged in `batches` (for
+doesn't list again what it has already listed. `bound_years` records the calendar years a
+bound-edition source covers in full (every daily issue's day is in it), so their daily edition
+is skipped and dropped (see indexer). Each saved batch is logged in `batches` (for
 speed), each failure in `errors` (for status). Safe to use from two threads and two processes.
 """
 from __future__ import annotations
@@ -35,6 +37,8 @@ CREATE TABLE IF NOT EXISTS errors(
     at REAL NOT NULL, source TEXT NOT NULL, unit_id TEXT NOT NULL, message TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS errors_at ON errors(at);
 CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bound_years(
+    source TEXT NOT NULL, year INTEGER NOT NULL, covered_on TEXT NOT NULL, PRIMARY KEY(source, year));
 """
 
 
@@ -138,6 +142,37 @@ class Progress:
             return new
         return self._write(fn)
 
+    # ---- bound edition coverage -------------------------------------------------------
+    def bound_covered(self, year: int) -> list[str]:
+        """The bound-edition sources recorded as covering calendar `year` (empty: none)."""
+        with self._lock:
+            return [r[0] for r in self.conn.execute(
+                "SELECT source FROM bound_years WHERE year=? ORDER BY source", (year,))]
+
+    def set_bound_covered(self, sources: Sequence[str], year: int, *, today: date | None = None) -> None:
+        on = (today or date.today()).isoformat()
+        self._write(lambda c: c.executemany(
+            "INSERT OR IGNORE INTO bound_years(source, year, covered_on) VALUES (?,?,?)",
+            [(s, year, on) for s in sources]))
+
+    def covered_years(self) -> dict[int, list[str]]:
+        """{year: bound sources covering it}."""
+        out: dict[int, list[str]] = {}
+        with self._lock:
+            for source, year in self.conn.execute(
+                    "SELECT source, year FROM bound_years ORDER BY year, source"):
+                out.setdefault(year, []).append(source)
+        return out
+
+    def indexed_counts(self, sources: Sequence[str], year: int) -> tuple[int, int]:
+        """(units, units indexed) of the sources in `year`."""
+        marks = ",".join("?" * len(sources))
+        with self._lock:
+            n, done = self.conn.execute(
+                f"SELECT count(*), coalesce(sum(stage='indexed'), 0) FROM units "
+                f"WHERE source IN ({marks}) AND year=?", [*sources, year]).fetchone()
+        return n, done
+
     # ---- work queues -----------------------------------------------------------------
     def pending(self, stage: str, sources: Sequence[str], year_from: int, year_to: int, *,
                 limit: int | None = None, exclude: set | frozenset = frozenset()
@@ -181,10 +216,12 @@ class Progress:
 
     # ---- stage changes ---------------------------------------------------------------
     def forget(self, source: str, year_from: int, year_to: int) -> None:
-        """Drop a source's units for the years, and the listings that touch them, so a later
-        run lists and fetches them again."""
+        """Drop a source's units for the years, the listings that touch them and the years it
+        was recorded as covering, so a later run lists and fetches them again."""
         def fn(c):
             c.execute("DELETE FROM units WHERE source=? AND year BETWEEN ? AND ?",
+                      (source, year_from, year_to))
+            c.execute("DELETE FROM bound_years WHERE source=? AND year BETWEEN ? AND ?",
                       (source, year_from, year_to))
             c.execute("DELETE FROM listings WHERE source=? AND CAST(substr(start,1,4) AS INTEGER)<=? "
                       "AND CAST(substr(end,1,4) AS INTEGER)>=?", (source, year_to, year_from))

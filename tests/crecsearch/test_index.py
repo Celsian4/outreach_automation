@@ -226,6 +226,13 @@ def test_bound_replaces_daily_for_year(ix):
     ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
 
 
+def test_daily_sources_of_a_year(ix):
+    add(ix, f.unit("D1", day=date(2016, 3, 1), edition="daily"), ["daily text"])
+    add(ix, f.unit("B1", day=date(2016, 3, 1), source="CRECB-digital", edition="bound"), ["bound"])
+    assert ix.daily_sources(2016) == {"CREC"}
+    assert ix.daily_sources(2017) == set()
+
+
 def test_bound_keeps_daily_when_setting_on(ix):
     ix.config.set("keep_daily_where_bound", "1")
     add(ix, f.unit("D2016", day=date(2016, 3, 1), edition="daily"), ["daily text"])

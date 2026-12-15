@@ -24,7 +24,8 @@ def page(package_ids, next=None, key: str = "packages") -> Response:
 
 
 class FakeTransport:
-    """Routes keyed by URL path; a list value is consumed one Response per call."""
+    """Routes keyed by URL path, or by `path?collection=NAME` for a request with that
+    collection (checked first); a list value is consumed one Response per call."""
 
     def __init__(self, routes: dict):
         self.routes = {k: (list(v) if isinstance(v, list) else v) for k, v in routes.items()}
@@ -33,6 +34,8 @@ class FakeTransport:
     def __call__(self, url: str, params: dict, headers: dict | None = None) -> Response:
         self.calls.append((url, dict(params), dict(headers or {})))
         path = urlparse(url).path
+        if params.get("collection") and f"{path}?collection={params['collection']}" in self.routes:
+            path = f"{path}?collection={params['collection']}"
         if path not in self.routes:
             return Response(404, {}, b"")
         r = self.routes[path]

@@ -2,21 +2,27 @@
 
 One govinfo granule is one unit and one debate, headed by the granule title. Units are listed
 per package from `/published` and the package's granule list (front matter and whole-day
-`ISSUE` granules, which have no page in their id, are not articles and are skipped). A unit is
+`ISSUE` granules, which have no page in their id, are not articles and are skipped). Daily
+issues are listed by issue date; bound parts by the volume year in their id, from `/published`
+up to today (a volume's last part is dated in the next year, and parts appear years later).
+`issue_days` tells the days a year each edition holds, so the indexer can prefer the bound
+edition (daily: the issues; bound: the parts' ISSUE granules). A unit is
 fetched as its granule summary, its htm body, and the package's volume, congress and session
 (stored in the summary under `_package`; the package summary is read once per package).
 
 Metadata falls back when a field is missing: volume from the body's header or <title>;
 congress and session from the date; chamber from the header or the id's page prefix; the page
 range from the summary, else the header's `[Pages ...]`, else the page in the granule id;
-title "Untitled". Citations come only from this metadata and the body's page markers.
+title "Untitled". A bound unit's year (its citation year) is the volume's, from the package id
+and the header, which must agree. Citations come only from this metadata and the body's page
+markers.
 """
 from __future__ import annotations
 
 import re
 from collections import OrderedDict
 from datetime import date
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 
 from crecsearch.citations import cite
 from crecsearch.model import Debate, Passage, Unit
@@ -74,21 +80,68 @@ def page_in_id(granule_id: str) -> str | None:
 class ArticleSource:
     """A govinfo collection whose granules are articles with htm text."""
 
-    def __init__(self, name: str, collection: str, edition: str, years: tuple[int, int | None]):
+    def __init__(self, name: str, collection: str, edition: str, years: tuple[int, int | None],
+                 *, today: Callable[[], date] = date.today):
         self.name, self.collection, self.edition, self.years = name, collection, edition, years
+        self.today = today
         self._packages: OrderedDict[str, dict] = OrderedDict()
 
     # ---- listing and fetching (network, through GovInfo) ----------------------------------
-    def list_units(self, client: "GovInfo", start: date, end: date) -> Iterator[UnitRef]:
-        for entry in client.published(self.collection, start, end):
+    def _package_ids(self, client: "GovInfo", start: date, end: date,
+                     volume_years: Iterable[int] | None = None) -> Iterator[str]:
+        """The collection's packages for start..end. Daily: issued in the range. Bound: the parts
+        of `volume_years` (default start..end's years) by the year in their id, wherever their
+        dateIssued falls from `start` to today: a volume's last part is dated in the next year
+        (it ends with the session's last days) and a part may be published years later."""
+        bound = self.edition == "bound"
+        years = set(volume_years if volume_years is not None else range(start.year, end.year + 1))
+        seen: set[str] = set()
+        for entry in client.published(self.collection, start, max(end, self.today()) if bound else end):
             package_id = str(entry.get("packageId") or "")
-            if not package_id.startswith(self.collection + "-"):
+            if not package_id.startswith(self.collection + "-") or package_id in seen:
                 continue  # another collection's id scheme (e.g. scanned GPO-CRECB-... volumes)
+            seen.add(package_id)
+            if bound:
+                m = _YEAR_IN_PACKAGE.match(package_id)
+                if m:
+                    if int(m.group(1)) not in years:
+                        continue
+                else:  # no year in the id: by its date, as the daily edition
+                    day = _day(entry.get("dateIssued")) if entry.get("dateIssued") else None
+                    if day is None or not start <= day <= end:
+                        continue
+            yield package_id
+
+    def list_units(self, client: "GovInfo", start: date, end: date) -> Iterator[UnitRef]:
+        for package_id in self._package_ids(client, start, end):
             for g in client.granules(package_id):
                 granule_id = str(g.get("granuleId") or "")
                 if g.get("granuleClass") == "ISSUE" or page_in_id(granule_id) is None:
                     continue
                 yield UnitRef(self.name, package_id, granule_id)
+
+    def issue_days(self, client: "GovInfo", year: int) -> set[date]:
+        """The days of calendar `year` this edition has published. Daily: its issues (one
+        package a day). Bound: the days of the ISSUE granules (one per day per part) of the parts
+        of volumes year-1 (whose last part holds the first days of `year`) and `year`."""
+        first, last = date(year, 1, 1), min(date(year, 12, 31), self.today())  # never the future
+        days: set[date] = set()
+        if self.edition == "daily":
+            for package_id in self._package_ids(client, first, last):
+                m = _DATE_IN_ID.search(package_id)
+                day = _day(m.group(1)) if m else None
+                if day is not None and day.year == year:
+                    days.add(day)
+            return days
+        for package_id in self._package_ids(client, first, last, (year - 1, year)):
+            for g in client.granules(package_id):
+                if g.get("granuleClass") != "ISSUE":
+                    continue
+                m = _DATE_IN_ID.search(str(g.get("granuleId") or ""))
+                day = _day(m.group(1) if m else g.get("dateIssued"))
+                if day is not None and day.year == year:
+                    days.add(day)
+        return days
 
     def fetch(self, client: "GovInfo", ref: UnitRef) -> RawUnit:
         summary = client.summary(ref.package_id, ref.granule_id)
@@ -216,7 +269,7 @@ class ArticleSource:
         return [(debate, passages)]
 
 
-CREC = ArticleSource("CREC", "CREC", "daily", (DAILY_FROM, None))
-CRECB_DIGITAL = ArticleSource("CRECB-digital", "CRECB", "bound", (DIGITAL_BOUND_FROM, DAILY_FROM - 1))
+CREC = ArticleSource("CREC", "CREC", "daily", (DAILY_FROM, None))  # issues listed by date
+CRECB_DIGITAL = ArticleSource("CRECB-digital", "CRECB", "bound", (DIGITAL_BOUND_FROM, None))
 register(CREC)
 register(CRECB_DIGITAL)

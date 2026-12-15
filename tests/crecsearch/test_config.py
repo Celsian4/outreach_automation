@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+from crecsearch.sources import DIGITAL_BOUND_FROM, SCANNED_FROM, get
 from crecsearch.config import DEFAULTS, REBUILD_SETTINGS, Config
 
 
@@ -68,8 +69,12 @@ def test_persists_in_meta_table():
 
 
 def test_sources_enabled_default_and_roundtrip(cfg):
-    assert cfg.sources_enabled == {"CRECB-scanned": [1873, None],
-                                   "CRECB-digital": [1873, None], "CREC": [1994, None]}
+    # the sources' own years: scanned bound 1873-1999, born-digital bound 2000 on, daily 1994 on
+    assert cfg.sources_enabled == {"CRECB-scanned": [1873, 1999],
+                                   "CRECB-digital": [2000, None], "CREC": [1994, None]}
+    assert cfg.sources_enabled == {
+        "CRECB-scanned": [SCANNED_FROM, DIGITAL_BOUND_FROM - 1],
+        "CRECB-digital": list(get("CRECB-digital").years), "CREC": list(get("CREC").years)}
     cfg.set_sources_enabled({"CREC": [2000, 2010]})
     assert cfg.sources_enabled == {"CREC": [2000, 2010]}
 

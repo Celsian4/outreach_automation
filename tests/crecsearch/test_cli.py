@@ -13,6 +13,7 @@ import pytest
 from crecsearch import cli
 from crecsearch.index import Index
 from crecsearch.progress import Progress
+from crecsearch.sources import DEFAULT_REGISTRY
 from tests.crecsearch import corpus
 from tests.crecsearch.fakes import FakeEmbedder
 
@@ -142,6 +143,29 @@ def test_sources_list_add_remove_validate_names(env, capsys):
     assert env("sources") == 0
     out = capsys.readouterr().out
     assert "FAKEA" in out and "2020-2021" in out and "FAKEB" in out and "not enabled" in out
+
+
+def test_sources_list_shows_each_real_sources_years(env, capsys):
+    env.deps.registry = DEFAULT_REGISTRY
+    assert env("sources") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "CREC: enabled 1994-present" in out
+    assert "CRECB-digital: enabled 2000-present" in out
+    assert "CRECB-scanned: enabled 1873-1999 (not available in this version)" in out
+    # a range stored by an older version, wider than the source: shown as the source's years
+    assert env("sources", "add", "CRECB-digital", "--from", "1873") == 0
+    assert "CRECB-digital enabled for 2000-present." in capsys.readouterr().out
+    assert env("sources") == 0
+    assert "CRECB-digital: enabled 2000-present" in capsys.readouterr().out.splitlines()
+    assert env("sources", "add", "CREC", "--from", "2010", "--to", "2012") == 0
+    assert "CREC enabled for 2010-2012." in capsys.readouterr().out
+
+
+def test_sources_add_outside_the_sources_years_says_so(env, capsys):
+    env.deps.registry = DEFAULT_REGISTRY
+    assert env("sources", "add", "CRECB-digital", "--from", "1900", "--to", "1950") == 0
+    out = capsys.readouterr().out
+    assert "CRECB-digital enabled for no years (it covers 2000-present)." in out
 
 
 def test_sources_remove_needs_confirmation(env, capsys):

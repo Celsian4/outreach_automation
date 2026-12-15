@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from crecsearch.sources import DAILY_FROM, DIGITAL_BOUND_FROM, SCANNED_FROM
+
 DEFAULTS: dict[str, str] = {
     "sections": "house,senate,extensions",
     "keep_daily_where_bound": "0",
@@ -19,10 +21,11 @@ DEFAULTS: dict[str, str] = {
     "cpu_cores": "0",
     "keep_raw": "1",
 }
+# every source over its own years (the constants the sources are registered with)
 DEFAULT_SOURCES_ENABLED: dict[str, list] = {
-    "CRECB-scanned": [1873, None],
-    "CRECB-digital": [1873, None],
-    "CREC": [1994, None],
+    "CRECB-scanned": [SCANNED_FROM, DIGITAL_BOUND_FROM - 1],
+    "CRECB-digital": [DIGITAL_BOUND_FROM, None],
+    "CREC": [DAILY_FROM, None],
 }
 REBUILD_SETTINGS = {"sections", "keep_daily_where_bound", "passage_words", "passage_min_words",
                     "passage_max_words", "overlap_paragraphs", "model", "dims"}

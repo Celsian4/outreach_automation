@@ -418,6 +418,11 @@ class Index:
             return self._delete_units("source=?", (name,))
         return self._delete_units("source=? AND year BETWEEN ? AND ?", (name, years[0], years[1]))
 
+    def daily_sources(self, year: int) -> set[str]:
+        """The sources holding daily-edition units dated in `year`."""
+        return {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT source FROM units WHERE edition='daily' AND year=?", (year,))}
+
     def replace_daily_with_bound(self, year: int) -> int:
         """Drop the daily edition for `year` (the bound edition replaces it) unless kept by setting."""
         self._writable()

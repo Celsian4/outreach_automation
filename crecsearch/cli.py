@@ -252,9 +252,23 @@ def _last_indexed(home: Path) -> date | None:
     return date.fromisoformat(row[0]) if row and row[0] else None
 
 
+def _first_daily_year(home: Path) -> int | None:
+    conn = sqlite3.connect((home / DB_NAME).absolute().as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        row = conn.execute("SELECT min(year) FROM units WHERE edition='daily'").fetchone()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
 def cmd_update(args, deps: Deps, argv: Sequence[str]) -> int:
     """The server's nightly run: new issues since a week before the last indexed day, and a
-    fresh listing of this and last year (late bound volumes), without keeping raw files."""
+    fresh listing of this and last year, without keeping raw files. With an enabled bound-edition
+    source it also runs over every year whose daily edition is still indexed, so bound parts GPO
+    publishes years later are found and the year swapped over (the indexer lists only the bound
+    years not yet covered; the rest is skipped as already listed)."""
     home = _home(args, deps)
     if not _has_index(home):
         raise CliError(f"No Record index at {home}; run crecsearch sync from the Mac first.")
@@ -266,6 +280,11 @@ def cmd_update(args, deps: Deps, argv: Sequence[str]) -> int:
     names = _enabled_names(_config(home), deps)
     if not names:
         raise CliError(f"No enabled sources are available. {_available_message(deps)}")
+    bound_from = [deps.registry.get(n).years[0] for n in names
+                  if indexer.edition_of(deps.registry.get(n)) == "bound"]
+    first_daily = _first_daily_year(home)
+    if bound_from and first_daily is not None:
+        start = min(start, date(max(first_daily, min(bound_from)), 1, 1))
     with _Running(home):
         with Index(home) as ix:
             if ix.config.get("keep_raw") != "0":
@@ -424,6 +443,16 @@ def _range_text(rng) -> str:
     return f"{rng[0]}-{rng[1] if rng[1] is not None else 'present'}"
 
 
+def _enabled_text(rng, years) -> str:
+    """An enabled range as the years actually indexed: narrowed to the source's own years."""
+    lo = max(rng[0], years[0])
+    ends = [y for y in (rng[1], years[1]) if y is not None]
+    hi = min(ends) if ends else None
+    if hi is not None and hi < lo:
+        return f"no years (it covers {_range_text(years)})"
+    return _range_text([lo, hi])
+
+
 def cmd_sources(args, deps: Deps, argv) -> int:
     home = _home(args, deps)
     action = args.action
@@ -431,7 +460,7 @@ def cmd_sources(args, deps: Deps, argv) -> int:
         enabled = _config(home).sources_enabled
         for name in deps.registry.available():
             if name in enabled:
-                print(f"{name}: enabled {_range_text(enabled[name])}")
+                print(f"{name}: enabled {_enabled_text(enabled[name], deps.registry.get(name).years)}")
             else:
                 print(f"{name}: not enabled")
         for name in sorted(set(enabled) - set(deps.registry.available())):
@@ -447,7 +476,7 @@ def cmd_sources(args, deps: Deps, argv) -> int:
             enabled = ix.config.sources_enabled
             enabled[args.name] = [lo, args.to_year]
             ix.config.set_sources_enabled(enabled)
-        print(f"{args.name} enabled for {_range_text([lo, args.to_year])}. "
+        print(f"{args.name} enabled for {_enabled_text([lo, args.to_year], src.years)}. "
               "Run crecsearch index to fetch it.")
         return 0
     return _sources_remove(home, args, deps)
