@@ -5,8 +5,8 @@ per package from `/published` and the package's granule list (front matter and w
 `ISSUE` granules, which have no page in their id, are not articles and are skipped). Daily
 issues are listed by issue date; bound parts by the volume year in their id, from `/published`
 up to today (a volume's last part is dated in the next year, and parts appear years later).
-`issue_days` tells the days a year each edition holds, so the indexer can prefer the bound
-edition (daily: the issues; bound: the parts' ISSUE granules). A unit is
+`issue_parts` tells the days a year each edition holds and the packages printing them, so the
+indexer can prefer the bound edition (daily: the issues; bound: the parts' ISSUE granules). A unit is
 fetched as its granule summary, its htm body, and the package's volume, congress and session
 (stored in the summary under `_package`; the package summary is read once per package).
 
@@ -121,17 +121,21 @@ class ArticleSource:
                 yield UnitRef(self.name, package_id, granule_id)
 
     def issue_days(self, client: "GovInfo", year: int) -> set[date]:
-        """The days of calendar `year` this edition has published. Daily: its issues (one
-        package a day). Bound: the days of the ISSUE granules (one per day per part) of the parts
-        of volumes year-1 (whose last part holds the first days of `year`) and `year`."""
+        """The days of calendar `year` this edition has published (the keys of `issue_parts`)."""
+        return set(self.issue_parts(client, year))
+
+    def issue_parts(self, client: "GovInfo", year: int) -> dict[date, set[str]]:
+        """{day of calendar `year`: the packages printing it}. Daily: its issues (one package a
+        day). Bound: the parts whose ISSUE granules (one per day per part) name the day, from
+        volumes year-1 (whose last part holds the first days of `year`) and `year`."""
         first, last = date(year, 1, 1), min(date(year, 12, 31), self.today())  # never the future
-        days: set[date] = set()
+        days: dict[date, set[str]] = {}
         if self.edition == "daily":
             for package_id in self._package_ids(client, first, last):
                 m = _DATE_IN_ID.search(package_id)
                 day = _day(m.group(1)) if m else None
                 if day is not None and day.year == year:
-                    days.add(day)
+                    days.setdefault(day, set()).add(package_id)
             return days
         for package_id in self._package_ids(client, first, last, (year - 1, year)):
             for g in client.granules(package_id):
@@ -140,7 +144,7 @@ class ArticleSource:
                 m = _DATE_IN_ID.search(str(g.get("granuleId") or ""))
                 day = _day(m.group(1) if m else g.get("dateIssued"))
                 if day is not None and day.year == year:
-                    days.add(day)
+                    days.setdefault(day, set()).add(package_id)
         return days
 
     def fetch(self, client: "GovInfo", ref: UnitRef) -> RawUnit:
@@ -220,11 +224,12 @@ class ArticleSource:
         # the daily edition is cited by its issue date; the bound edition by the day of the
         # debate. A bound granule's dateIssued is its part's date (2005-03-10 for a debate of
         # 2005-02-28; January of the next year for a late-December debate), so it is used only
-        # as a last resort and only when it falls in the volume's year.
+        # as a last resort and only when it falls in the volume's year. legislativeDay is never
+        # used: a Senate legislative day can be weeks before the calendar day.
         if self.edition == "daily":
             values = [s.get("dateIssued"), s.get("granuleDate")]
         else:
-            values = [s.get("granuleDate"), s.get("legislativeDay")]
+            values = [s.get("granuleDate")]
         values += [m.group(1) for m in (_DATE_IN_ID.search(granule_id), _DATE_IN_ID.search(package_id)) if m]
         for value in values:
             day = _day(value) if value else None

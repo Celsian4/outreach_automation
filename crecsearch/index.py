@@ -423,12 +423,28 @@ class Index:
         return {r[0] for r in self.conn.execute(
             "SELECT DISTINCT source FROM units WHERE edition='daily' AND year=?", (year,))}
 
-    def replace_daily_with_bound(self, year: int) -> int:
-        """Drop the daily edition for `year` (the bound edition replaces it) unless kept by setting."""
+    def daily_units(self, year: int, days: Iterable[date] | None = None) -> list[tuple[str, str]]:
+        """(source, unit_id) of the daily-edition units of `year` (only those dated on `days`
+        when given), sorted."""
+        where, params = self._daily_where(year, days)
+        return [(r[0], r[1]) for r in self.conn.execute(
+            f"SELECT source, unit_id FROM units WHERE {where} ORDER BY source, unit_id", params)]
+
+    def replace_daily_with_bound(self, year: int, days: Iterable[date] | None = None) -> int:
+        """Drop the daily edition for `year` (the bound edition replaces it) unless kept by
+        setting; only its units dated on `days` when given. Returns passages removed."""
         self._writable()
         if self.setting("keep_daily_where_bound") == "1":
             return 0
-        return self._delete_units("edition='daily' AND year=?", (year,))
+        return self._delete_units(*self._daily_where(year, days))
+
+    @staticmethod
+    def _daily_where(year: int, days: Iterable[date] | None) -> tuple[str, tuple]:
+        if days is None:
+            return "edition='daily' AND year=?", (year,)
+        isos = sorted({d.isoformat() for d in days})
+        return (f"edition='daily' AND year=? AND date IN ({','.join('?' * len(isos))})",
+                (year, *isos))
 
     def _delete_units(self, where: str, params: tuple) -> int:
         self._writable()

@@ -37,9 +37,11 @@ class RawUnit:
 
 
 class Source(Protocol):
-    """A record source. Optionally it also has `issue_days(client, year) -> set[date]`, the
-    days of calendar `year` it has published; daily and bound sources that have it take part in
-    preferring the bound edition (see crecsearch.indexer)."""
+    """A record source. Optionally it also has `issue_parts(client, year) -> dict[date, set[str]]`,
+    each day of calendar `year` it has published and the package ids printing it (for the bound
+    edition, the ids its `list_units` gives, so the indexer can tell which days its listings
+    hold); daily and bound sources that have it take part in preferring the bound edition (see
+    crecsearch.indexer)."""
     name: str
     years: tuple[int, int | None]
     edition: str  # "bound" or "daily"

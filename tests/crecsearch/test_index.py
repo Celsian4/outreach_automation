@@ -233,6 +233,19 @@ def test_daily_sources_of_a_year(ix):
     assert ix.daily_sources(2017) == set()
 
 
+def test_replace_daily_with_bound_only_on_given_days(ix):
+    add(ix, f.unit("D1", day=date(2016, 3, 1), edition="daily"), ["daily one"])
+    add(ix, f.unit("D2", day=date(2016, 3, 2), edition="daily"), ["daily two"], seed=2)
+    add(ix, f.unit("D3", day=date(2016, 3, 3), edition="daily"), ["daily three"], seed=3)
+    ix.flush_shards()
+    assert ix.daily_units(2016, {date(2016, 3, 1), date(2016, 3, 3)}) == [("CREC", "D1"), ("CREC", "D3")]
+    ix.replace_daily_with_bound(2016, days={date(2016, 3, 1), date(2016, 3, 3)})
+    assert ix.coverage() == {"CREC": {2016: 1}}
+    assert ix.daily_units(2016) == [("CREC", "D2")]
+    ix.replace_daily_with_bound(2016, days=set())  # no day given: nothing dropped
+    assert ix.coverage() == {"CREC": {2016: 1}}
+
+
 def test_bound_keeps_daily_when_setting_on(ix):
     ix.config.set("keep_daily_where_bound", "1")
     add(ix, f.unit("D2016", day=date(2016, 3, 1), edition="daily"), ["daily text"])

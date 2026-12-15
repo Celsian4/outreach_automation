@@ -23,14 +23,18 @@ waits. A run that finishes with a listing or units failed ends "incomplete", wit
 in its Status.
 
 Bound edition first: for each year a daily-edition source and a bound-edition source both
-cover (sources whose `edition` is "daily"/"bound" and that have `issue_days`), the bound
-sources are listed first (again on every run until the year is covered, so parts GPO publishes
-later are found) and then asked whether they cover the year: every day the daily edition has
-an issue for is in the bound edition. A covered year is recorded in progress.db; unless
-`keep_daily_where_bound` is 1 its daily edition is then neither listed nor downloaded, and once
-every bound unit of the year is indexed the run ends by dropping that year's daily edition from
-the index (`Index.replace_daily_with_bound`) and forgetting its progress. A year not yet covered
-keeps its daily edition (both editions are searchable meanwhile). If coverage can't be checked
+cover (sources whose `edition` is "daily"/"bound" and that have `issue_parts`), the bound
+sources are listed first, with the previous volume when it is in range (its last part prints
+the year's first days; again on every run until the year is covered, so parts GPO publishes
+later are found), and then asked whether they cover the year: every day the daily edition has
+an issue for is printed in bound packages this index has listed in full (their units are in
+progress). A day in a part never listed (the previous volume outside the bound source's years,
+or a part published since the listing) is unproven, and so is the year. A covered year is
+recorded in progress.db with each day's packages; unless `keep_daily_where_bound` is 1 its
+daily edition is then neither listed nor downloaded, and once every unit of those packages is
+indexed a run that wasn't paused ends by dropping the daily units dated on those days
+(`Index.replace_daily_with_bound`) and forgetting their progress. A year not yet covered keeps
+its daily edition (both editions are searchable meanwhile). If coverage can't be checked
 (govinfo refuses), the year's daily edition waits for the next run and the run is "incomplete".
 """
 from __future__ import annotations
@@ -155,9 +159,10 @@ def _unreachable(exc: BaseException) -> bool:
 
 
 def edition_of(src: Source) -> str | None:
-    """A source's edition ("daily" or "bound") if it can tell the days it covers, else None
-    (such sources take no part in preferring the bound edition)."""
-    return getattr(src, "edition", None) if callable(getattr(src, "issue_days", None)) else None
+    """A source's edition ("daily" or "bound") if it can tell the days it covers and the
+    packages printing them (`issue_parts`), else None (such sources take no part in preferring
+    the bound edition)."""
+    return getattr(src, "edition", None) if callable(getattr(src, "issue_parts", None)) else None
 
 
 @dataclass
@@ -202,6 +207,7 @@ class _Run:
         self.daily_names = [n for n in self.names if edition_of(srcs[n]) == "daily"]
         self.bound_names = [n for n in self.names if edition_of(srcs[n]) == "bound"]
         self.failed_coverage: dict[int, str] = {}  # year: why its bound coverage is unknown
+        self.listed_now: set[tuple[str, int]] = set()  # (source, year) listed in this run
         self.batch_passages = cfg.int("batch_passages")
         self.batch_seconds = cfg.int("batch_seconds")
         self.pause_path = home / PAUSE_NAME
@@ -263,14 +269,18 @@ class _Run:
                 names = [n for n in self.names if self.ranges[n][0] <= year <= self.ranges[n][1]]
                 daily = [n for n in names if n in self.daily_names]
                 rest = [n for n in names if n not in daily]  # bound first: they decide on daily
-                for name in rest if self.listing else ():
+                bound = [n for n in rest if n in self.bound_names]
+                # and the previous bound volume when in range: its last part prints the year's
+                # first days, and coverage counts only days of parts already listed
+                before = [n for n in bound if daily and self.ranges[n][0] <= year - 1]
+                for name, y in ([(n, year) for n in rest] + [(n, year - 1) for n in before]
+                                if self.listing else ()):
                     if self._halted():
                         return
-                    self._list(name, year)
+                    self._list(name, y)
                 if self._halted():
                     return
-                if daily and self._covered(year, [n for n in rest if n in self.bound_names],
-                                           daily) is not False and not self.keep_daily:
+                if daily and self._covered(year, bound, daily) is not False and not self.keep_daily:
                     names = rest  # covered (or not known yet): the bound edition only
                 for name in [n for n in daily if n in names] if self.listing else ():
                     if self._halted():
@@ -357,26 +367,35 @@ class _Run:
                 and any(self.ranges[n][0] <= year <= self.ranges[n][1] for n in self.daily_names))
 
     def _covered(self, year: int, bound: list[str], daily: list[str]) -> bool | None:
-        """Does the bound edition cover calendar `year` (every day with a daily issue is in
-        it)? True once recorded; else asked of govinfo (on the listing pass) and recorded when
-        so. None if it can't be told (govinfo refused, or the run stopped)."""
+        """Does the bound edition cover calendar `year`: is every day with a daily issue printed
+        in bound packages whose listing this index has completed (their units are in progress)?
+        True once recorded (with each day's packages, the swap's evidence); else asked of
+        govinfo (on the listing pass) and recorded when so. A day printed in a part not listed
+        (the previous volume outside the bound source's years, or a part published since the
+        listing) is unproven, and so is the year: False. None if it can't be told (govinfo
+        refused, a bound listing of the year or the year before failed in this run, or the run
+        stopped)."""
         if self.progress.bound_covered(year):
             return True
         if not self.listing:  # the retry pass: what the listing pass found
             return None if year in self.failed_coverage else False
         if not bound:
             return False
-        first, last = max(self.start, date(year, 1, 1)), min(self.end, date(year, 12, 31))
-        if any((n, first, last) in self.failed_listings for n in bound):
-            return None  # the bound listing failed: its units aren't all known yet
+        for y in (year, year - 1):
+            first, last = max(self.start, date(y, 1, 1)), min(self.end, date(y, 12, 31))
+            if any((n, first, last) in self.failed_listings for n in bound):
+                return None  # a bound listing failed: its units aren't all known yet
         tries = 0
         while not self._halted():
             try:
-                bound_days = set().union(*(self.srcs[n].issue_days(self.client, year) for n in bound))
-                daily_days = set()
-                if bound_days:  # (no bound part yet: not covered, no need to ask about daily)
-                    daily_days = set().union(*(self.srcs[n].issue_days(self.client, year)
-                                               for n in daily))
+                parts: dict[date, set[tuple[str, str]]] = {}
+                for n in bound:
+                    for day, packages in self.srcs[n].issue_parts(self.client, year).items():
+                        parts.setdefault(day, set()).update((n, p) for p in packages)
+                daily_days: set[date] = set()
+                if parts:  # (no bound part yet: not covered, no need to ask about daily)
+                    for n in daily:
+                        daily_days.update(self.srcs[n].issue_parts(self.client, year))
             except Exception as exc:
                 if isinstance(exc, Stopped) or self._halted():
                     return None
@@ -393,16 +412,21 @@ class _Run:
                 return None
             self._answered()
             self.failed_coverage.pop(year, None)
-            if daily_days and daily_days <= bound_days:
-                self.progress.set_bound_covered(bound, year)
-                return True
-            return False
+            if not daily_days or not daily_days <= set(parts):
+                return False
+            evidence = {day: parts[day] for day in daily_days}
+            listed = self.progress.package_counts(set().union(*evidence.values()))
+            if any(pair not in listed for pairs in evidence.values() for pair in pairs):
+                return False  # a part never listed: its days aren't known to be indexable
+            self.progress.set_bound_covered(year, evidence)
+            return True
         return None
 
     def _list(self, name: str, year: int) -> None:
         first = max(self.start, date(year, 1, 1))
         last = min(self.end, date(year, 12, 31))
-        if (year not in self.relist and not self._uncovered_bound(name, year)
+        if (name, year) in self.listed_now or (
+                year not in self.relist and not self._uncovered_bound(name, year)
                 and self.progress.is_listed(name, first, last)):
             return
         src = self.srcs[name]
@@ -431,6 +455,7 @@ class _Run:
             self._answered(lambda: next(iter(src.list_units(self.client, first, last)), None))
             self.progress.add_listed(name, first, last, units)
             self.failed_listings.pop((name, first, last), None)
+            self.listed_now.add((name, year))
             return
 
     def _download_year(self, names: list[str], year: int) -> None:
@@ -654,23 +679,26 @@ class _Run:
                 raise error
 
     def _swap(self) -> None:
-        """Drop the daily edition of every covered year whose bound units are all indexed (the
-        index's rows, then the progress units, so a later run doesn't fetch them again), unless
-        keep_daily_where_bound is 1."""
-        if self.index is None or self.keep_daily:
+        """Drop the daily edition of each covered year once every day of its evidence is
+        confirmed (all units of the bound packages printing that day are indexed): only the
+        daily units dated on those days, then their progress (so a later run doesn't fetch them
+        again). Not when keep_daily_where_bound is 1, nor when the run was paused or stopped."""
+        if self.index is None or self.keep_daily or self._halted():
             return
-        for year, bound in self.progress.covered_years().items():
-            n, done = self.progress.indexed_counts(bound, year)
-            before, before_done = self.progress.indexed_counts(bound, year - 1)
-            if not 0 < n == done or before != before_done:
-                # not all there yet (the year's own units, or the previous volume's, whose last
-                # part holds the year's first days): both editions stay until they are
+        for year in self.progress.covered_years():
+            days = self.progress.covered_days(year)
+            counts = self.progress.package_counts(set().union(*days.values()))
+            done = {pair for pair, (n, indexed) in counts.items() if n == indexed}
+            if any(not pairs <= done for pairs in days.values()):
+                # not all there yet (a part of the year, or the previous volume's last part,
+                # which prints the year's first days): both editions stay until they are
                 continue
-            stored = self.index.daily_sources(year)
-            if stored:
-                self.index.replace_daily_with_bound(year)
-            for name in sorted(set(self.daily_names) | stored):
-                self.progress.forget(name, year, year)
+            gone = self.index.daily_units(year, days)
+            if gone:
+                self.index.replace_daily_with_bound(year, days)
+            kept = self.index.daily_units(year)  # dated on days the bound edition doesn't prove
+            for name in sorted(set(self.daily_names) | {s for s, _ in gone}):
+                self.progress.forget(name, year, year, keep={u for s, u in kept if s == name})
 
     def _finish(self) -> Status:
         if self.stop.is_set():

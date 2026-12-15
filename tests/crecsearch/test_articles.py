@@ -403,7 +403,8 @@ def test_bound_date_never_taken_from_a_publication_date_in_another_year():
     with pytest.raises(ValueError, match="date"):
         get("CRECB-digital").parse(raw)
     raw = _late(2005, granule_date=None, legislative_day="2005-12-21", issued="2006-01-03")
-    assert get("CRECB-digital").parse(raw).date == date(2005, 12, 21)
+    with pytest.raises(ValueError, match="no debate date"):  # a legislative day is no calendar date
+        get("CRECB-digital").parse(raw)
     raw = _late(2005, granule_date=None, issued="2005-12-30")  # in the volume's year: usable
     unit = get("CRECB-digital").parse(raw)
     assert (unit.date, unit.year) == (date(2005, 12, 30), 2005)
@@ -509,16 +510,24 @@ class World:
         return FakeTransport(routes)
 
 
-def _index(home, world: World, years, *, sources=("CREC", "CRECB-digital"), keep: str | None = None):
+def _index(home, world: World, years, *, sources=("CREC", "CRECB-digital"), keep: str | None = None,
+           transport: FakeTransport | None = None, stop: threading.Event | None = None):
     if keep is not None:
         with Index(home) as ix:
             ix.config.set("keep_daily_where_bound", keep)
-    t = world.transport(range(min(years), max(years) + 1))
+    t = transport or world.transport(range(min(years), max(years) + 1))
     clock = FakeClock()
     client = GovInfo("k", transport=t, clock=clock, sleep=clock.sleep)
     status = run(home, client, FakeEmbedder(8), sources=list(sources), start=date(min(years), 1, 1),
-                 end=date(max(years), 12, 31), stop=threading.Event(), registry=_sources())
+                 end=date(max(years), 12, 31), stop=stop or threading.Event(), registry=_sources())
     return status, t
+
+
+def _days(home, edition: str) -> set[date]:
+    """The days of the index's units of `edition`."""
+    with Index(home, readonly=True) as ix:
+        rows = ix.conn.execute("SELECT DISTINCT date FROM units WHERE edition=?", (edition,)).fetchall()
+    return {date.fromisoformat(r[0]) for r in rows}
 
 
 def _editions(home) -> dict[int, set[str]]:
@@ -737,3 +746,118 @@ def test_failed_bound_listing_never_swaps_on_partial_knowledge(tmp_path):
     assert status.state == "done" and _editions(tmp_path) == {2021: {"bound"}}
     with Index(tmp_path, readonly=True) as ix:
         assert len(ix.fts(["bound"], None, 10)) == 2
+
+
+# ---- fix round 2: coverage only from completed listings; the swap only of confirmed days ----
+@pytest.mark.parametrize("narrowed", ["run_range", "sources_enabled"])
+def test_daily_day_printed_in_an_unlisted_previous_volume_is_never_dropped(tmp_path, narrowed):
+    # Jan 2, 2021 is printed only in volume 2020's last part. With the bound source starting at
+    # 2021 (`index --from 2021`, or `sources add CRECB-digital --from 2021`), volume 2020 is never
+    # listed, so nothing proves Jan 2 is in the bound edition: its daily text must stay.
+    w = World()
+    for day in (date(2021, 1, 2), date(2021, 3, 1)):
+        w.daily_issue(day)
+    w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    years = [2021]
+    if narrowed == "sources_enabled":
+        years = [2020, 2021]
+        with Index(tmp_path) as ix:
+            ix.config.set_sources_enabled({"CREC": [1994, None], "CRECB-digital": [2021, None]})
+    for _ in range(2):  # and not on a later run either
+        status, _ = _index(tmp_path, w, years)
+        assert status.state == "done", status
+        assert date(2021, 1, 2) in _days(tmp_path, "daily")
+    assert date(2021, 3, 1) in _days(tmp_path, "bound")
+
+
+def test_bound_part_published_between_listing_and_coverage_check_keeps_daily(tmp_path):
+    # GPO publishes part 2 (Mar 2) after the bound listing of 2021 but before the coverage check:
+    # coverage must not count a part that was never listed, and Mar 2 must stay searchable.
+    w = World()
+    days = [date(2021, 3, 1), date(2021, 3, 2)]
+    for day in days:
+        w.daily_issue(day)
+    w.bound_part(2021, 1, days[:1])
+    w.bound_part(2021, 2, days[1:])
+    t = w.transport(range(2021, 2022))
+    key = f"/published/2021-01-01/{TODAY}?collection=CRECB"
+    t.routes[key] = [page(["CRECB-2021-pt1"])] + [page(["CRECB-2021-pt1", "CRECB-2021-pt2"])] * 20
+    status, _ = _index(tmp_path, w, [2021], transport=t)
+    assert status.state == "done", status
+    assert date(2021, 3, 2) in _days(tmp_path, "daily") | _days(tmp_path, "bound")
+    status, _ = _index(tmp_path, w, [2021])  # the next run lists part 2 and swaps
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2021: {"bound"}}
+    assert _days(tmp_path, "bound") == set(days)
+
+
+def test_swap_drops_only_daily_units_of_days_confirmed_in_the_bound_edition(tmp_path):
+    w = World()
+    for day in (date(2021, 3, 1), date(2021, 3, 2), date(2021, 3, 3)):
+        w.daily_issue(day)
+    _index(tmp_path, w, [2021])
+    assert _days(tmp_path, "daily") == {date(2021, 3, 1), date(2021, 3, 2), date(2021, 3, 3)}
+    w.daily[2021].remove("CREC-2021-03-03")  # no longer among govinfo's daily issues
+    w.bound_part(2021, 1, [date(2021, 3, 1), date(2021, 3, 2)])
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "done", status
+    assert _days(tmp_path, "daily") == {date(2021, 3, 3)}  # not in the bound edition: kept
+    assert _days(tmp_path, "bound") == {date(2021, 3, 1), date(2021, 3, 2)}
+    assert _daily_progress(tmp_path, 2021) == 1
+
+
+def test_paused_run_does_not_swap(tmp_path, monkeypatch):
+    from crecsearch import indexer
+    w = World()
+    days = [date(2021, 3, 1), date(2021, 3, 2)]
+    for day in days:
+        w.daily_issue(day)
+    _index(tmp_path, w, [2021])
+    w.bound_part(2021, 1, days)
+    real = indexer._Run._pass
+
+    def pass_then_pause(self):
+        real(self)
+        self.stop.set()  # paused just after the work is done, before the swap
+    monkeypatch.setattr(indexer._Run, "_pass", pass_then_pause)
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "paused"
+    assert _editions(tmp_path) == {2021: {"daily", "bound"}}
+    monkeypatch.setattr(indexer._Run, "_pass", real)
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "done" and _editions(tmp_path) == {2021: {"bound"}}
+
+
+def test_bound_date_never_taken_from_the_legislative_day():
+    # a Senate legislative day can be weeks before the calendar day: never the date, and never
+    # a reason to refuse a unit that has a usable date
+    raw = _late(2005, granule_date=None, legislative_day="2005-12-01", issued="2005-12-30")
+    assert get("CRECB-digital").parse(raw).date == date(2005, 12, 30)
+    raw = _late(2005, granule_date=None, legislative_day="2004-11-30", issued="2005-12-30")
+    assert get("CRECB-digital").parse(raw).date == date(2005, 12, 30)
+    raw = _late(2005, granule_date="2005-12-21", legislative_day="2003-01-07", issued="2006-01-03")
+    assert get("CRECB-digital").parse(raw).date == date(2005, 12, 21)
+
+
+def test_previous_volume_listed_once_per_run(tmp_path):
+    w = World()
+    for day in (date(2021, 1, 2), date(2021, 3, 1)):
+        w.daily_issue(day)
+    w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    status, t = _index(tmp_path, w, [2020, 2021])
+    assert status.state == "done", status
+    assert _editions(tmp_path) == {2020: {"bound"}, 2021: {"bound"}}  # 2021 covered on the first run
+    granule_lists = [c for c in t.calls if c[0].endswith("/packages/CRECB-2020-pt30/granules")]
+    assert len(granule_lists) == 3  # listed once (for 2021's coverage), issue_parts of 2021 and 2020
+
+
+def test_coverage_recorded_without_evidence_is_checked_again(tmp_path):
+    from crecsearch.progress import Progress
+    with sqlite3.connect(tmp_path / "progress.db") as c:  # an index from before the evidence
+        c.execute("CREATE TABLE bound_years(source TEXT NOT NULL, year INTEGER NOT NULL, "
+                  "covered_on TEXT NOT NULL, PRIMARY KEY(source, year))")
+        c.execute("INSERT INTO bound_years VALUES ('CRECB-digital', 2021, '2026-12-01')")
+    with Progress(tmp_path / "progress.db") as p:
+        assert p.bound_covered(2021) == [] and p.covered_years() == {}
