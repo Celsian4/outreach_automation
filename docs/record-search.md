@@ -168,11 +168,26 @@ built (`setup.sh`/`update.sh`); nothing downloads it later. It must be the same 
 index was built with: the `MODEL_ID` line in the `Dockerfile` must equal `DEFAULTS["model"]` in
 `crecsearch/config.py` (and the index's `model` setting, `crecsearch config` on the Mac).
 
+The model is Google's **EmbeddingGemma 2** (`google/embeddinggemma-2`, model card:
+<https://ai.google.dev/gemma/docs/embeddinggemma/model_card_2>), loaded text-only (its 270M
+text encoder; the image and audio encoders are left out) with its `SearchQuery` prompt for
+searches and `Document` prompt for the Record's passages. Its license is Apache 2.0, and
+Google's Gemma prohibited-use policy applies to how it is used.
+
+**Pinning the version.** By default the index uses the model's latest files. To pin them
+(recommended before a long index run, so the server's searches match the Mac's index), take
+the commit hash from the model's "Files and versions" page on Hugging Face and, on the Mac,
+`crecsearch config set model_revision HASH` before indexing; then set the same hash in the
+`Dockerfile`'s `ARG MODEL_REVISION=` line (an empty line means the latest). Changing it later
+means `crecsearch index --rebuild`. The `sentence-transformers` and `transformers` versions
+are pinned in `deploy/requirements-search.txt` and `pyproject.toml` (keep them equal).
+
 If the download fails, the website is still built and runs; the build prints one line
 starting `WARNING: the Record search model MODEL_ID=...` and the Record search page (and the
 nightly update's log) says **"Search model not installed"**. Usual causes and fixes:
 
-* **The model is gated on Hugging Face** (you must accept its licence there). Accept it with
+* **The model is gated on Hugging Face** (only if its page asks you to accept its licence
+  before downloading; otherwise no token is needed). Accept it with
   your Hugging Face account, create a *read* token at <https://huggingface.co/settings/tokens>,
   and add one line to `/opt/templatemerge/.env` on the server
   (`sudo nano /opt/templatemerge/.env`):
@@ -184,6 +199,6 @@ nightly update's log) says **"Search model not installed"**. Usual causes and fi
   Then run `sudo bash /opt/templatemerge/src/deploy/update.sh`. The token is optional, read
   only by `setup.sh`/`update.sh`, and handed to the build as a BuildKit secret: it is never a
   build argument, never stored in the image, and never printed.
-* **A wrong `MODEL_ID`.** Fix it in `crecsearch/config.py` and the `Dockerfile`, then
-  `update.sh`.
+* **A wrong `MODEL_ID` or `MODEL_REVISION`.** Fix it in `crecsearch/config.py` (or the
+  index's `model_revision`) and the `Dockerfile`, then `update.sh`.
 * **No network during the build.** Run `update.sh` again later.

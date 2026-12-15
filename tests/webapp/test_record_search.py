@@ -407,3 +407,27 @@ def test_dims_mismatch_message_is_fixed_text(data_dir, clock, indexed):
     r = results(c)
     assert r.status_code == 503 and "doesn't match the index" in html.unescape(r.text)
     assert "expected" not in r.text.lower() and "shape" not in r.text.lower()
+
+
+def test_query_embedder_loads_the_index_model_revision():
+    # I4: the server embeds queries with the exact model revision the Mac built the index with
+    from webapp.search import _Embedders
+
+    class Ix:
+        def __init__(self, revision):
+            self.values = {"model": "google/embeddinggemma-2", "dims": "8", "model_revision": revision}
+
+        def setting(self, name):
+            return self.values[name]
+
+    calls = []
+
+    def factory(model, dims, **kw):
+        calls.append((model, dims, kw))
+        return FakeEmbedder(8)
+    e = _Embedders(factory)
+    e.get(Ix(""))
+    e.get(Ix(""))
+    e.get(Ix("0123abc"))
+    assert calls == [("google/embeddinggemma-2", 8, {}),
+                     ("google/embeddinggemma-2", 8, {"revision": "0123abc"})]

@@ -134,9 +134,11 @@ class _Embedders:
 
     def get(self, index: Index):
         model, dims = index.setting("model"), int(index.setting("dims"))
+        revision = index.setting("model_revision")
+        key = (model, dims, revision)
         with self._lock:
-            if self._embedder is None or self._key != (model, dims):
-                if self._failed and self._failed[0] == (model, dims) \
+            if self._embedder is None or self._key != key:
+                if self._failed and self._failed[0] == key \
                         and time.monotonic() - self._failed[1] < MODEL_RETRY_SECONDS:
                     if self._failed[2]:
                         raise ModelNotInstalled(model)
@@ -146,14 +148,15 @@ class _Embedders:
                     from crecsearch.embed import Embedder
                     factory = Embedder
                 try:
-                    self._embedder, self._key = factory(model, dims), (model, dims)
+                    extra = {"revision": revision} if revision else {}
+                    self._embedder, self._key = factory(model, dims, **extra), key
                 except ModelNotInstalled as exc:
                     log.error("Record search: %s", exc)
-                    self._failed = ((model, dims), time.monotonic(), True)
+                    self._failed = (key, time.monotonic(), True)
                     raise
                 except Exception:
                     log.exception("Record search: the embedding model failed to load")
-                    self._failed = ((model, dims), time.monotonic(), False)
+                    self._failed = (key, time.monotonic(), False)
                     raise
                 self._failed = None
             return _Locked(self._embedder, self.query_lock)

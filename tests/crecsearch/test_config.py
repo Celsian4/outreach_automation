@@ -18,7 +18,12 @@ def test_config_defaults_and_set_validates(cfg):
     assert cfg.get("passage_words") == "300"
     assert cfg.int("dims") == 256
     assert cfg.get("sections") == "house,senate,extensions"
-    assert cfg.get("model") == "google/embeddinggemma-2-text"
+    assert cfg.get("model") == "google/embeddinggemma-2"
+    assert cfg.get("model_revision") == ""  # the latest
+    cfg.set("model_revision", " 0123abcdef ")
+    assert cfg.get("model_revision") == "0123abcdef"
+    cfg.set("model_revision", "")
+    assert cfg.get("model_revision") == ""
     cfg.set("passage_words", "350")
     assert cfg.int("passage_words") == 350
     cfg.set("sections", "house,digest")
@@ -38,6 +43,7 @@ def test_config_defaults_and_set_validates(cfg):
     ("batch_seconds", "3601"), ("rate_share_pct", "0"), ("rate_share_pct", "101"),
     ("cpu_cores", "257"), ("keep_raw", "2"), ("keep_daily_where_bound", "yes"),
     ("model", ""), ("sections", ""), ("sections", "house,bogus"),
+    ("model_revision", "a b"), ("model_revision", "x" * 101), ("model_revision", "../x"),
 ])
 def test_invalid_values_rejected(cfg, name, value):
     with pytest.raises(ValueError):
@@ -57,7 +63,7 @@ def test_unknown_setting_is_an_error(cfg):
 def test_rebuild_settings_flagged(cfg):
     assert REBUILD_SETTINGS == {"sections", "keep_daily_where_bound", "passage_words",
                                 "passage_min_words", "passage_max_words",
-                                "overlap_paragraphs", "model", "dims"}
+                                "overlap_paragraphs", "model", "model_revision", "dims"}
     assert Config.needs_rebuild("dims") and not Config.needs_rebuild("batch_seconds")
 
 

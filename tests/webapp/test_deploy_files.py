@@ -276,16 +276,24 @@ def test_dockerfile_installs_cpu_torch_then_search_extra_and_bakes_the_model():
     cpu = dockerfile.index("https://download.pytorch.org/whl/cpu")
     assert cpu < dockerfile.index('".[search]"')
     assert re.search(r"^ARG MODEL_ID=" + re.escape(DEFAULTS["model"]) + "$", dockerfile, re.M)
+    assert DEFAULTS["model"] == "google/embeddinggemma-2"
+    assert re.search(r"^ARG MODEL_REVISION=" + re.escape(DEFAULTS["model_revision"]) + "$",
+                     dockerfile, re.M)
+    assert '--revision "$MODEL_REVISION"' in dockerfile
     assert "HF_HOME=/srv/models" in dockerfile
     assert dockerfile.index("fetch-model.py") < dockerfile.index("HF_HUB_OFFLINE=1")
     assert dockerfile.index("USER app") > dockerfile.index("fetch-model.py")
 
 
-def test_search_requirements_are_separate_and_unpinned():
+def test_search_requirements_pin_the_embedding_library():
+    # I4: the Mac's document vectors and the server's query vectors come from the same code
     text = _text(DEPLOY / "requirements-search.txt")
     code = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
-    assert code == ["sentence-transformers"]
-    assert "unpinned" in text
+    assert [ln.split("==")[0] for ln in code] == ["sentence-transformers", "transformers"]
+    assert all(re.fullmatch(r"[a-z-]+==[\d.]+", ln) for ln in code), code
+    pyproject = _text(ROOT / "pyproject.toml")
+    for ln in code:  # the Mac's ".[search]" installs the same versions
+        assert f'"{ln}"' in pyproject, ln
     lock = _text(DEPLOY / "requirements.lock")
     assert re.search(r"^numpy==[\d.]+$", lock, re.M) and re.search(r"^httpx==[\d.]+$", lock, re.M)
     pins = [ln for ln in lock.splitlines() if ln and not ln.startswith("#")]
@@ -436,6 +444,24 @@ def test_fetch_model_failure_warns_once_and_lets_the_build_go_on(tmp_path):
     assert eval((tmp_path / "st.log").read_text()) == ("org/some-model", secret)
     # nothing half-downloaded stays behind to look like an installed model
     assert not (tmp_path / "models/hub/models--org--some-model").exists()
+
+
+def test_fetch_model_downloads_the_pinned_revision(tmp_path):
+    mods = tmp_path / "mods_rev"
+    mods.mkdir()
+    (mods / "sentence_transformers.py").write_text(
+        "import os\n"
+        "class SentenceTransformer:\n"
+        "    def __init__(self, model_id, token=None, revision=None, **kw):\n"
+        "        open(os.environ['ST_LOG'], 'w').write(repr((model_id, revision)))\n")
+    env = dict(os.environ, PYTHONPATH=str(mods), ST_LOG=str(tmp_path / "st.log"),
+               HF_HOME=str(tmp_path / "models"))
+    for extra, want in ((["--revision", "0123abc"], "0123abc"), (["--revision", ""], None), ([], None)):
+        r = subprocess.run([sys.executable, str(DEPLOY / "fetch-model.py"), "org/m",
+                            "--token-file", str(tmp_path / "none"), *extra],
+                           capture_output=True, text=True, env=env)
+        assert r.returncode == 0 and "WARNING" not in r.stderr, r.stderr
+        assert eval((tmp_path / "st.log").read_text()) == ("org/m", want)
 
 
 def test_fetch_model_success_is_quiet_and_works_without_a_token(tmp_path):

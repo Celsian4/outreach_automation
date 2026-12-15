@@ -21,7 +21,7 @@ RUN apt-get update \
 
 WORKDIR /srv/templatemerge
 # Record search: CPU-only torch first (the default wheel bundles ~2 GB of CUDA libraries the
-# server can't use), then the pinned set, then the unpinned embedding library.
+# server can't use), then the pinned set, then the pinned embedding library.
 COPY deploy/requirements.lock deploy/requirements-search.txt ./
 RUN pip install torch --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r requirements.lock -r requirements-search.txt
@@ -37,14 +37,17 @@ RUN pip install ".[search]" \
 # The embedding model is downloaded now, at build time, so the site and the nightly indexer
 # never fetch it at run time. MODEL_ID must be the index's model (crecsearch/config.py
 # DEFAULTS["model"]); build with --build-arg MODEL_ID=... if the index uses another.
+# MODEL_REVISION must be the index's model_revision setting (empty: the latest); pin both
+# together (crecsearch config set model_revision HASH on the Mac, and this build argument).
 # If the download fails the build still succeeds, without the model: fetch-model.py prints one
 # WARNING line and Record search then says "Search model not installed". A token for a gated
 # model comes only as the BuildKit secret "hf_token" (deploy/build-image.sh passes HF_TOKEN from
 # the server's .env), so it is in no image layer.
-ARG MODEL_ID=google/embeddinggemma-2-text
+ARG MODEL_ID=google/embeddinggemma-2
+ARG MODEL_REVISION=
 ENV HF_HOME=/srv/models
 COPY deploy/fetch-model.py ./deploy/
-RUN --mount=type=secret,id=hf_token,required=false python deploy/fetch-model.py "$MODEL_ID" \
+RUN --mount=type=secret,id=hf_token,required=false python deploy/fetch-model.py "$MODEL_ID" --revision "$MODEL_REVISION" \
  && mkdir -p /srv/models && chmod -R a+rX /srv/models
 ENV HF_HUB_OFFLINE=1
 

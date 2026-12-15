@@ -51,8 +51,9 @@ class _Model:
 
     instances: list["_Model"] = []
 
-    def __init__(self, model_id, device=None, truncate_dim=None):
+    def __init__(self, model_id, device=None, truncate_dim=None, **kwargs):
         self.args = (model_id, device, truncate_dim)
+        self.kwargs = kwargs
         self.calls: list[tuple] = []
         _Model.instances.append(self)
 
@@ -109,6 +110,61 @@ def test_embedder_falls_back_to_prompt_names(monkeypatch):
     assert [(c[0], c[2]) for c in m.calls] == [("encode", "document"), ("encode", "query")]
 
 
+def test_embeddinggemma_2_loads_text_only_with_its_retrieval_prompts(monkeypatch):
+    # I4: the text encoder alone (no vision or audio towers), the model card's query and
+    # document prompts, and no revision unless one is set
+    _fake_st(monkeypatch, _Model)
+    e = Embedder("google/embeddinggemma-2", 8)
+    m = _Model.instances[0]
+    assert m.args == ("google/embeddinggemma-2", None, 8)
+    assert m.kwargs == {"config_kwargs": {"vision_config": None, "audio_config": None}}
+    e.documents(["x"])
+    e.query("y")
+    assert [(c[0], c[2]) for c in m.calls] == [
+        ("encode_document", {"prompt_name": "Document", "convert_to_numpy": True}),
+        ("encode_query", {"prompt_name": "SearchQuery", "convert_to_numpy": True})]
+    Embedder("google/embeddinggemma-2", 8, revision="0123abc")
+    assert _Model.instances[1].kwargs["revision"] == "0123abc"
+    _fake_st(monkeypatch, _OldModel)
+    e = Embedder("google/embeddinggemma-2", 8)
+    e.documents(["x"])
+    e.query("y")
+    assert [(c[0], c[2]) for c in _Model.instances[0].calls] == [
+        ("encode", "Document"), ("encode", "SearchQuery")]
+
+
+def test_other_models_keep_their_own_default_prompts(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    e = Embedder("some/model", 8)
+    assert _Model.instances[0].kwargs == {}
+    e.documents(["x"])
+    assert _Model.instances[0].calls[0][2] == {"convert_to_numpy": True}
+
+
+def test_cli_embedder_passes_the_index_model_revision(monkeypatch):
+    from crecsearch import cli
+    from crecsearch.config import Config
+    import sqlite3
+    _fake_st(monkeypatch, _Model)
+    cfg = Config(sqlite3.connect(":memory:"))
+    cli._make_embedder(cfg)
+    assert "revision" not in _Model.instances[0].kwargs  # empty: the latest
+    cfg.set("model_revision", "0123abc")
+    cli._make_embedder(cfg)
+    assert _Model.instances[1].kwargs["revision"] == "0123abc"
+
+
+def test_offline_cache_check_uses_the_revision(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    hub = types.ModuleType("huggingface_hub")
+    seen = []
+    hub.try_to_load_from_cache = lambda repo_id, filename, revision=None: seen.append(revision) or "/x"
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    Embedder("org/here", 8, revision="0123abc")
+    assert seen and set(seen) == {"0123abc"}
+
+
 def test_embedder_truncates_wider_output(monkeypatch):
     class Wide(_Model):
         def _vecs(self, texts):
@@ -149,7 +205,7 @@ def test_embed_module_exposes_no_model_at_import():
 
 def _fake_hub(monkeypatch, cached: dict[str, str]):
     hub = types.ModuleType("huggingface_hub")
-    hub.try_to_load_from_cache = lambda repo_id, filename: cached.get(f"{repo_id}/{filename}")
+    hub.try_to_load_from_cache = lambda repo_id, filename, revision=None: cached.get(f"{repo_id}/{filename}")
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
 
 

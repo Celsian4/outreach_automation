@@ -24,7 +24,8 @@ web = [
     "pyotp",
     "templatemerge[files]",
 ]
-search = ["httpx", "numpy", "pypdf", "sentence-transformers", "templatemerge[web]"]
+search = ["httpx", "numpy", "pypdf", "sentence-transformers==6.3.0", "transformers==5.27.1",
+          "templatemerge[web]"]
 dev = ["pytest", "httpx", "numpy", "pypdf", "templatemerge[web]"]
 
 [project.scripts]

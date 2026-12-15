@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 
 from crecsearch.sources import DAILY_FROM, DIGITAL_BOUND_FROM, SCANNED_FROM
@@ -13,7 +14,8 @@ DEFAULTS: dict[str, str] = {
     "passage_min_words": "200",
     "passage_max_words": "400",
     "overlap_paragraphs": "1",
-    "model": "google/embeddinggemma-2-text",  # placeholder; Task 2 confirms the real id
+    "model": "google/embeddinggemma-2",  # EmbeddingGemma 2, text encoder only (see embed.py)
+    "model_revision": "",  # a Hugging Face revision (commit hash) to pin; empty: the latest
     "dims": "256",
     "batch_passages": "1000",
     "batch_seconds": "60",
@@ -28,7 +30,7 @@ DEFAULT_SOURCES_ENABLED: dict[str, list] = {
     "CREC": [DAILY_FROM, None],
 }
 REBUILD_SETTINGS = {"sections", "keep_daily_where_bound", "passage_words", "passage_min_words",
-                    "passage_max_words", "overlap_paragraphs", "model", "dims"}
+                    "passage_max_words", "overlap_paragraphs", "model", "model_revision", "dims"}
 SECTION_NAMES = ("house", "senate", "extensions", "digest")
 _RANGES = {
     "passage_words": (50, 2000), "passage_min_words": (50, 2000), "passage_max_words": (50, 2000),
@@ -37,6 +39,7 @@ _RANGES = {
     "keep_daily_where_bound": (0, 1),
 }
 _DIMS = (128, 256, 512, 768)
+_REVISION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # a commit hash, tag or branch
 _SOURCES_KEY = "sources_enabled"
 
 
@@ -88,6 +91,12 @@ class Config:
             text = str(value).strip()
             if not text:
                 raise ValueError("model must not be empty")
+            return text
+        if name == "model_revision":
+            text = str(value).strip()
+            if text and not _REVISION.fullmatch(text):
+                raise ValueError("model_revision must be empty (the latest) or a revision such as "
+                                 "a commit hash (letters, digits, . _ -, at most 100)")
             return text
         if name == "sections":
             parts = [p.strip() for p in str(value).split(",")]

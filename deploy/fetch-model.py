@@ -1,6 +1,6 @@
 """Image build step: download the Record search model into the image, or warn and go on.
 
-    python deploy/fetch-model.py MODEL_ID [--token-file /run/secrets/hf_token]
+    python deploy/fetch-model.py MODEL_ID [--revision REV] [--token-file /run/secrets/hf_token]
 
 Run by the Dockerfile with HF_HOME set. A Hugging Face token (for a gated model) is read from
 the BuildKit secret file, never from a build argument, so it is in no image layer. If the
@@ -44,12 +44,14 @@ def _remove_partial(model_id: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("model_id")
+    parser.add_argument("--revision", default="", help="commit hash to pin (empty: the latest)")
     parser.add_argument("--token-file", default=SECRET)
     args = parser.parse_args(argv)
     token = _token(args.token_file)
     try:
         from sentence_transformers import SentenceTransformer
-        SentenceTransformer(args.model_id, token=token)
+        extra = {"revision": args.revision} if args.revision else {}
+        SentenceTransformer(args.model_id, token=token, **extra)
     except Exception as exc:  # any failure: build the site without the model
         _remove_partial(args.model_id)
         print(f"WARNING: the Record search model MODEL_ID={args.model_id} could not be "

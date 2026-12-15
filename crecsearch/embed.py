@@ -30,16 +30,27 @@ def _offline() -> bool:
     return os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _cached(model_id: str) -> bool:
-    """True if `model_id` is a local folder or is in the Hugging Face cache (or we can't tell)."""
+def _cached(model_id: str, revision: str | None = None) -> bool:
+    """True if `model_id` (at `revision`) is a local folder or is in the Hugging Face cache (or
+    we can't tell)."""
     if Path(model_id).is_dir():
         return True
     try:
         from huggingface_hub import try_to_load_from_cache
     except ImportError:
         return True  # can't tell; let the load itself decide
-    return any(isinstance(try_to_load_from_cache(model_id, name), str)
+    return any(isinstance(try_to_load_from_cache(model_id, name, revision=revision), str)
                for name in ("modules.json", "config.json"))
+
+
+# Per model: load options and the prompt names for our "query" and "document" kinds. Google's
+# EmbeddingGemma 2 is multimodal; `config_kwargs` drops its vision and audio encoders, leaving
+# the 270M text model, and its retrieval prompts are "SearchQuery" (`task: search result |
+# query: ...`) and "Document" (`title: none | text: ...`). Other models use their own defaults.
+_MODELS: dict[str, tuple[dict, dict[str, str]]] = {
+    "google/embeddinggemma-2": ({"config_kwargs": {"vision_config": None, "audio_config": None}},
+                                {"query": "SearchQuery", "document": "Document"}),
+}
 
 
 def _normalise(v: np.ndarray, dims: int) -> np.ndarray:
@@ -60,28 +71,38 @@ def quantize(v: np.ndarray) -> np.ndarray:
 class Embedder:
     """A sentence-transformers model giving L2-normalised float32 vectors cut to `dims`.
 
-    Uses the model's own query and document prompts (`encode_query` / `encode_document`,
-    or `encode(prompt_name="query"/"document")` on older sentence-transformers).
-    `device` None lets sentence-transformers choose (MPS on a Mac, CUDA, else CPU).
+    Uses the model's query and document prompts (`encode_query` / `encode_document`, with the
+    prompt names `_MODELS` gives, or `encode(prompt_name=...)` on older sentence-transformers).
+    `device` None lets sentence-transformers choose (MPS on a Mac, CUDA, else CPU). `revision`
+    (a Hugging Face commit hash; None or empty: the latest) pins the model's files.
     """
 
-    def __init__(self, model_id: str, dims: int, device: str | None = None):
+    def __init__(self, model_id: str, dims: int, device: str | None = None,
+                 revision: str | None = None):
+        revision = revision or None
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError:
             raise ModelNotInstalled(model_id) from None
-        if _offline() and not _cached(model_id):
+        if _offline() and not _cached(model_id, revision):
             raise ModelNotInstalled(model_id)
 
         self.model_id = model_id
         self.dims = dims
-        self.model = SentenceTransformer(model_id, device=device, truncate_dim=dims)
+        options, self.prompts = _MODELS.get(model_id, ({}, {}))
+        kwargs = dict(options)
+        if revision:
+            kwargs["revision"] = revision
+        self.model = SentenceTransformer(model_id, device=device, truncate_dim=dims, **kwargs)
 
     def _encode(self, texts: list[str], kind: str) -> np.ndarray:
+        prompt = self.prompts.get(kind)
         method = getattr(self.model, f"encode_{kind}", None)
         if callable(method):
+            if prompt:
+                return method(texts, prompt_name=prompt, convert_to_numpy=True)
             return method(texts, convert_to_numpy=True)
-        return self.model.encode(texts, prompt_name=kind, convert_to_numpy=True)
+        return self.model.encode(texts, prompt_name=prompt or kind, convert_to_numpy=True)
 
     def documents(self, texts: list[str]) -> np.ndarray:
         if not texts:
