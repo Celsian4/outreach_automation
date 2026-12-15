@@ -10,7 +10,7 @@ The key is read from $GOVINFO_API_KEY, else the first line of
 For each era it records, under OUT/<era>/: package-summary.json, granules.json (first
 page), <granule>.summary.json and <granule>.htm, plus OUT/<era>/manifest.json.
 Bound volumes before 2000 offer no htm/txt (only mods/pdf/premis/zip links): then the first
-candidate's zip is inspected for an .htm/.txt member (skip with --no-zip); if it has none, later
+candidate's zip is inspected for an .htm/.txt member (only with --zip); if it has none, later
 candidates skip the zip, and the PDF's text layer (from the zip's PDF, else pdfLink) is extracted
 with crecsearch.pdftext and saved as <granule>.pdf.txt (pages separated by form feeds), plus the
 raw <granule>.pdf when under 2 MB. The manifest records link key, extractor and PDF page count.
@@ -326,7 +326,7 @@ def first_packages(gov: GovInfo, collection: str, start: date, end: date, n: int
 
 
 def record_era(gov: GovInfo, era: str, out_root: Path, candidates: int = CANDIDATES,
-               packages: int = PACKAGES, try_zip: bool = True) -> dict:
+               packages: int = PACKAGES, try_zip: bool = False) -> dict:
     """Record one era; the manifest's `ok` says whether its main (non-pt2) granule was recorded.
 
     CREC-2025 tries up to `packages` packages of the month until one has a Senate granule with members.
@@ -436,14 +436,16 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=Path("tests/crecsearch/fixtures"))
     ap.add_argument("--candidates", type=int, default=CANDIDATES,
                     help="granules of the wanted class to fetch; the largest body is kept")
-    ap.add_argument("--no-zip", action="store_true",
-                    help="for granules with no htm/txt link, go straight to the PDF (don't inspect zipLink)")
+    ap.add_argument("--zip", action="store_true",
+                    help="for granules with no htm/txt link, inspect the volume's zipLink first "
+                         "(off by default: the zip is the whole volume, 280 MB for 1873)")
+    ap.add_argument("--no-zip", action="store_true", help="the default (kept for old commands)")
     args = ap.parse_args(argv)
     gov = GovInfo(load_key(os.environ))
     failed = []
     try:
         for era in ERAS:
-            if not record_era(gov, era, args.out, args.candidates, try_zip=not args.no_zip)["ok"]:
+            if not record_era(gov, era, args.out, args.candidates, try_zip=args.zip and not args.no_zip)["ok"]:
                 failed.append(era)
     except GovInfoError as e:
         print(f"govinfo error: {e}", file=sys.stderr)

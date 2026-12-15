@@ -648,7 +648,7 @@ def test_zip_with_text_member_is_used(tmp_path):
     g0, g1 = OLD_SENATE
     z = _zip({f"{g0}/html/{g0}.htm": BIG, f"{g0}/pdf/{g0}.pdf": OLD_PDF, "mods.xml": b"<mods/>"})
     m = rec.record_era(_gov(_old_routes({}, {g0: z, g1: _zip({"mods.xml": b"<mods/>"})})),
-                       "CRECB-1873", tmp_path)
+                       "CRECB-1873", tmp_path, try_zip=True)
     d = tmp_path / "CRECB-1873"
     assert m["ok"] is True and m["granules"] == [g0]
     assert (d / f"{g0}.htm").read_bytes() == BIG
@@ -659,7 +659,7 @@ def test_zip_without_text_reuses_its_pdf_and_later_candidates_skip_zip(tmp_path,
     g0, g1 = OLD_SENATE
     z = _zip({f"{g0}/pdf/{g0}.pdf": OLD_PDF, "mods.xml": b"<mods/>"})
     gov = _gov(_old_routes({g1: make_pdf(["short"])}, {g0: z}))
-    m = rec.record_era(gov, "CRECB-1873", tmp_path)
+    m = rec.record_era(gov, "CRECB-1873", tmp_path, try_zip=True)
     assert m["ok"] is True and m["granules"] == [g0]
     assert m["link_keys"] == {g0: "zipLink"} and m["extractors"] == {g0: f"zip:{g0}/pdf/{g0}.pdf+pypdf"}
     called = _paths_called(gov)
@@ -683,14 +683,20 @@ def test_no_usable_pdf_is_not_ok(tmp_path, capsys):
     assert "['modsLink', 'pdfLink', 'premisLink', 'zipLink']" in out
 
 
-def test_main_no_zip_flag(tmp_path, monkeypatch):
+def test_main_zip_is_opt_in(tmp_path, monkeypatch):
+    # M8: the volume zip (280 MB for 1873) is inspected only with --zip
     seen = []
     monkeypatch.setenv("GOVINFO_API_KEY", "k")
     monkeypatch.setattr(rec, "GovInfo", lambda key: None)
-    monkeypatch.setattr(rec, "record_era", lambda gov, era, out, cand, try_zip=True: (
+    monkeypatch.setattr(rec, "record_era", lambda gov, era, out, cand, try_zip=False: (
         seen.append(try_zip), {"ok": True})[1])
-    assert rec.main(["--out", str(tmp_path), "--no-zip"]) == 0
-    assert seen == [False] * len(rec.ERAS)
+    assert rec.main(["--out", str(tmp_path)]) == 0
+    assert rec.main(["--out", str(tmp_path), "--no-zip"]) == 0  # still accepted
+    assert rec.main(["--out", str(tmp_path), "--zip"]) == 0
+    n = len(rec.ERAS)
+    assert seen == [False] * n + [False] * n + [True] * n
+    import inspect
+    assert inspect.signature(rec.record_era).parameters["try_zip"].default is False
 
 
 # -- fix round 3: census estimates words from PDFs when no text link exists -------------
