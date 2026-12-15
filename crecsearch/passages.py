@@ -250,6 +250,16 @@ def _sentence_starts(text: str) -> list[int]:
     return out
 
 
+def _page_at(page: str, breaks: tuple[tuple[int, str], ...], offset: int) -> str:
+    """The page in force at character `offset` of a text that starts on `page` and has a
+    later page beginning at each (offset, page) of `breaks` (sorted)."""
+    for off, pg in breaks:
+        if off > offset:
+            break
+        page = pg
+    return page
+
+
 @dataclass(frozen=True)
 class _Piece:
     text: str
@@ -268,10 +278,7 @@ class _Piece:
     def cut(self, at: int) -> tuple["_Piece", "_Piece"]:
         """Split at character offset `at` (the start of the tail's first word)."""
         head = self.text[:at].rstrip()
-        page = self.page
-        for off, pg in self.breaks:
-            if off <= at:
-                page = pg
+        page = _page_at(self.page, self.breaks, at)
         return (_Piece(head, self.page, tuple(b for b in self.breaks if b[0] < len(head)), True),
                 _Piece(self.text[at:], page, tuple((o - at, pg) for o, pg in self.breaks if o > at),
                        self.joins_next))
@@ -321,10 +328,7 @@ def _chunks(piece: _Piece, target: int, hi: int) -> list[_Piece]:
     bounds = [0] + cuts + [len(text)]
     for n, (a, b) in enumerate(zip(bounds, bounds[1:])):
         seg = text[a:b].rstrip()
-        page = piece.page
-        for off, pg in piece.breaks:
-            if off <= a:
-                page = pg
+        page = _page_at(piece.page, piece.breaks, a)
         last = n == len(bounds) - 2
         out.append(_Piece(seg, page, tuple((o - a, pg) for o, pg in piece.breaks if a < o < a + len(seg)),
                           piece.joins_next if last else True))

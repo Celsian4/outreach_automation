@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from crecsearch.config import Config
-from crecsearch.passages import Para, html_to_paragraphs, make_passages, parse_page_range, read_header
+from crecsearch.passages import (Para, _page_at, html_to_paragraphs, make_passages, parse_page_range,
+                                 read_header)
 
 FIX = Path(__file__).parent / "fixtures"
 CREC_HTM = FIX / "CREC-2025" / "CREC-2025-09-10-pt1-PgS6512-3.htm"
@@ -278,6 +279,13 @@ def test_split_paragraph_chunks_get_their_own_pages():
     assert any(s == "S1" and e == "S2" for _, s, e in out)
 
 
+def test_page_at_offset():
+    breaks = ((10, "S2"), (20, "S3"))
+    assert [_page_at("S1", breaks, x) for x in (0, 9, 10, 19, 20, 99)] == [
+        "S1", "S1", "S2", "S2", "S3", "S3"]
+    assert _page_at("S1", (), 50) == "S1"
+
+
 def test_page_none_refused():
     with pytest.raises(ValueError):
         make_passages([Para("Some words.", None)], cfg())
@@ -293,7 +301,7 @@ def test_fixture_passages_cover_pages_and_end_on_sentences(path, first, last):
         assert words(t) <= 400
         assert re.search(r"(?:[.?!:;]|--|;\s+(?:and|or))[\"'`)\]]*$", t), t[-80:]
     short = [t for t, _, _ in out[:-1] if words(t) < 200]
-    assert len(short) <= len(out) // 20
+    assert short == []  # the real fixtures always find a sentence end in reach
     plain = make_passages(paras, cfg(overlap_paragraphs=0))  # every word once, in order
     assert " ".join(t for t, _, _ in plain).replace("\n\n", " ") == " ".join(p.text for p in paras)
 
