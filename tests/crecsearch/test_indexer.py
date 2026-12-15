@@ -800,3 +800,18 @@ def test_relist_years_lists_a_finished_year_again(tmp_path):
     assert status.state == "done"
     assert len(listing_calls(t, 2020)) == 2 and listing_calls(t, 2019) == []
     assert stages(home) == {"indexed": N_UNITS}  # known units keep their stage
+
+
+def test_outage_probe_query_uses_an_index(tmp_path):
+    # M13: `fetched` (the outage probe) must not scan all of a source's units
+    from crecsearch.progress import Progress
+    with Progress(tmp_path / "progress.db") as p:
+        plan = p.conn.execute("EXPLAIN QUERY PLAN " + p.FETCHED_SQL, ("S", "indexed", 3)).fetchall()
+        text = " ".join(str(r[-1]) for r in plan)
+        assert "units_fetched" in text and "TEMP B-TREE" not in text, text  # read in index order
+        now = 100.0
+        for i, stage in enumerate(["indexed", "downloaded", "listed", "indexed"]):
+            p.conn.execute("INSERT INTO units VALUES ('S', ?, 'P', 2000, ?, 0, NULL, ?)",
+                           (f"u{i}", stage, now + i))
+        assert p.fetched("S", 2) == [("P", "u3"), ("P", "u1")]  # latest first, listed skipped
+        assert p.fetched("S", 9) == [("P", "u3"), ("P", "u1"), ("P", "u0")]

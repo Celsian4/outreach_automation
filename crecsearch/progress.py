@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS errors(
 CREATE INDEX IF NOT EXISTS errors_at ON errors(at);
 CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS units_package ON units(source, package_id, stage);
+CREATE INDEX IF NOT EXISTS units_fetched ON units(source, stage, updated);
 CREATE TABLE IF NOT EXISTS bound_days(
     source TEXT NOT NULL, year INTEGER NOT NULL, day TEXT NOT NULL, package_id TEXT NOT NULL,
     covered_on TEXT NOT NULL, PRIMARY KEY(year, day, source, package_id));
@@ -213,13 +214,18 @@ class Progress:
         out = [r for r in rows if (r[0], r[1]) not in exclude]
         return out if limit is None else out[:limit]
 
+    # one stage at a time, so SQLite reads the units_fetched index in order and stops at LIMIT
+    FETCHED_SQL = ("SELECT updated, package_id, unit_id FROM units WHERE source=? AND stage=? "
+                   "ORDER BY updated DESC LIMIT ?")
+
     def fetched(self, source: str, limit: int) -> list[tuple[str, str]]:
         """(package_id, unit_id) of up to `limit` units of a source that were downloaded (in
         this run or an earlier one), latest first: requests govinfo once answered."""
         with self._lock:
-            return self.conn.execute(
-                "SELECT package_id, unit_id FROM units WHERE source=? AND stage IN "
-                "('downloaded', 'indexed') ORDER BY updated DESC LIMIT ?", (source, limit)).fetchall()
+            rows = [r for stage in ("downloaded", "indexed")
+                    for r in self.conn.execute(self.FETCHED_SQL, (source, stage, limit))]
+        rows.sort(key=lambda r: r[0], reverse=True)
+        return [(p, u) for _, p, u in rows[:limit]]
 
     def stage_of(self, source: str, unit_id: str) -> tuple[str, int] | None:
         with self._lock:

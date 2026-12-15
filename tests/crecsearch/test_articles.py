@@ -889,3 +889,30 @@ def test_removing_the_bound_head_range_uncovers_next_years_days_it_printed(tmp_p
     assert cli.main(["index", "--from", "2020", "--to", "2021", "--home", str(home)], deps) == 0
     assert date(2021, 1, 2) in _days(home, "daily")  # listed and indexed again
     assert date(2021, 3, 1) in _days(home, "bound")
+
+
+def test_pause_during_the_swap_stops_between_years(tmp_path, monkeypatch):
+    # M7: the end-of-run swap checks for a pause between years
+    w = World()
+    days = {2020: [date(2020, 3, 2)], 2021: [date(2021, 3, 1)]}
+    for ds in days.values():
+        for day in ds:
+            w.daily_issue(day)
+    _index(tmp_path, w, [2020, 2021])
+    assert _editions(tmp_path) == {2020: {"daily"}, 2021: {"daily"}}
+    w.bound_part(2020, 1, days[2020])
+    w.bound_part(2021, 1, days[2021])
+    stop = threading.Event()
+    real = Index.replace_daily_with_bound
+
+    def swap_then_pause(self, year, d):
+        real(self, year, d)
+        stop.set()
+    monkeypatch.setattr(Index, "replace_daily_with_bound", swap_then_pause)
+    status, _ = _index(tmp_path, w, [2020, 2021], stop=stop)
+    assert status.state == "paused"
+    eds = _editions(tmp_path)
+    assert sorted(len(v) for v in eds.values()) == [1, 2]  # one year swapped, the other waits
+    monkeypatch.setattr(Index, "replace_daily_with_bound", real)
+    status, _ = _index(tmp_path, w, [2020, 2021])
+    assert status.state == "done" and _editions(tmp_path) == {2020: {"bound"}, 2021: {"bound"}}

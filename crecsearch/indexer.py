@@ -788,10 +788,13 @@ class _Run:
         """Drop the daily edition of each covered year once every day of its evidence is
         confirmed (all units of the bound packages printing that day are indexed): only the
         daily units dated on those days, then their progress (so a later run doesn't fetch them
-        again). Not when keep_daily_where_bound is 1, nor when the run was paused or stopped."""
+        again). Not when keep_daily_where_bound is 1, nor when the run was paused or stopped
+        (checked before each year)."""
         if self.index is None or self.keep_daily or self._halted():
             return
         for year in self.progress.covered_years():
+            if self._halted():  # a pause lands between years; the rest swap on the next run
+                return
             days = self.progress.covered_days(year)
             counts = self.progress.package_counts(set().union(*days.values()))
             done = {pair for pair, (n, indexed) in counts.items() if n == indexed}
