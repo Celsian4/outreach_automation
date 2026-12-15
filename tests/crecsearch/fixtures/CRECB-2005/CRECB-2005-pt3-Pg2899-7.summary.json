@@ -1,0 +1,175 @@
+{
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "CRECB",
+  "collectionName": "Congressional Record (Bound Edition)",
+  "committees": [
+    {
+      "authorityId": "ssju00",
+      "chamber": "S",
+      "committeeName": "Committee on the Judiciary",
+      "type": "S"
+    },
+    {
+      "authorityId": "hsju00",
+      "chamber": "H",
+      "committeeName": "Committee on the Judiciary",
+      "type": "S"
+    },
+    {
+      "authorityId": "ssbk00",
+      "chamber": "S",
+      "committeeName": "Committee on Banking, Housing, and Urban Affairs",
+      "type": "S"
+    },
+    {
+      "authorityId": "hsba00",
+      "chamber": "H",
+      "committeeName": "Committee on Financial Services",
+      "type": "S"
+    }
+  ],
+  "dateIssued": "2005-03-10",
+  "detailsLink": "https://www.govinfo.gov/app/details/CRECB-2005-pt3/CRECB-2005-pt3-Pg2899-7",
+  "docClass": "CRECB",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/granules/CRECB-2005-pt3-Pg2899-7/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/granules/CRECB-2005-pt3-Pg2899-7/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/premis",
+    "txtLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/granules/CRECB-2005-pt3-Pg2899-7/htm",
+    "zipLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/zip"
+  },
+  "granuleClass": "SENATE",
+  "granuleDate": "2005-02-28",
+  "granuleId": "CRECB-2005-pt3-Pg2899-7",
+  "granulesLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T00:41:43Z",
+  "legislativeDay": "2005-02-28",
+  "members": [
+    {
+      "authorityId": "1437",
+      "bioGuideId": "S000709",
+      "chamber": "S",
+      "congress": "109",
+      "gpoId": "5811",
+      "memberName": "Specter, Arlen",
+      "name": [
+        {
+          "authority-fnf": "Arlen Specter",
+          "authority-lnf": "Specter, Arlen",
+          "parsed": "Mr. SPECTER"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "PA"
+    },
+    {
+      "authorityId": "1383",
+      "bioGuideId": "L000174",
+      "chamber": "S",
+      "congress": "109",
+      "gpoId": "8244",
+      "memberName": "Leahy, Patrick J.",
+      "name": [
+        {
+          "authority-fnf": "Patrick J. Leahy",
+          "authority-lnf": "Leahy, Patrick J.",
+          "authority-other": "Patrick Joseph Leahy",
+          "parsed": "Mr. LEAHY"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "VT"
+    },
+    {
+      "authorityId": "466",
+      "bioGuideId": "G000445",
+      "chamber": "S",
+      "congress": "109",
+      "gpoId": "5795",
+      "memberName": "Gregg, Judd",
+      "name": [
+        {
+          "authority-fnf": "Judd Gregg",
+          "authority-lnf": "Gregg, Judd",
+          "parsed": "Mr. GREGG"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "NH"
+    },
+    {
+      "authorityId": "1351",
+      "bioGuideId": "H000338",
+      "chamber": "S",
+      "congress": "109",
+      "gpoId": "8314",
+      "memberName": "Hatch, Orrin G.",
+      "name": [
+        {
+          "authority-fnf": "Orrin G. Hatch",
+          "authority-lnf": "Hatch, Orrin G.",
+          "authority-other": "Orrin Grant Hatch",
+          "parsed": "Mr. HATCH"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "UT"
+    },
+    {
+      "authorityId": "1336",
+      "bioGuideId": "F000439",
+      "chamber": "S",
+      "congress": "109",
+      "memberName": "Frist, William H.",
+      "name": [
+        {
+          "authority-fnf": "William H. Frist",
+          "authority-lnf": "Frist, William H.",
+          "authority-other": "William Frist",
+          "parsed": "Mr. FRIST"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "TN"
+    }
+  ],
+  "packageId": "CRECB-2005-pt3",
+  "packageLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/summary",
+  "pagePosition": "7",
+  "references": [
+    {
+      "collectionCode": "BILLS",
+      "collectionName": "Congressional Bills",
+      "contents": [
+        {
+          "congress": "109",
+          "number": "256",
+          "type": "S"
+        },
+        {
+          "congress": "109",
+          "number": "256",
+          "type": "S"
+        },
+        {
+          "congress": "109",
+          "number": "333",
+          "type": "HR"
+        },
+        {
+          "congress": "109",
+          "number": "2010",
+          "type": "S"
+        }
+      ]
+    }
+  ],
+  "relatedLink": "https://api.govinfo.gov/related/CRECB-2005-pt3-Pg2899-7",
+  "subGranuleClass": "ALLOTHER",
+  "title": "BANKRUPTCY ABUSE PREVENTION AND CONSUMER PROTECTION ACT OF 2005"
+}
