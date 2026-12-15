@@ -9,9 +9,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Callable, Iterator
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 BASE = "https://api.govinfo.gov"
+KEY_HOST = "api.govinfo.gov"  # the only host the api key is ever sent to (https only)
+MAX_REDIRECTS = 5
+_REDIRECTS = (301, 302, 303, 307, 308)
 KEY_FILE = Path("~/.config/crecsearch/govinfo_key").expanduser()
 NO_KEY = "Set GOVINFO_API_KEY to your api.data.gov key."
 PAGE_SIZE = 1000
@@ -57,21 +60,23 @@ def _httpx_transport(url: str, params: dict, headers: dict | None = None) -> Res
             # the Range header and answers 200 with the whole file
             want = int(headers["Range"].rsplit("-", 1)[1]) + 1
             with httpx.stream("GET", url, params=params, headers=headers, timeout=60.0,
-                              follow_redirects=True) as r:
+                              follow_redirects=False) as r:
                 body = b""
                 for chunk in r.iter_bytes():
                     body += chunk
                     if len(body) >= want:
                         break
                 return Response(r.status_code, dict(r.headers), body[:want])
-        r = httpx.get(url, params=params, headers=headers, timeout=60.0, follow_redirects=True)
+        # redirects are followed by GovInfo itself, so the key never follows one off KEY_HOST
+        r = httpx.get(url, params=params, headers=headers, timeout=60.0, follow_redirects=False)
     except httpx.TransportError as e:
         raise ConnectionError(str(e)) from e
     return Response(r.status_code, dict(r.headers), r.content)
 
 
 class GovInfo:
-    """govinfo client: key in the X-Api-Key header, sliding-window rate limits, retries.
+    """govinfo client: key in the X-Api-Key header (only ever to https://api.govinfo.gov,
+    redirects followed here so it never leaves that host), sliding-window rate limits, retries.
 
     `should_stop`, when set (the indexer sets it while it runs), is checked every WAIT_STEP
     seconds of any wait (rate limit, back-off, Retry-After); when it returns True the call
@@ -118,13 +123,29 @@ class GovInfo:
             self._wait(wait)
 
     # -- requests -----------------------------------------------------
+    def _headers(self, url: str, extra: dict | None) -> dict:
+        """The request headers: the api key only for https://api.govinfo.gov."""
+        u = urlparse(url)
+        key = {"X-Api-Key": self._key} if u.scheme == "https" and u.hostname == KEY_HOST else {}
+        return {**key, **(extra or {})}
+
+    def _request(self, url: str, params: dict | None, extra: dict | None) -> Response:
+        """One request, following redirects by hand (the key is dropped off KEY_HOST)."""
+        params = dict(params or {})
+        for _ in range(MAX_REDIRECTS + 1):
+            r = self._transport(url, params, self._headers(url, extra))
+            location = next((v for k, v in r.headers.items() if k.lower() == "location"), None)
+            if r.status not in _REDIRECTS or not location:
+                return r
+            url, params = urljoin(url, location), {}  # the new location carries its own query
+        raise GovInfoError(f"more than {MAX_REDIRECTS} redirects for {url}", r.status)
+
     def _get(self, url: str, params: dict | None = None, extra: dict | None = None) -> bytes:
-        headers = {"X-Api-Key": self._key, **(extra or {})}
         last_status = 0
         for attempt in range(len(BACKOFF) + 1):
             self._throttle()
             try:
-                r = self._transport(url, dict(params or {}), headers)
+                r = self._request(url, params, extra)
             except (OSError, TimeoutError) as e:
                 last_status, retry_after, err = 0, None, str(e)
             else:
@@ -141,10 +162,15 @@ class GovInfo:
                            transient=True)
 
     def _json(self, url: str, params: dict | None = None) -> dict:
-        return json.loads(self._get(url, params))
+        body = self._get(url, params)
+        try:
+            return json.loads(body)
+        except ValueError:  # JSONDecodeError and UnicodeDecodeError
+            raise GovInfoError(f"answer for {url} is not JSON ({body[:60]!r})", 200) from None
 
     def _pages(self, url: str, params: dict, key: str) -> Iterator[dict]:
         mark = "*"
+        seen = {mark}
         while True:
             data = self._json(url, {**params, "offsetMark": mark, "pageSize": PAGE_SIZE})
             yield from data.get(key) or []
@@ -154,6 +180,9 @@ class GovInfo:
             mark = (parse_qs(urlparse(nxt).query).get("offsetMark") or [None])[0]
             if not mark:
                 raise GovInfoError(f"nextPage without offsetMark for {url}: {nxt}")
+            if mark in seen:  # the same page again: paging would never end
+                raise GovInfoError(f"offsetMark repeated by govinfo for {url}; listing stopped")
+            seen.add(mark)
 
     # -- public API ---------------------------------------------------
     def published(self, collection: str, start: date, end: date) -> Iterator[dict]:

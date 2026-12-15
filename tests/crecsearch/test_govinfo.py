@@ -175,3 +175,58 @@ def test_load_key_prefers_env_then_file_then_none(tmp_path):
     assert load_key({}, tmp_path / "none") is None
     f.write_text("")
     assert load_key({}, f) is None
+
+
+def test_repeated_offsetmark_raises_instead_of_looping():
+    # M3: govinfo answering the same nextPage again would page forever
+    t = FakeTransport({"/published/2000-01-01/2000-12-31": [page(["A"], next="M"), page(["B"], next="M")]})
+    with pytest.raises(GovInfoError, match="repeated"):
+        list(GovInfo("k", transport=t).published("CRECB", date(2000, 1, 1), date(2000, 12, 31)))
+    assert len(t.calls) == 2
+
+
+class _Hosts:
+    """A transport answering by full URL (host included)."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls = []
+
+    def __call__(self, url, params, headers=None):
+        self.calls.append((url, dict(headers or {})))
+        return self.routes.get(url, Response(404, {}, b""))
+
+
+def test_key_sent_only_to_api_govinfo_gov():
+    # M4: a content link on another host never gets the key, nor does a redirect off api.govinfo.gov
+    t = _Hosts({
+        "https://www.govinfo.gov/content/pkg/P/pdf/G.pdf": Response(200, {}, b"pdf"),
+        "https://api.govinfo.gov/packages/P/granules/G/pdf":
+            Response(302, {"Location": "https://cdn.example.net/G.pdf?sig=1"}, b""),
+        "https://cdn.example.net/G.pdf?sig=1": Response(200, {}, b"cdn pdf"),
+        "https://api.govinfo.gov/packages/P/htm":
+            Response(301, {"location": "/packages/P/htm2"}, b""),
+        "https://api.govinfo.gov/packages/P/htm2": Response(200, {}, b"htm"),
+        "http://api.govinfo.gov/plain": Response(200, {}, b"x"),
+    })
+    g = GovInfo("secret", transport=t)
+    assert g.content("https://www.govinfo.gov/content/pkg/P/pdf/G.pdf") == b"pdf"
+    assert g.content("https://api.govinfo.gov/packages/P/granules/G/pdf") == b"cdn pdf"
+    assert g.content("https://api.govinfo.gov/packages/P/htm") == b"htm"
+    assert g.content("http://api.govinfo.gov/plain") == b"x"  # never over plain http
+    keyed = {url for url, headers in t.calls if "X-Api-Key" in headers}
+    assert keyed == {"https://api.govinfo.gov/packages/P/granules/G/pdf",
+                     "https://api.govinfo.gov/packages/P/htm", "https://api.govinfo.gov/packages/P/htm2"}
+
+
+def test_redirect_loop_is_an_error():
+    t = _Hosts({"https://api.govinfo.gov/a": Response(302, {"Location": "https://api.govinfo.gov/a"}, b"")})
+    with pytest.raises(GovInfoError, match="redirect"):
+        GovInfo("k", transport=t).content("https://api.govinfo.gov/a")
+
+
+def test_non_json_answer_is_a_govinfo_error():
+    # M15: a 200 that isn't JSON (an HTML error page) is a GovInfoError, not a JSONDecodeError
+    t = FakeTransport({"/packages/X/summary": Response(200, {}, b"<html>busy</html>")})
+    with pytest.raises(GovInfoError, match="not JSON"):
+        GovInfo("k", transport=t).summary("X")
