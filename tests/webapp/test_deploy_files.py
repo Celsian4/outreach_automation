@@ -522,13 +522,35 @@ def _wrapper(tmp_path: Path, compose_exit: int = 0):
 @needs_bash
 def test_swap_wrapper_swaps_then_gives_the_new_index_to_the_app_user(tmp_path):
     record, run = _wrapper(tmp_path)
+    (record / "current").mkdir()  # as the (stubbed) swap leaves it
     r, calls = run("--incoming", f"{record}/incoming-1", "--current", f"{record}/current")
     assert r.returncode == 0, r.stderr
     assert calls == [
         "compose run --rm --no-deps -T indexer python -m crecsearch swap-in "
-        "--incoming /data/record/incoming-1 --current /data/record/current",
-        f"chown -R 10001:10001 {record}/current",
+        "--incoming /data/record/incoming-1 --current /data/record/current --drop-old",
+        f"chown -R -h -P 10001 {record}/current",  # owner only: the group keeps sync's hard links
     ]
+
+
+@needs_bash
+def test_swap_wrapper_refuses_a_copy_holding_symlinks(tmp_path):
+    # M1: nothing in a copied index is a link; one planted there is never swapped in or chowned
+    record, run = _wrapper(tmp_path)
+    (record / "incoming-1" / "vectors").mkdir()
+    (record / "incoming-1" / "vectors" / "x.npy").symlink_to("/etc/shadow")
+    r, calls = run("--incoming", f"{record}/incoming-1", "--current", f"{record}/current")
+    assert r.returncode == 2 and calls == []
+    assert "symbolic link" in r.stderr
+
+
+@needs_bash
+def test_swap_wrapper_never_chowns_a_current_that_is_a_symlink(tmp_path):
+    record, run = _wrapper(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (record / "current").symlink_to(tmp_path / "elsewhere")  # as if swapped to a link
+    r, calls = run("--incoming", f"{record}/incoming-1", "--current", f"{record}/current")
+    assert r.returncode != 0
+    assert not [c for c in calls if c.startswith("chown")]
 
 
 @needs_bash

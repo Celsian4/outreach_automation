@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -53,6 +55,12 @@ def _run(argv: Sequence[str]) -> int:
     return subprocess.run(list(argv)).returncode
 
 
+def _capture(argv: Sequence[str]) -> tuple[int, str]:
+    """Run a command, returning its exit code and standard output."""
+    r = subprocess.run(list(argv), capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
 def _make_client(key: str, rate_share: float):
     return govinfo.GovInfo(key, rate_share=rate_share)
 
@@ -85,6 +93,7 @@ class Deps:
     make_embedder: Callable = _make_embedder
     execv: Callable = _execv
     ask: Callable[[str], str] = input
+    capture: Callable[[Sequence[str]], tuple[int, str]] = _capture
 
 
 def _err(message: str) -> None:
@@ -562,6 +571,71 @@ def cmd_config(args, deps: Deps, argv) -> int:
 
 
 # ---- sync / swap-in ------------------------------------------------------------------------------
+SYNC_EXCLUDES = ("raw/", ".writer.lock", "PAUSE", "RUNNING", SYNC_MARKER)
+SYNC_DATABASES = ("/*.db", "/*.db-*")  # SQLite files: changed in place, so never hard-linked
+SYNC_MARGIN = 1024 ** 3                 # bytes the server keeps free beyond the copy (or 10%)
+_STATS = re.compile(r"Total transferred file size:\s*([\d,.]+)")
+
+
+def _rsync(src: str, dest: str, *extra: str) -> list[str]:
+    """rsync of the index without the raw files and the run's own files; files arrive group
+    writable and in the record folder's group, so the next sync may hard-link them."""
+    return (["rsync", "-a", "--no-owner", "--no-group", "--chmod=D2775,F664", "--partial"]
+            + [f"--exclude={ex}" for ex in SYNC_EXCLUDES] + list(extra) + [src, dest])
+
+
+def _local_bytes(home: Path) -> tuple[int, int]:
+    """(bytes of the SQLite files, bytes of everything else) that sync copies."""
+    dbs = other = 0
+    skip = {ex.rstrip("/") for ex in SYNC_EXCLUDES}
+    for root, dirs, files in os.walk(home):
+        rel = Path(root).relative_to(home)
+        if rel == Path("."):
+            dirs[:] = [d for d in dirs if d not in skip]
+        for name in files:
+            path = Path(root) / name
+            if path.is_symlink() or (rel == Path(".") and name in skip):
+                continue
+            size = path.stat().st_size
+            if rel == Path(".") and (name.endswith(".db") or ".db-" in name):
+                dbs += size
+            else:
+                other += size
+    return dbs, other
+
+
+def _sync_bytes(home: Path, deps: Deps, dry_run: list[str]) -> tuple[int, bool]:
+    """Bytes this sync will write on the server: the SQLite files whole, and what rsync's dry
+    run says it must copy of the rest (the unchanged rest is hard-linked); every file when
+    the dry run gives no figure. Returns (bytes, whether the dry run's figure was used)."""
+    dbs, other = _local_bytes(home)
+    code, out = deps.capture(dry_run)
+    m = _STATS.search(out or "") if code == 0 else None
+    if m:
+        digits = re.sub(r"[^\d]", "", m.group(1))
+        if digits:
+            return dbs + int(digits), True
+    return dbs + other, False
+
+
+def _server_free(host: str, base: str, deps: Deps) -> int:
+    """Bytes free on the server's file system holding `base` (df -Pk)."""
+    code, out = deps.capture(["ssh", "--", host, f"df -Pk {shlex.quote(base)}"])
+    lines = (out or "").strip().splitlines()
+    try:
+        if code != 0:
+            raise ValueError
+        return int(lines[-1].split()[3]) * 1024
+    except (IndexError, ValueError):
+        raise CliError(f"Couldn't check the free space on the server (ssh {host} df -Pk {base} "
+                       f"failed); nothing was copied. Check you can connect, then run the same "
+                       f"command again.") from None
+
+
+def _gb(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} GB"
+
+
 def cmd_sync(args, deps: Deps, argv) -> int:
     home = _home(args, deps)
     host, sep, path = args.dest.partition(":")
@@ -582,13 +656,25 @@ def cmd_sync(args, deps: Deps, argv) -> int:
             incoming = ""
         if not incoming.startswith(f"{base}/incoming-"):
             incoming = f"{base}/incoming-{int(time.time())}"
-            marker.write_text(incoming)
-        rsync = ["rsync", "-a", "--partial", "--exclude=raw/", "--exclude=.writer.lock",
-                 "--exclude=PAUSE", "--exclude=RUNNING", f"--exclude={SYNC_MARKER}",
-                 f"{home}/", f"{host}:{incoming}/"]
-        if deps.run(rsync) != 0:
-            raise CliError("rsync failed; nothing was swapped in. "
-                           "Run the same command to resume it.")
+        src, dest = f"{home}/", f"{host}:{incoming}/"
+        link = f"--link-dest={base}/current"
+        files = _rsync(src, dest, link, *(f"--exclude={p}" for p in SYNC_DATABASES))
+        dbs = _rsync(src, dest, *(f"--include={p}" for p in SYNC_DATABASES), "--exclude=*")
+        free = _server_free(host, base, deps)
+        need, exact = _sync_bytes(home, deps, files[:1] + ["--dry-run", "--stats"] + files[1:])
+        want = need + max(SYNC_MARGIN, need // 10)
+        if free < want:
+            how = "changed files" if exact else "the index"
+            raise CliError(
+                f"The server has {_gb(free)} free in {base}, but this sync needs about "
+                f"{_gb(want)} ({_gb(need)} of {how} plus room to spare); nothing was copied. "
+                f"Free some space on the server (docs/web-setup.md, \"Disk\"), then run the "
+                f"same command again.")
+        marker.write_text(incoming)
+        for rsync in (files, dbs):
+            if deps.run(rsync) != 0:
+                raise CliError("rsync failed; nothing was swapped in. "
+                               "Run the same command to resume it.")
         remote = (f"{args.remote_command} --incoming {shlex.quote(incoming)} "
                   f"--current {shlex.quote(base + '/current')}")
         if deps.run(["ssh", "--", host, remote]) != 0:
@@ -603,6 +689,11 @@ def cmd_swap_in(args, deps: Deps, argv) -> int:
         old = swap_in(Path(args.incoming), Path(args.current))
     except (FileNotFoundError, OSError) as exc:
         raise CliError(str(exc)) from None
+    if old is not None and args.drop_old:
+        shutil.rmtree(old)  # no rollback copy: the Mac holds the index; a sync restores it
+        remove_old(Path(args.current), min_age=0)  # and any older leftovers
+        print(f"Swapped in {args.incoming}; the old index was removed")
+        return 0
     print(f"Swapped in {args.incoming}" + (f"; the old index is {old}" if old else ""))
     return 0
 
@@ -657,6 +748,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = command("swap-in", cmd_swap_in, argparse.SUPPRESS, home=False)
     sp.add_argument("--incoming", required=True)
     sp.add_argument("--current", required=True)
+    sp.add_argument("--drop-old", action="store_true",
+                    help="delete the previous index right after a successful swap")
     return p
 
 

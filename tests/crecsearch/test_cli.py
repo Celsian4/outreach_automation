@@ -30,12 +30,15 @@ class Env:
         self.execs: list[tuple[list[str], dict]] = []
         self.answers: list[str] = []
         self.embedders = 0
+        self.captured: list[list[str]] = []
+        self.free_kb = 100 * 1024 * 1024  # the server's free space (df), 100 GiB
+        self.stats = "Total transferred file size: 1,234 bytes"  # rsync --dry-run --stats
         env = {"GOVINFO_API_KEY": key} if env is None and key else (env or {})
         self.deps = cli.Deps(
             env=env, registry=corpus.registry(), platform=platform, today=lambda: TODAY,
             run=self._run, make_client=lambda k, share: corpus.client(self.transport),
             make_embedder=self._embedder, execv=lambda argv, env: self.execs.append((argv, env)),
-            ask=self._ask)
+            ask=self._ask, capture=self._capture)
         self.prompts: list[str] = []
 
     def _ask(self, prompt):
@@ -45,6 +48,15 @@ class Env:
     def _run(self, argv):
         self.commands.append(list(argv))
         return 0
+
+    def _capture(self, argv):
+        self.captured.append(list(argv))
+        if argv[0] == "ssh":
+            if self.free_kb is None:
+                return 255, ""
+            return 0, ("Filesystem     1024-blocks     Used Available Capacity Mounted on\n"
+                       f"/dev/sda1         41000000 20000000 {self.free_kb}      50% /\n")
+        return 0, f"Number of files: 7\n{self.stats}\nTotal bytes sent: 99\n"
 
     def _embedder(self, cfg):
         self.embedders += 1
@@ -217,17 +229,67 @@ def test_sync_excludes_raw_and_refuses_while_running(env, capsys):
     assert env.commands == [] and "in progress" in capsys.readouterr().err
     (env.home / "RUNNING").unlink()
     assert env("sync", "carter@host:/opt/data/record") == 0
-    rsync, ssh = env.commands
-    assert rsync[:3] == ["rsync", "-a", "--partial"]
-    for ex in ("raw/", ".writer.lock", "PAUSE", "RUNNING"):
-        assert f"--exclude={ex}" in rsync
-    dest = rsync[-1]
+    files, dbs, ssh = env.commands
+    for rsync in (files, dbs):
+        assert rsync[:6] == ["rsync", "-a", "--no-owner", "--no-group", "--chmod=D2775,F664",
+                             "--partial"]
+        for ex in ("raw/", ".writer.lock", "PAUSE", "RUNNING"):
+            assert f"--exclude={ex}" in rsync
+        assert rsync[-2] == str(env.home) + "/"
+    assert files[-1] == dbs[-1]
+    dest = files[-1]
     assert dest.startswith("carter@host:/opt/data/record/incoming-") and dest.endswith("/")
-    assert rsync[-2] == str(env.home) + "/"
     incoming = dest.split(":", 1)[1].rstrip("/")
     assert ssh[:3] == ["ssh", "--", "carter@host"]
     assert ssh[3:] == ["sudo /usr/local/bin/crecsearch-swap-in --incoming " + incoming
                        + " --current /opt/data/record/current"]
+
+
+def test_sync_hard_links_unchanged_files_and_copies_the_databases(env):
+    # I3: unchanged files (vector shards) are hard-linked from the server's current index;
+    # the SQLite files, which the nightly update changes in place, are always copied
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    assert env("sync", "carter@host:/opt/data/record") == 0
+    files, dbs, _ = env.commands
+    assert "--link-dest=/opt/data/record/current" in files
+    assert "--exclude=/*.db" in files and "--exclude=/*.db-*" in files
+    assert not any(a.startswith("--link-dest") for a in dbs)
+    assert dbs[-5:-2] == ["--include=/*.db", "--include=/*.db-*", "--exclude=*"]
+
+
+def test_sync_checks_server_space_before_copying(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"x" * 1000)
+    (env.home / "vectors").mkdir()
+    (env.home / "vectors" / "a.npy").write_bytes(b"x" * 5000)
+    assert env("sync", "carter@host:/opt/data/record") == 0
+    df, dry = env.captured
+    assert df == ["ssh", "--", "carter@host", "df -Pk /opt/data/record"]
+    assert dry[0] == "rsync" and "--dry-run" in dry and "--stats" in dry
+    assert "--link-dest=/opt/data/record/current" in dry
+    assert cli._sync_bytes(env.home, env.deps, dry) == (1000 + 1234, True)
+    env.stats = "nothing parseable"  # no stats: every file counted as copied
+    assert cli._sync_bytes(env.home, env.deps, dry) == (6000, False)
+
+
+def test_sync_refuses_when_the_server_disk_is_short(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"x" * 3_000_000)
+    env.free_kb = 1024  # 1 MiB free; the margin alone is 1 GiB
+    assert env("sync", "carter@host:/opt/data/record") == 1
+    err = capsys.readouterr().err
+    assert "free" in err and "needs about" in err and "/opt/data/record" in err
+    assert env.commands == []  # nothing copied, nothing swapped
+    assert not (env.home / "RUNNING").exists()
+
+
+def test_sync_refuses_when_the_free_space_cannot_be_read(env, capsys):
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    env.free_kb = None
+    assert env("sync", "carter@host:/opt/data/record") == 1
+    assert "free space" in capsys.readouterr().err and env.commands == []
 
 
 def test_sync_remote_command_is_configurable(env):
@@ -235,7 +297,7 @@ def test_sync_remote_command_is_configurable(env):
     (env.home / "record.db").write_bytes(b"")
     assert env("sync", "carter@host:/opt/data/record", "--remote-command",
                "python -m crecsearch swap-in") == 0
-    ssh = env.commands[1]
+    ssh = env.commands[2]
     assert ssh[:3] == ["ssh", "--", "carter@host"]
     assert ssh[3].startswith("python -m crecsearch swap-in --incoming /opt/data/record/incoming-")
     assert ssh[3].endswith(" --current /opt/data/record/current")
@@ -263,7 +325,14 @@ def test_swap_in_command(tmp_path, env, capsys):
         (d / "marker").write_text(marker)
     assert env("swap-in", "--incoming", str(new), "--current", str(cur), home=False) == 0
     assert (cur / "marker").read_text() == "new" and not new.exists()
+    assert len(list(tmp_path.glob("current.old-*"))) == 1  # kept for the nightly remove_old
     assert env("swap-in", "--incoming", str(new), "--current", str(cur), home=False) == 1
+    # --drop-old (the server's swap wrapper): the previous index goes right after the swap
+    with Index(new) as ix:
+        pass
+    assert env("swap-in", "--incoming", str(new), "--current", str(cur), "--drop-old",
+               home=False) == 0
+    assert list(tmp_path.glob("current.old-*")) == [] and (cur / "record.db").is_file()
 
 
 def test_update_indexes_recent_years_without_keeping_raw(tmp_path, capsys):
@@ -361,7 +430,7 @@ def test_sync_holds_running_for_the_whole_copy(env, capsys):
         return 0
     env.deps.run = run
     assert env("sync", "h:/d") == 0
-    assert [a for a, _ in seen] == ["rsync", "ssh"]
+    assert [a for a, _ in seen] == ["rsync", "rsync", "ssh"]
     assert all(pid == str(os.getpid()) for _, pid in seen)  # RUNNING held through rsync and ssh
     assert not (env.home / "RUNNING").exists()
 
@@ -369,7 +438,7 @@ def test_sync_holds_running_for_the_whole_copy(env, capsys):
 def test_sync_resumes_the_same_incoming_folder(env, capsys):
     env.home.mkdir()
     (env.home / "record.db").write_bytes(b"")
-    codes = iter([23, 0, 0, 0, 0])
+    codes = iter([23, 0, 0, 0, 0, 0, 0])
     env.deps.run = lambda argv: env.commands.append(argv) or next(codes)
     assert env("sync", "h:/d") == 1
     assert (env.home / ".sync-incoming").is_file()
@@ -380,7 +449,7 @@ def test_sync_resumes_the_same_incoming_folder(env, capsys):
     assert not (env.home / ".sync-incoming").exists()
     time.sleep(1.1)
     assert env("sync", "h:/d") == 0
-    assert env.commands[3][-1] != first[-1]
+    assert env.commands[4][-1] != first[-1]
 
 
 def test_sources_remove_then_add_then_index_brings_passages_back(env):

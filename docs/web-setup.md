@@ -93,10 +93,17 @@ it; it is written only to `/opt/templatemerge/.env`, mode 600), install the nigh
 timer, and install the swap command described below.
 
 1. **Disk.** The website's image grows by roughly 1-2 GB (CPU-only torch and the embedding
-   model are baked in), and the index itself takes several more GB. Before the first sync,
-   on the server: `df -h /` and make sure at least 15 GB are free (the VPS-1 has 40 GB; the
-   `update.sh` run prunes old images). Rebuilding the image also needs the old and new one on
-   disk for a moment.
+   model are baked in), and the index takes more: its database file (`record.db`, the text
+   and its keyword index) is most of it, the meaning-search vectors about 2 GB for 1994 on.
+   Check on the server with `df -h /` (the VPS-1 has 40 GB; the `update.sh` run prunes old
+   images; rebuilding the image also needs the old and new one on disk for a moment).
+   Each `crecsearch sync` needs room for one new copy of `record.db` and of the vector files
+   that changed (unchanged vector files are hard-linked from the index in use, not copied),
+   plus 1 GB or 10% to spare. It checks this on the server before copying and stops with
+   "The server has ... free ... but this sync needs about ..." if there isn't room. As soon
+   as the new copy is switched in, the old one is deleted (no second copy is kept: the Mac
+   has the index, and syncing again restores it). To make room: `docker image prune -a`
+   (unused images), or a bigger disk.
 2. **SSH key for `sync`.** The Mac already connects as `ubuntu` with the key from step 1.
    `crecsearch sync` uses the same login, so nothing more is needed if
    `ssh ubuntu@203.0.113.10` works without a password prompt. (Otherwise add the Mac's

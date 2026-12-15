@@ -9,6 +9,7 @@ set -euo pipefail
 # It runs "crecsearch swap-in" inside the indexer container, so the paths on the host are
 # translated to the container's. --incoming must be an existing incoming-* folder directly in
 # the record folder, --current exactly the record folder's "current"; each given once.
+# A copy holding a symbolic link is refused. After the swap the previous index is deleted.
 # It holds the host lock that the nightly update (crecsearch-update.service) also holds, so a
 # swap never lands in the middle of an update. Only after a successful swap is the new index
 # given to the container's user: if the swap fails, the copy stays owned by the ssh user, so a
@@ -52,7 +53,17 @@ if ! flock -n 9; then
     echo "Run crecsearch sync again after it finishes (it only repeats the switch)." >&2
     exit 75
 fi
+# a copied index holds no links: one planted in the copy is never swapped in or chowned
+if [[ -n $(find "$incoming" -type l -print -quit) ]]; then
+    echo "The copy in $incoming contains a symbolic link; it wasn't swapped in." >&2
+    exit 2
+fi
+# --drop-old: the previous index is deleted right after the swap (no rollback copy; the Mac
+# holds the index, and a sync restores it), so the server never holds three copies
 "$BASE/compose.sh" run --rm --no-deps -T indexer python -m crecsearch swap-in \
-    --incoming "/data/record/${incoming#"$RECORD"/}" --current /data/record/current
-# rsync ran as the ssh user; the indexer container's user must own the index it updates.
-chown -R "$APP_UID:$APP_UID" "$current"
+    --incoming "/data/record/${incoming#"$RECORD"/}" --current /data/record/current --drop-old
+# rsync ran as the ssh user; the indexer container's user must own the index it updates. Only
+# the owner changes: the files keep the record folder's group (group writable), so the next
+# sync's rsync may hard-link the unchanged ones. -h -P: never follow a link.
+[[ -d $current && ! -L $current ]] || { echo "$current is not a folder; not changing its owner." >&2; exit 1; }
+chown -R -h -P "$APP_UID" "$current"

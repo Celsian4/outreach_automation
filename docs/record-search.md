@@ -116,7 +116,13 @@ crecsearch sync ubuntu@203.0.113.10:/opt/templatemerge/data/record
 yours. The one-time `sudoers` line from `docs/web-setup.md` names that same login (`ubuntu`
 there); if you log in as someone else, both must say your login. It copies the index (not the big raw files) with
 `rsync`, then tells the server to switch to the new copy in one step, so people searching
-never see a half-copied index. If the connection drops, run the same command again: it
+never see a half-copied index. First it checks the server has room for the copy: vector
+files that haven't changed are hard-linked from the server's current index rather than
+copied, the database file is always copied whole, and the old index is deleted right after
+the switch. If the server is short of space it stops before copying anything and says how
+much it needs (see "Disk" in `docs/web-setup.md`). It needs a full `rsync` (3.x, e.g.
+`brew install rsync`): the space estimate reads rsync's `--stats`, and without it every
+file is counted as copied. If the connection drops, run the same command again: it
 carries on with the same copy. When it prints "Synced; the server is using the new index."
 the Record search page works. You can sync again whenever you rebuild or add sources; after
 that the server updates itself nightly.
@@ -139,6 +145,8 @@ You can't sync while an index run is going: pause it first.
   files, so it doesn't download everything again.
 * **A run ends with "Finished, but not everything was indexed"** and a list of reasons
   (govinfo was busy or a file was missing). Run `crecsearch index` again to retry only those.
+* **"The server has ... free ..., but this sync needs about ..."**: nothing was copied.
+  Make room on the server (`docker image prune -a` removes unused images), then sync again.
 * **"rsync failed" or "swapping it in failed"** when syncing: the message says which step.
   Check you can connect with `ssh ubuntu@203.0.113.10`, then run the same sync command again.
   "Swapping it in failed" means the copy is already on the server; the retry copies only
