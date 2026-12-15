@@ -493,6 +493,11 @@ def _forget_progress(home: Path, name: str, years: tuple[int, int] | None) -> No
 
 
 def _sources_remove(home: Path, args, deps: Deps) -> int:
+    with _Running(home):  # no index run may keep listing or fetching what is being removed
+        return _sources_remove_locked(home, args, deps)
+
+
+def _sources_remove_locked(home: Path, args, deps: Deps) -> int:
     name = args.name
     with Index(home) as ix:
         enabled = ix.config.sources_enabled

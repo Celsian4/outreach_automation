@@ -442,3 +442,16 @@ def test_missing_model_is_reported_plainly(tmp_path, capsys):
     assert e("index", "--source", "FAKEA") == 1
     err = capsys.readouterr().err
     assert err.startswith("Search model not installed") and "Traceback" not in err
+
+
+def test_sources_remove_refuses_while_an_index_run_is_in_progress(env, capsys):
+    # M2: a concurrent run (e.g. `index --only download`) would keep fetching the removed source
+    assert env("index", "--source", "FAKEA") == 0
+    before = passages(env.home)
+    (env.home / "RUNNING").write_text(str(os.getppid()))
+    assert env("sources", "remove", "FAKEA", "--yes") == 1
+    assert "already running" in capsys.readouterr().err
+    assert passages(env.home) == before
+    (env.home / "RUNNING").unlink()
+    assert env("sources", "remove", "FAKEA", "--yes") == 0
+    assert not (env.home / "RUNNING").exists()

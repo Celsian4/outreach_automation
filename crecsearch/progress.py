@@ -246,23 +246,31 @@ class Progress:
     # ---- stage changes ---------------------------------------------------------------
     def forget(self, source: str, year_from: int, year_to: int, *, keep: Iterable[str] = ()) -> None:
         """Drop a source's units for the years (except the unit ids in `keep`), the listings
-        that touch them and the coverage of every year it was recorded as covering (all
-        sources' evidence for such a year, which is then checked again), so a later run lists
-        and fetches them again."""
+        that touch them and the coverage of every year it was recorded as covering in those
+        years or whose evidence names a package of a dropped unit (all sources' evidence for
+        such a year, which is then checked again), so a later run lists and fetches them again."""
         keep = set(keep)
 
         def fn(c):
+            rows = [r for r in c.execute(
+                "SELECT unit_id, package_id FROM units WHERE source=? AND year BETWEEN ? AND ?",
+                (source, year_from, year_to)) if r[0] not in keep]
+            packages = {p for _, p in rows}
             if keep:
-                ids = [r[0] for r in c.execute(
-                    "SELECT unit_id FROM units WHERE source=? AND year BETWEEN ? AND ?",
-                    (source, year_from, year_to)) if r[0] not in keep]
                 c.executemany("DELETE FROM units WHERE source=? AND unit_id=?",
-                              [(source, u) for u in ids])
+                              [(source, u) for u, _ in rows])
             else:
                 c.execute("DELETE FROM units WHERE source=? AND year BETWEEN ? AND ?",
                           (source, year_from, year_to))
+            # coverage goes by the evidence removed, not the calendar: volume Y's last part
+            # prints Jan 1-3 of Y+1, so year Y+1's coverage rests on a package filed under Y
+            c.execute("CREATE TEMP TABLE IF NOT EXISTS gone_packages(package_id TEXT PRIMARY KEY)")
+            c.execute("DELETE FROM gone_packages")
+            c.executemany("INSERT OR IGNORE INTO gone_packages VALUES (?)", [(p,) for p in packages])
             c.execute("DELETE FROM bound_days WHERE year IN (SELECT year FROM bound_days "
-                      "WHERE source=? AND year BETWEEN ? AND ?)", (source, year_from, year_to))
+                      "WHERE source=? AND (year BETWEEN ? AND ? OR package_id IN "
+                      "(SELECT package_id FROM gone_packages)))", (source, year_from, year_to))
+            c.execute("DELETE FROM gone_packages")
             c.execute("DELETE FROM listings WHERE source=? AND CAST(substr(start,1,4) AS INTEGER)<=? "
                       "AND CAST(substr(end,1,4) AS INTEGER)>=?", (source, year_to, year_from))
         self._write(fn)

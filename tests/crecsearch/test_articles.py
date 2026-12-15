@@ -861,3 +861,31 @@ def test_coverage_recorded_without_evidence_is_checked_again(tmp_path):
         c.execute("INSERT INTO bound_years VALUES ('CRECB-digital', 2021, '2026-12-01')")
     with Progress(tmp_path / "progress.db") as p:
         assert p.bound_covered(2021) == [] and p.covered_years() == {}
+
+
+# ---- final fix wave ------------------------------------------------------------------------
+def test_removing_the_bound_head_range_uncovers_next_years_days_it_printed(tmp_path):
+    # I1: volume 2020's last part prints Jan 2, 2021. `sources remove CRECB-digital --from 2000
+    # --to 2020` removes that part, so 2021 is no longer proven covered: the daily edition of
+    # Jan 2, 2021 must be listed and indexed again, never left in neither edition.
+    from crecsearch import cli
+    w = World()
+    for day in (date(2021, 1, 2), date(2021, 3, 1)):
+        w.daily_issue(day)
+    w.bound_part(2020, 30, [date(2020, 12, 21), date(2021, 1, 2)], issued=date(2021, 1, 2))
+    w.bound_part(2021, 1, [date(2021, 3, 1)])
+    t = w.transport(range(2020, TODAY.year + 1))
+    clock = FakeClock()
+    deps = cli.Deps(env={"GOVINFO_API_KEY": "k"}, registry=_sources(), platform="linux",
+                    today=lambda: TODAY, make_embedder=lambda cfg: FakeEmbedder(8),
+                    make_client=lambda key, share: GovInfo(key, transport=t, clock=clock,
+                                                           sleep=clock.sleep))
+    home = tmp_path / "home"
+    assert cli.main(["index", "--from", "2020", "--to", "2021", "--home", str(home)], deps) == 0
+    assert _editions(home) == {2020: {"bound"}, 2021: {"bound"}}
+    assert date(2021, 1, 2) not in _days(home, "daily")
+    assert cli.main(["sources", "remove", "CRECB-digital", "--from", "2000", "--to", "2020",
+                     "--yes", "--home", str(home)], deps) == 0
+    assert cli.main(["index", "--from", "2020", "--to", "2021", "--home", str(home)], deps) == 0
+    assert date(2021, 1, 2) in _days(home, "daily")  # listed and indexed again
+    assert date(2021, 3, 1) in _days(home, "bound")
