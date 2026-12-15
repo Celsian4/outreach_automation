@@ -916,3 +916,25 @@ def test_pause_during_the_swap_stops_between_years(tmp_path, monkeypatch):
     monkeypatch.setattr(Index, "replace_daily_with_bound", real)
     status, _ = _index(tmp_path, w, [2020, 2021])
     assert status.state == "done" and _editions(tmp_path) == {2020: {"bound"}, 2021: {"bound"}}
+
+
+def test_swap_keeps_progress_of_daily_units_not_yet_indexed(tmp_path):
+    # M15 (ledger Task 4): the swap forgets only daily units it removed from the index (and any
+    # an interrupted swap removed); a failed or still-listed daily unit on a day the bound
+    # edition doesn't prove keeps its progress, so it is retried and its text not lost
+    w = World()
+    for day in (date(2021, 3, 1), date(2021, 3, 2), date(2021, 3, 3)):
+        w.daily_issue(day)
+    bad = "/packages/CREC-2021-03-03/granules/CREC-2021-03-03-pt1-PgS62/htm"
+    w.routes[bad] = Response(404, {}, b"")
+    status, _ = _index(tmp_path, w, [2021])
+    assert status.state == "incomplete"  # Mar 3 failed
+    w.daily[2021].remove("CREC-2021-03-03")
+    w.bound_part(2021, 1, [date(2021, 3, 1), date(2021, 3, 2)])
+    status, _ = _index(tmp_path, w, [2021])
+    assert _days(tmp_path, "bound") == {date(2021, 3, 1), date(2021, 3, 2)}
+    assert _days(tmp_path, "daily") == set()
+    with sqlite3.connect(tmp_path / "progress.db") as c:
+        rows = c.execute("SELECT unit_id, stage FROM units WHERE source='CREC'").fetchall()
+    assert [u for u, _ in rows] == ["CREC-2021-03-03-pt1-PgS62"]  # still known (and shown)
+    assert rows[0][1] in ("listed", "failed")

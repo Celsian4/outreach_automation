@@ -524,3 +524,18 @@ def test_sources_remove_refuses_while_an_index_run_is_in_progress(env, capsys):
     (env.home / "RUNNING").unlink()
     assert env("sources", "remove", "FAKEA", "--yes") == 0
     assert not (env.home / "RUNNING").exists()
+
+
+def test_sync_marker_is_reused_only_for_the_same_host(env):
+    # M15 (ledger Task 8): a copy left on one server is never resumed on another
+    env.home.mkdir()
+    (env.home / "record.db").write_bytes(b"")
+    marker = env.home / ".sync-incoming"
+    marker.write_text("a@one:/d/incoming-1")
+    env.deps.run = lambda argv: env.commands.append(argv) or 23
+    assert env("sync", "a@two:/d") == 1
+    assert env.commands[-1][-1] != "a@two:/d/incoming-1/"
+    assert marker.read_text().startswith("a@two:/d/incoming-")
+    marker.write_text("a@one:/d/incoming-1")
+    assert env("sync", "a@one:/d") == 1
+    assert env.commands[-1][-1] == "a@one:/d/incoming-1/"

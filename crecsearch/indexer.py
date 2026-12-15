@@ -806,8 +806,15 @@ class _Run:
             if gone:
                 self.index.replace_daily_with_bound(year, days)
             kept = self.index.daily_units(year)  # dated on days the bound edition doesn't prove
-            for name in sorted(set(self.daily_names) | {s for s, _ in gone}):
-                self.progress.forget(name, year, year, keep={u for s, u in kept if s == name})
+            names = sorted(set(self.daily_names) | {s for s, _ in gone})
+            # units not yet indexed (listed, downloaded, failed) keep their progress: the swap
+            # never removed them, and their day may be one the bound edition doesn't prove
+            waiting = {(s, u) for st in ("listed", "downloaded")
+                       for s, u, _, _ in self.progress.pending(st, names, year, year)}
+            waiting |= {(s, u) for s, u, _, _ in self.progress.failed(names, year, year)}
+            for name in names:
+                keep = {u for s, u in [*kept, *waiting] if s == name}
+                self.progress.forget(name, year, year, keep=keep)
 
     def _finish(self) -> Status:
         if self.stop.is_set():

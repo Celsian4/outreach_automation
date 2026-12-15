@@ -45,10 +45,9 @@ _SOURCES_KEY = "sources_enabled"
 
 def _whole(name: str, value) -> int:
     text = str(value).strip()
-    try:
-        return int(text)
-    except ValueError:
-        raise ValueError(f"{name} must be a whole number, got {value!r}") from None
+    if not re.fullmatch(r"-?[0-9]+", text):  # not int()'s "1_000", "+5" or other digits
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    return int(text)
 
 
 class Config:
@@ -102,7 +101,7 @@ class Config:
             parts = [p.strip() for p in str(value).split(",")]
             if not parts or any(p not in SECTION_NAMES for p in parts):
                 raise ValueError(f"sections must be a comma list from {','.join(SECTION_NAMES)}")
-            return ",".join(parts)
+            return ",".join(n for n in SECTION_NAMES if n in parts)  # one spelling per set
         number = _whole(name, value)
         if name == "dims":
             if number not in _DIMS:

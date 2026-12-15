@@ -90,3 +90,14 @@ def test_sources_enabled_default_and_roundtrip(cfg):
 def test_sources_enabled_shape_validated(cfg, bad):
     with pytest.raises(ValueError):
         cfg.set_sources_enabled(bad)
+
+
+def test_sections_normalised_and_whole_numbers_strict(cfg):
+    # M15 (ledger Task 3): one spelling per value, so a setting compares equal to itself
+    cfg.set("sections", "senate,house,senate")
+    assert cfg.get("sections") == "house,senate"
+    for bad in ("1_000", "+5", "５", "0x10"):
+        with pytest.raises(ValueError):
+            cfg.set("batch_passages", bad)
+    cfg.set("batch_passages", " 500 ")
+    assert cfg.get("batch_passages") == "500"

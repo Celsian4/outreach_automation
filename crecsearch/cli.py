@@ -650,11 +650,11 @@ def cmd_sync(args, deps: Deps, argv) -> int:
     base = path.rstrip("/")
     with _Running(home):  # held for the whole copy so no index run changes files under rsync
         marker = home / SYNC_MARKER
-        try:
-            incoming = marker.read_text().strip()
+        try:  # "host:path" of a copy not yet swapped in, resumed only on the same server
+            saved_host, _, incoming = marker.read_text().strip().partition(":")
         except OSError:
-            incoming = ""
-        if not incoming.startswith(f"{base}/incoming-"):
+            saved_host, incoming = "", ""
+        if saved_host != host or not incoming.startswith(f"{base}/incoming-"):
             incoming = f"{base}/incoming-{int(time.time())}"
         src, dest = f"{home}/", f"{host}:{incoming}/"
         link = f"--link-dest={base}/current"
@@ -670,7 +670,7 @@ def cmd_sync(args, deps: Deps, argv) -> int:
                 f"{_gb(want)} ({_gb(need)} of {how} plus room to spare); nothing was copied. "
                 f"Free some space on the server (docs/web-setup.md, \"Disk\"), then run the "
                 f"same command again.")
-        marker.write_text(incoming)
+        marker.write_text(f"{host}:{incoming}")
         for rsync in (files, dbs):
             if deps.run(rsync) != 0:
                 raise CliError("rsync failed; nothing was swapped in. "
