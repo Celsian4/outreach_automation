@@ -12,6 +12,13 @@ if TYPE_CHECKING:
     from crecsearch.govinfo import GovInfo
 
 
+# Which source covers which years (Ruling H). Bound volumes from DIGITAL_BOUND_FROM on have
+# text (CRECB-digital); earlier ones are scans (CRECB-scanned). The daily edition (CREC) is
+# indexed from DAILY_FROM, the bound edition before it.
+DIGITAL_BOUND_FROM = 2000
+DAILY_FROM = 2018
+
+
 @dataclass(frozen=True)
 class UnitRef:
     source: str
@@ -65,3 +72,6 @@ REGISTRY = DEFAULT_REGISTRY.sources
 register = DEFAULT_REGISTRY.register
 get = DEFAULT_REGISTRY.get
 available = DEFAULT_REGISTRY.available
+
+# the built-in sources register themselves in DEFAULT_REGISTRY (imported last: they use the above)
+from crecsearch.sources import govinfo_articles as _govinfo_articles  # noqa: E402,F401

@@ -1,0 +1,190 @@
+"""Article-level sources: CREC (daily edition) and CRECB-digital (bound edition, born digital).
+
+One govinfo granule is one unit and one debate, headed by the granule title. Units are listed
+per package from `/published` and the package's granule list (front matter and whole-day
+`ISSUE` granules, which have no page in their id, are not articles and are skipped). A unit is
+fetched as its granule summary, its htm body, and the package's volume, congress and session
+(stored in the summary under `_package`; the package summary is read once per package).
+
+Metadata falls back when a field is missing: volume from the body's header or <title>;
+congress and session from the date; chamber from the header or the id's page prefix; the page
+range from the summary, else the header's `[Pages ...]`, else the page in the granule id;
+title "Untitled". Citations come only from this metadata and the body's page markers.
+"""
+from __future__ import annotations
+
+import re
+from collections import OrderedDict
+from datetime import date
+from typing import TYPE_CHECKING, Iterator
+
+from crecsearch.citations import cite
+from crecsearch.model import Debate, Passage, Unit
+from crecsearch.passages import (Para, clean_text, html_to_paragraphs, make_passages,
+                                 parse_page_range, read_header)
+from crecsearch.sources import DAILY_FROM, DIGITAL_BOUND_FROM, RawUnit, UnitRef, register
+
+if TYPE_CHECKING:
+    from crecsearch.config import Config
+    from crecsearch.govinfo import GovInfo
+
+PUBLIC = "https://www.govinfo.gov"
+PACKAGE_KEY = "_package"
+PACKAGE_FIELDS = ("volume", "congress", "session")
+PACKAGE_CACHE = 16
+CLASSES = {"SENATE": "senate", "HOUSE": "house", "EXTENSIONS": "extensions", "DAILYDIGEST": "digest"}
+_PREFIX_CHAMBER = {"S": "senate", "H": "house", "E": "extensions", "D": "digest"}
+_PAGE_IN_ID = re.compile(r"-Pg([A-Z]?\d+)(?:-\d+)?$")
+_DATE_IN_ID = re.compile(r"-(\d{4}-\d{2}-\d{2})(?=-|$)")
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _int(value) -> int | None:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _day(value) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def congress_of(day: date) -> int:
+    """The Congress sitting on `day` (Congresses begin on January 3 of odd years, 1935 on)."""
+    year = day.year - 1 if day.year % 2 and (day.month, day.day) < (1, 3) else day.year
+    return (year - 1789) // 2 + 1
+
+
+def session_of(day: date) -> int:
+    """1 in a Congress's first year, 2 in its second (special sessions aren't told apart)."""
+    return 1 if day.year % 2 and (day.month, day.day) >= (1, 3) else 2
+
+
+def page_in_id(granule_id: str) -> str | None:
+    """`S6512` from `CREC-2025-09-10-pt1-PgS6512-3`, `2899` from `CRECB-2005-pt3-Pg2899-7`."""
+    m = _PAGE_IN_ID.search(granule_id)
+    return m.group(1) if m else None
+
+
+class ArticleSource:
+    """A govinfo collection whose granules are articles with htm text."""
+
+    def __init__(self, name: str, collection: str, edition: str, years: tuple[int, int | None]):
+        self.name, self.collection, self.edition, self.years = name, collection, edition, years
+        self._packages: OrderedDict[str, dict] = OrderedDict()
+
+    # ---- listing and fetching (network, through GovInfo) ----------------------------------
+    def list_units(self, client: "GovInfo", start: date, end: date) -> Iterator[UnitRef]:
+        for entry in client.published(self.collection, start, end):
+            package_id = str(entry.get("packageId") or "")
+            if not package_id.startswith(self.collection + "-"):
+                continue  # another collection's id scheme (e.g. scanned GPO-CRECB-... volumes)
+            for g in client.granules(package_id):
+                granule_id = str(g.get("granuleId") or "")
+                if g.get("granuleClass") == "ISSUE" or page_in_id(granule_id) is None:
+                    continue
+                yield UnitRef(self.name, package_id, granule_id)
+
+    def fetch(self, client: "GovInfo", ref: UnitRef) -> RawUnit:
+        summary = client.summary(ref.package_id, ref.granule_id)
+        links = summary.get("download") or {}
+        link = links.get("htmLink") or links.get("txtLink")
+        if not link:
+            raise ValueError(f"{ref.granule_id}: no text link in its summary "
+                             f"(download has {', '.join(sorted(links)) or 'nothing'})")
+        html = client.content(link)
+        return RawUnit(ref, {**summary, PACKAGE_KEY: self._package(client, ref.package_id)}, html)
+
+    def _package(self, client: "GovInfo", package_id: str) -> dict:
+        if package_id in self._packages:
+            self._packages.move_to_end(package_id)
+            return dict(self._packages[package_id])
+        summary = client.summary(package_id)
+        fields = {k: str(summary[k]) for k in PACKAGE_FIELDS if summary.get(k) not in (None, "")}
+        self._packages[package_id] = fields
+        while len(self._packages) > PACKAGE_CACHE:
+            self._packages.popitem(last=False)
+        return dict(fields)
+
+    # ---- parsing and splitting (no network) -----------------------------------------------
+    def parse(self, raw: RawUnit) -> Unit:
+        ref, s = raw.ref, raw.summary
+        granule_id, package_id = ref.granule_id, ref.package_id
+        for value in (granule_id, package_id):
+            if not _SAFE_ID.fullmatch(value or ""):
+                raise ValueError(f"not a usable govinfo id: {value!r}")
+        if s.get("granuleId") not in (None, granule_id):
+            raise ValueError(f"summary is for {s.get('granuleId')!r}, not {granule_id!r}")
+        if s.get("packageId") not in (None, package_id):
+            raise ValueError(f"summary is for package {s.get('packageId')!r}, not {package_id!r}")
+        header = read_header(raw.html)
+        package = s.get(PACKAGE_KEY) or {}
+        day = self._date(s, granule_id, package_id)
+        volume = _int(package.get("volume")) or header.volume
+        if volume is None:
+            raise ValueError(f"{granule_id}: no volume in the package summary or the text")
+        start = page_in_id(granule_id)
+        chamber = (CLASSES.get(str(s.get("granuleClass") or "")) or header.chamber
+                   or _PREFIX_CHAMBER.get((start or "")[:1]))
+        if chamber is None:
+            raise ValueError(f"{granule_id}: chamber unknown (no granuleClass, header or page prefix)")
+        pages = (parse_page_range(s.get("pages")) or header.pages
+                 or ((start, start) if start else None))
+        return Unit(  # unit_id is the ref's granule id (the summary's was checked above)
+            source=self.name, unit_id=granule_id, package_id=package_id, date=day,
+            congress=_int(package.get("congress")) or congress_of(day),
+            session=_int(package.get("session")) or session_of(day),
+            chamber=chamber, edition=self.edition, volume=volume,
+            title=" ".join(clean_text(str(s.get("title") or "")).split()) or "Untitled",
+            pdf_url=f"{PUBLIC}/content/pkg/{package_id}/pdf/{granule_id}.pdf",
+            details_url=self._details(s, package_id, granule_id),
+            scanned=False, pages=pages)
+
+    def _date(self, s: dict, granule_id: str, package_id: str) -> date:
+        # the daily edition is cited by its issue date; the bound edition by the day of the debate
+        keys = ("dateIssued", "granuleDate") if self.edition == "daily" else ("granuleDate", "dateIssued")
+        for value in [s.get(k) for k in keys] + [
+                m.group(1) for m in (_DATE_IN_ID.search(granule_id), _DATE_IN_ID.search(package_id)) if m]:
+            day = _day(value) if value else None
+            if day is not None:
+                return day
+        raise ValueError(f"{granule_id}: no date in the summary or the id")
+
+    @staticmethod
+    def _details(s: dict, package_id: str, granule_id: str) -> str:
+        link = str(s.get("detailsLink") or "")
+        return link if link.startswith(PUBLIC + "/") else f"{PUBLIC}/app/details/{package_id}/{granule_id}"
+
+    def split(self, unit: Unit, raw: RawUnit, cfg: "Config") -> list[tuple[Debate, list[Passage]]]:
+        """One debate (the granule) with its passages; none when its section is turned off."""
+        if unit.unit_id != raw.ref.granule_id or "/" in unit.unit_id:
+            raise ValueError(f"unit {unit.unit_id!r} does not match granule {raw.ref.granule_id!r}")
+        sections = {x.strip() for x in cfg.get("sections").split(",")}
+        if unit.chamber not in sections:
+            return []
+        paras = html_to_paragraphs(raw.html)
+        if not paras:
+            return []
+        if paras[0].page is None:  # no [Pages ...] header: the unit's first page until a marker
+            if not unit.pages:
+                raise ValueError(f"{unit.unit_id}: no page known for its first paragraphs")
+            paras = [p if p.page is not None else Para(p.text, unit.pages[0], p.breaks) for p in paras]
+        debate = Debate(source=unit.source, debate_id=unit.unit_id, unit_id=unit.unit_id,
+                        heading=unit.title, date=unit.date, chamber=unit.chamber, ordinal=0)
+        passages = [
+            Passage(source=unit.source, passage_id=f"{debate.debate_id}-p{i}",
+                    debate_id=debate.debate_id, ordinal=i, text=text, page_start=first,
+                    page_end=last, citation=cite(unit, first, last), pdf_url=unit.pdf_url,
+                    scanned=False)
+            for i, (text, first, last) in enumerate(make_passages(paras, cfg))]
+        return [(debate, passages)]
+
+
+CREC = ArticleSource("CREC", "CREC", "daily", (DAILY_FROM, None))
+CRECB_DIGITAL = ArticleSource("CRECB-digital", "CRECB", "bound", (DIGITAL_BOUND_FROM, DAILY_FROM - 1))
+register(CREC)
+register(CRECB_DIGITAL)
