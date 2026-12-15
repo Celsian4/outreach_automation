@@ -311,6 +311,14 @@ class _Run:
         for source, unit_id, message in held:
             self.progress.mark_failure(source, unit_id, message)
 
+    def _probe_for(self, src: Source, ref: UnitRef) -> Callable[[], object]:
+        """A cheap request about a unit that was fetched, to probe govinfo with later: the
+        source's `probe` (its summary, say) if it has one, else fetching the unit again."""
+        probe = getattr(src, "probe", None)
+        if callable(probe):
+            return lambda: probe(self.client, ref)
+        return lambda: src.fetch(self.client, ref)
+
     def _probe(self, source: str) -> bool:
         """True if govinfo answers a request other than the failing ones: the last request it
         answered in this run, else (or if that fails) a one-day listing. An answer is a success
@@ -483,7 +491,7 @@ class _Run:
                         self._answered()
                         self.progress.mark_failure(source, unit_id, _message(exc))
                     continue
-                self._answered(lambda src=self.srcs[source], ref=item.ref: src.fetch(self.client, ref))
+                self._answered(self._probe_for(self.srcs[source], item.ref))
                 raw = RawUnit(item.ref, raw.summary, raw.html)
                 if self.keep_raw:
                     _write_raw(self.home, raw)  # disk errors are fatal, not the unit's fault

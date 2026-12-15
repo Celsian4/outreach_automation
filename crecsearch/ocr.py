@@ -9,31 +9,37 @@ with "\\f", lines as pypdf gives them (no indentation, OCR errors and all).
   be consecutive. No clear winner: no page numbers (never guessed).
 - `trim` cuts the text a granule shares with its neighbours (the PDF's first and last pages
   are whole printed pages): what comes before the unit's own opening (`IN THE SENATE.` /
-  `THURSDAY, March 6, 1873.`) and from the next unit's opening on.
+  `THURSDAY, March 6, 1873.`) and from the next unit's opening on. A day-level granule holding
+  several chambers comes back in chamber sections; what can't be decided is kept and noted.
+- `header_mismatches` names the pages whose clearly readable header disagrees with the offset.
 - `clean` gives paragraphs with their printed page (and page breaks inside them): running
   headers, page-number lines and signature marks (`LXXIX--255`) dropped, words broken at a
-  line end rejoined, soft hyphens and control characters removed, everything else verbatim.
+  line end rejoined (a hard hyphen kept where both halves stand alone in the unit and the
+  joined form doesn't: `adjusted-service`), soft hyphens and control characters removed,
+  everything else verbatim.
 - `split_debates` starts a debate at each heading (a capitals line of 2-12 words, not a
   speaker); speaker turns (`Mr. SUMNER.`, `The VICE PRESIDENT.`) only start paragraphs. Text
   under no heading is cut into page-sized debates, so no word is lost.
 """
 from __future__ import annotations
 
+import difflib
 import re
 import statistics
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
-from typing import Sequence
+from typing import Collection, Sequence
 
 from crecsearch.passages import Para
 
-__all__ = ["Trim", "clean", "is_heading", "is_speaker", "page_numbers", "page_offset",
-           "split_debates", "trim"]
+__all__ = ["Trim", "clean", "header_mismatches", "is_heading", "is_speaker", "page_numbers", "page_offset",
+           "split_debates", "trim", "vocabulary"]
 
 SOFT_HYPHEN = "­"
 EDGE_LINES = 3          # running headers and page numbers are looked for in a page's first lines
 SHORT_LINE = 0.8        # a line shorter than this share of the page's usual line can end a paragraph
+RECORD_LIKE = 0.75      # a word this similar to RECORD (difflib ratio) is the header's (`RKCORD`)
 _C0 = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")  # C0 controls except \t \n \f
 _MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER",
            "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -70,14 +76,26 @@ def _has_alnum(line: str) -> bool:
     return any(c.isalnum() for c in line)
 
 
+def _record_like(word: str) -> bool:
+    return difflib.SequenceMatcher(None, word, "RECORD").ratio() >= RECORD_LIKE
+
+
 def _is_running_header(line: str) -> bool:
+    """`1873. CONGRESSIONAL RECORD. 3`, OCR damage and all: mostly capitals, a CONGRESSIONAL-like
+    word, and a RECORD-like word (`RECORP`, `RKCORD`) or a number as its first or last token (a
+    body heading at a page's top, `CONGRESSIONAL REAPPORTIONMENT.`, has neither)."""
     letters = [c for c in line if c.isalpha()]
     if not letters or len(line) > 90:
         return False
     if sum(c.islower() for c in letters) > 0.25 * len(letters):
         return False
     upper = re.sub(r"[^A-Z]", "", line.upper())
-    return any(w in upper for w in _HEADER_WORDS)
+    if not any(w in upper for w in _HEADER_WORDS):
+        return False
+    tokens = line.split()
+    if any(c.isdigit() for c in tokens[0] + tokens[-1]):
+        return True
+    return any(_record_like(w) for w in re.findall(r"[A-Z]+", line.upper()))
 
 
 def _edge_lines(lines: list[str]) -> list[int]:
@@ -123,25 +141,36 @@ def _header_numbers(line: str, year: int | None) -> list[tuple[int, str]]:
     return found
 
 
+def _page_votes(pages: Sequence[str], year: int | None) -> list[list[tuple[int, bool]]]:
+    """Per PDF page, (printed page, sided) read from its edge lines: running-header numbers
+    (sided: an even number at the header's left or an odd one at its right) and bare numbers
+    (never sided)."""
+    out = []
+    for page in pages:
+        lines = _lines(page)
+        found: list[tuple[int, bool]] = []
+        for k in _edge_lines(lines):
+            line = lines[k].strip()
+            if _is_running_header(line):
+                found += [(n, (n % 2 == 0) == (side == "left")) for n, side in _header_numbers(line, year)]
+            else:
+                m = _BARE_NUMBER.match(line)
+                if m:
+                    found.append((int(m.group(1)), False))
+        out.append(found)
+    return out
+
+
 def page_offset(pages: Sequence[str], year: int | None = None) -> int | None:
     """printed page - PDF page index, by majority of the running headers' numbers; None when
     it can't be told: the winner needs two votes and no rival with two, or (alone in the unit)
     one vote on its page's side (even numbers at the left of a header, odd at the right)."""
     votes: Counter[int] = Counter()
     sided: list[bool] = []
-    for i, page in enumerate(pages):
-        lines = _lines(page)
-        for k in _edge_lines(lines):
-            line = lines[k].strip()
-            if _is_running_header(line):
-                for n, side in _header_numbers(line, year):
-                    votes[n - i] += 1
-                    sided.append((n % 2 == 0) == (side == "left"))
-            else:
-                m = _BARE_NUMBER.match(line)
-                if m:
-                    votes[int(m.group(1)) - i] += 1
-                    sided.append(False)
+    for i, found in enumerate(_page_votes(pages, year)):
+        for n, on_side in found:
+            votes[n - i] += 1
+            sided.append(on_side)
     if not votes:
         return None
     (best, n1), *rest = votes.most_common(2) + [(None, 0)]
@@ -153,6 +182,22 @@ def page_offset(pages: Sequence[str], year: int | None = None) -> int | None:
     else:
         return None
     return offset if offset >= 1 else None
+
+
+def header_mismatches(text: str, year: int | None = None) -> list[tuple[int, str, int]]:
+    """(PDF page from 1, printed page by the offset, number its header reads) for each page
+    whose clearly readable header (a sided number) disagrees with the unit's offset: a plate
+    or a skipped page, or a misread. Empty when the offset can't be told."""
+    pages = _strip_controls(text).split("\f")
+    offset = page_offset(pages, year)
+    if offset is None:
+        return []
+    out = []
+    for i, found in enumerate(_page_votes(pages, year)):
+        clear = [n for n, on_side in found if on_side]
+        if clear and i + offset not in clear:
+            out.append((i + 1, str(i + offset), clear[0]))
+    return out
 
 
 def page_numbers(text: str, year: int | None = None) -> list[str | None]:
@@ -177,16 +222,34 @@ class Trim:
     start_found: bool
     end_found: bool
     chamber: str | None  # the chamber of the opening found (None if none was)
+    # (chamber, text) of each chamber section of the unit's own text, in order, each with
+    # every PDF page ("\f") and only its own lines: one, unless a unit of no given chamber (a
+    # day-level granule) holds several chambers' openings of its day
+    segments: tuple[tuple[str | None, str], ...] = ()
+    end_lines: int = 0          # lines carrying text cut at the end (the next unit's)
+    end_page: int | None = None  # the PDF page (from 0) the end cut starts on
+    notes: tuple[str, ...] = ()  # what couldn't be decided (all text kept), for the log
 
 
 def _norm(line: str) -> str:
     return " ".join(re.sub(r"[^A-Z]", " ", line.upper()).split())
 
 
+# an Extensions item's byline above `IN THE HOUSE OF REPRESENTATIVES` / a date: `HON. JOHN DOE`,
+# `OF NEW YORK` (not a chamber's opening)
+_BYLINE = re.compile(r"^\W*(?:HON\.?\s+\S|OF(?:\s+[A-Z][A-Z.'’]*)+\W*$)")
+
+
+def _byline_above(lines: list[str], i: int) -> bool:
+    above = [line.strip() for line in lines[max(0, i - 3):i] if _has_alnum(line)][-2:]
+    return any(_BYLINE.match(line) for line in above)
+
+
 def _openings(pages: list[list[str]], which: Sequence[int]) -> list[Opening]:
     """Chamber openings on the given PDF pages: a line `SENATE—Tuesday, March 19, 1991`, or a
     chamber line (`IN THE SENATE.`, `HOUSE OF REPRESENTATIVES`) with a day line (`THURSDAY,
-    March 6, 1873.`) as the next line carrying text; `EXTENSIONS OF REMARKS` alone."""
+    March 6, 1873.`) as the next line carrying text, unless under an Extensions byline (`HON.
+    JOHN DOE` / `OF NEW YORK`); `EXTENSIONS OF REMARKS` alone."""
     out = []
     for p in which:
         lines = pages[p]
@@ -201,6 +264,8 @@ def _openings(pages: list[list[str]], which: Sequence[int]) -> list[Opening]:
                 continue
             if chamber in _DATELESS:
                 out.append(Opening(p, i, chamber, None))
+                continue
+            if _byline_above(lines, i):
                 continue
             for nxt in lines[i + 1:i + 3]:
                 if _has_alnum(nxt):
@@ -219,35 +284,98 @@ def _day_from(m: re.Match, first: int) -> date | None:
         return None
 
 
+def _region(pages: list[list[str]], start: tuple[int, int], stop: tuple[int, int]) -> str:
+    """The lines from (page, line) `start` to `stop` (excluded), every page kept ("\f")."""
+    out = []
+    for p, lines in enumerate(pages):
+        lo = 0 if p > start[0] else (start[1] if p == start[0] else len(lines))
+        hi = len(lines) if p < stop[0] else (stop[1] if p == stop[0] else 0)
+        out.append("\n".join(lines[lo:max(lo, hi)]))
+    return "\f".join(out)
+
+
+def _start(own_dated: list[Opening], own_dateless: list[Opening], n: int,
+           notes: list[str]) -> Opening | None:
+    """The unit's opening: the first dated one of its day; else (`EXTENSIONS OF REMARKS`,
+    undated) the last on the first page holding one (earlier ones open the previous unit's
+    section: the unit's own text runs on past that page). Undecidable (a one-page unit with
+    two, or one on each of the first two pages): the first, keeping everything, noted."""
+    if own_dated:
+        return own_dated[0]
+    if not own_dateless:
+        return None
+    first_page = own_dateless[0].page
+    on_page = [o for o in own_dateless if o.page == first_page]
+    label = _LABELS[on_page[0].chamber]
+    if len(on_page) > 1 and n == 1:
+        notes.append(f"{len(on_page)} {label} lines on its only page; which opens this unit "
+                     f"can't be told, so its text is kept from the first")
+        return on_page[0]
+    later = [o for o in own_dateless if o.page != first_page]
+    if later:
+        notes.append(f"{label} lines on PDF pages {first_page + 1} and {later[0].page + 1}; "
+                     f"its text is kept from the first")
+        return on_page[0]
+    return on_page[-1]
+
+
+_LABELS = {"senate": "SENATE", "house": "HOUSE OF REPRESENTATIVES",
+           "extensions": "EXTENSIONS OF REMARKS"}
+
+
 def trim(text: str, chamber: str | None, day: date) -> Trim:
     """The unit's own text: from its opening (chamber `chamber`, None for any, on `day`) found
     on the first two PDF pages, to the next unit's opening on the last two. An end not found
-    keeps the rest; a start not found keeps everything before. Page count ("\\f") is kept."""
+    keeps the rest; a start not found keeps everything before. Page count ("\f") is kept.
+
+    A unit of no given chamber (a day-level granule) may hold several chambers: each opening
+    of its day (or `EXTENSIONS OF REMARKS`) of another chamber than the one before starts a
+    segment of that chamber, and only an opening of another day ends it. A unit of a given
+    chamber ends at any opening but its own; a repeated undated opening of its own
+    (`EXTENSIONS OF REMARKS`, a header line on its own, say) doesn't end it (noted)."""
     pages = [_lines(p) for p in _strip_controls(text).split("\f")]
     n = len(pages)
-    own = [o for o in _openings(pages, range(min(2, n)))
-           if (chamber is None or o.chamber == chamber)
-           and (o.day == day or (o.day is None and o.chamber in _DATELESS))]
-    start = own[0] if own else None
-    if start is not None:
-        for p in range(start.page):
-            pages[p] = []
-        pages[start.page] = pages[start.page][start.line:]
+    found = _openings(pages, range(n))
+    mine = [o for o in found if o.page < 2 and (chamber is None or o.chamber == chamber)]
+    notes: list[str] = []
+    start = _start([o for o in mine if o.day == day],
+                   [o for o in mine if o.day is None and o.chamber in _DATELESS], n, notes)
+    begin = (start.page, start.line) if start is not None else (0, 0)
     found_chamber = start.chamber if start is not None else None
-    end = None
     # (with no start found, the first page may hold the previous unit's opening: not an end)
-    for o in _openings(pages, range(max(0 if start is not None else 1, n - 2), n)):
-        if start is not None and o.page == start.page and o.line == 0:
-            continue  # its own opening (now line 0 of its page)
-        if (o.chamber, o.day) != ((found_chamber or chamber), day):
-            end = o
-            break
+    later = [o for o in found if (o.page, o.line) > begin and (start is not None or o.page >= 1)]
+    segments: list[tuple[tuple[int, int], str | None]] = [(begin, found_chamber or chamber)]
+    end = None
+    for o in later:
+        current = segments[-1][1]
+        if chamber is None and start is not None:  # a day-level unit: maybe several chambers
+            if o.day is not None and o.day != day:
+                if o.page >= n - 2:
+                    end = o
+                    break
+                notes.append(f"an opening of {o.chamber} on {o.day} on PDF page {o.page + 1}, "
+                             f"inside the unit; kept")
+            elif o.chamber != current:
+                segments.append(((o.page, o.line), o.chamber))
+            continue
+        if o.page < n - 2:
+            continue  # the next unit's opening is on the last two pages
+        if o.chamber == (found_chamber or chamber) and o.day in (day, None):
+            if o.day is None:
+                notes.append(f"a repeated {_LABELS[o.chamber]} line on PDF page {o.page + 1}; "
+                             f"not taken as the next unit's opening, its text kept")
+            continue
+        end = o
+        break
+    stop = (end.page, end.line) if end is not None else (n, 0)
+    end_lines = 0
     if end is not None:
-        pages[end.page] = pages[end.page][:end.line]
-        for p in range(end.page + 1, n):
-            pages[p] = []
-    return Trim("\f".join("\n".join(p) for p in pages), start is not None, end is not None,
-                found_chamber)
+        end_lines = sum(1 for line in pages[end.page][end.line:] if _has_alnum(line))
+        end_lines += sum(1 for p in pages[end.page + 1:] for line in p if _has_alnum(line))
+    bounds = [b for b, _ in segments[1:]] + [stop]
+    return Trim(_region(pages, begin, stop), start is not None, end is not None, found_chamber,
+                tuple((ch, _region(pages, b, nxt)) for (b, ch), nxt in zip(segments, bounds)),
+                end_lines, end.page if end is not None else None, tuple(notes))
 
 
 # ---- paragraphs ------------------------------------------------------------------------------
@@ -297,52 +425,77 @@ def _drop_edges(lines: list[str], printed: str | None) -> list[str]:
     return [line for line in keep[first:last + 1]]
 
 
-_HYPHENATED = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)+")
+_WORD = re.compile(r"[A-Za-z]+")
 
 
-def _hyphenated_words(pages: list[list[str]]) -> set[str]:
-    """Hyphenated words printed whole on a line anywhere in the unit (lower case)."""
-    out = set()
-    for lines in pages:
+def vocabulary(text_or_pages: str | Sequence[Sequence[str]]) -> set[str]:
+    """The unit's words (lower case, split at hyphens and other non-letters), without the
+    halves of words broken at a line end (the last word of a line ending in a hyphen or a soft
+    hyphen, the first word of the line after it): the words `_joint` asks about."""
+    if isinstance(text_or_pages, str):
+        text_or_pages = [_lines(p) for p in _strip_controls(text_or_pages).split("\f")]
+    out: set[str] = set()
+    broken = False
+    for lines in text_or_pages:
         for line in lines:
-            body = line.replace(SOFT_HYPHEN, "").rstrip()
-            if body.endswith("-"):
-                body = body.rsplit(None, 1)[0] if " " in body else ""
-            out.update(w.lower() for w in _HYPHENATED.findall(body))
+            body = line.strip()
+            tokens = body.replace(SOFT_HYPHEN, "\0").split()
+            if not tokens:
+                broken = False
+                continue
+            ends_broken = body.endswith(("-", SOFT_HYPHEN))
+            if broken:
+                tokens = tokens[1:]
+            if ends_broken:
+                tokens = tokens[:-1]
+            for t in tokens:
+                out.update(w.lower() for w in _WORD.findall(t.replace("\0", "")))
+            broken = ends_broken
     return out
 
 
-def _joint(prev: str, nxt: str, soft: bool, hyphenated: set[str]) -> tuple[str, str]:
+def _keep_hyphen(left: str, right: str, words: Collection[str]) -> bool:
+    """Ruling I: a line-end hyphen between `left` and `right` is kept when both halves appear as
+    standalone words in the unit and the joined form does not (a compound, `adjusted-service`;
+    an OCR'd dash, `assembly-on`); joined otherwise (`consti-tution`)."""
+    joined = (left + right).lower()
+    if joined in words:
+        return False
+    return left.lower() in words and right.lower() in words
+
+
+def _joint(prev: str, nxt: str, soft: bool, words: Collection[str]) -> tuple[str, str]:
     """(prev, joint) for joining `nxt` after `prev`: a soft-hyphen line end joins directly; a
-    hyphen between letters before a lower-case letter is a broken word, joined without the
-    hyphen unless the hyphenated form appears elsewhere in the unit; any other line-end hyphen
-    is kept, with no space; else one space."""
+    hyphen between letters before a lower-case letter is joined without the hyphen unless
+    `_keep_hyphen` keeps it; any other line-end hyphen is kept, with no space; else one space."""
     if soft:
         return prev, ""
     if prev.endswith("-") and len(prev) > 1 and prev[-2] != " ":
         if prev[-2].isalpha() and nxt[:1].islower():
-            left = re.search(r"[A-Za-z-]*-$", prev).group(0)
+            left = re.search(r"[A-Za-z]*-$", prev).group(0)[:-1]
             right = re.match(r"[A-Za-z]*", nxt).group(0)
-            if (left + right).lower() not in hyphenated:  # `consti-tution`
+            if not _keep_hyphen(left, right, words):  # `consti-tution`
                 return prev[:-1], ""
         return prev, ""
     return prev, " "
 
 
 def clean(text: str, pages: Sequence[str | None] | None = None, *,
-          year: int | None = None) -> list[Para]:
+          year: int | None = None, words: Collection[str] | None = None) -> list[Para]:
     """Paragraphs of OCR text ("\\f" between PDF pages), each with its printed page (`pages`,
     default read from the running headers; None where unknown) and the page breaks inside it.
     A paragraph ends at a blank line, after a short line ending a sentence, before a speaker
     turn, and around a run of capitals lines (a heading, kept whole; a day line `TUESDAY,
-    MARCH 19, 1935` ends such a run)."""
+    MARCH 19, 1935` ends such a run). `words`: the unit's `vocabulary` for line-end hyphens
+    (default: this text's)."""
     raw_pages = _strip_controls(text).split("\f")
     if pages is None:
         pages = page_numbers(text, year)
     if len(pages) != len(raw_pages):
         raise ValueError(f"{len(pages)} page numbers for {len(raw_pages)} pages")
     page_lines = [_drop_edges(_lines(p), pages[i]) for i, p in enumerate(raw_pages)]
-    hyphenated = _hyphenated_words(page_lines)
+    if words is None:
+        words = vocabulary(page_lines)
 
     paras: list[Para] = []
     parts: list[str] = []
@@ -385,7 +538,7 @@ def clean(text: str, pages: Sequence[str | None] | None = None, *,
                 new = (prev_kind in ("caps", "day") or speaker
                        or (ended and prev_kind != "speaker-label" and not soft))
             if parts and not new:
-                last, joint = _joint(parts[-1], line, soft, hyphenated)
+                last, joint = _joint(parts[-1], line, soft, words)
                 size -= len(parts[-1]) - len(last)
                 parts[-1] = last
                 if page != cur_page:

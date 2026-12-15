@@ -83,19 +83,44 @@ def joined_words(debates) -> Counter:
 
 # ---- ocr.clean -----------------------------------------------------------------------------
 def test_hyphenated_line_breaks_rejoined():
-    # Rule: a line-end hyphen between letters, the next line starting in lower case, is a
-    # word broken by the line: joined without the hyphen, unless the hyphenated form appears
-    # elsewhere in the unit. A soft hyphen (U+00AD) is always dropped, joining its halves.
-    text = ("the consti-\ntution of a well-\nknown State and the nomina­\ntion of an "
-            "infor­mation officer, so to-mor­\nrow we\x07 meet.")
+    # Ruling I: at a line-end hyphen between letters (the next line starting in lower case),
+    # join if the joined form appears elsewhere in the unit; keep the hyphen if both halves
+    # appear as standalone words and the joined form does not; otherwise join. A soft hyphen
+    # (U+00AD) is always dropped, joining its halves.
+    text = ("the consti-\ntution of a well-\nknown State and the nomina\u00ad\ntion of an "
+            "infor\u00admation officer, so to-mor\u00ad\nrow we\x07 meet.")
     para_text = " ".join(p.text for p in ocr.clean(text))
-    assert "constitution" in para_text and "wellknown" in para_text
-    assert "nomination" in para_text and "information" in para_text and "to-morrow" in para_text
-    assert "­" not in para_text and "\x07" not in para_text
-    text2 = text + "\nA well-known man spoke."
-    assert "a well-known State" in " ".join(p.text for p in ocr.clean(text2))
+    assert "constitution" in para_text and "nomination" in para_text
+    assert "information" in para_text and "to-morrow" in para_text
+    assert "a wellknown State" in para_text  # neither half stands alone: joined
+    assert "\u00ad" not in para_text and "\x07" not in para_text
+    # both halves stand alone elsewhere, the joined form does not: the hyphen is kept
+    both = text + "\nIt is well that it is known."
+    assert "a well-known State" in " ".join(p.text for p in ocr.clean(both))
+    # the joined form appears elsewhere: joined, even with both halves standing alone
+    joined = both + "\nA wellknown man."
+    assert "a wellknown State" in " ".join(p.text for p in ocr.clean(joined))
+    # the halves of the broken word itself don't count as standing alone
+    assert "the constitution" in " ".join(p.text for p in ocr.clean("the consti-\ntution\nand more"))
     # a hyphen before a capital or a digit is kept (Anti-Saloon, 1935-36), with no space
     assert "Anti-Saloon League" in " ".join(p.text for p in ocr.clean("the Anti-\nSaloon League"))
+
+
+def test_hyphen_rule_on_the_fixtures_keeps_compounds_and_dashes():
+    t73 = " ".join(p.text for p in ocr.clean(text_of("CRECB-1873", G73)))
+    t35 = " ".join(p.text for p in ocr.clean(text_of("CRECB-1935", G35)))
+    # the reviewer's glued words, all at hard line-end hyphens (soft hyphens, U+00AD, the
+    # OCR's own hyphenation mark, always join)
+    words = set(t73.split()) | set(t35.split())
+    for glued in ("assemblyon", "statedfor", "sayhaving", "onwas", "assemblya", "himshould",
+                  "Comon"):
+        assert not any(glued in w for w in words), glued
+    assert "eligible for adjusted-service certificates, 4,051,065." in t35  # a real compound
+    assert "the general assembly-on Wednesday" in t73  # an em dash OCR'd as `-`: kept
+    assert "is not stated-for a Senator" in t73
+    for word in ("Mississippi", "credentials", "majority", "question", "necessary", "Washington"):
+        assert word in words or word + "," in words or word + "." in words, word  # still joined
+    assert "constitution" in " ".join(p.text for p in ocr.clean("consti-\ntution"))
 
 
 def test_running_headers_removed():
@@ -112,6 +137,21 @@ def test_running_headers_removed():
     assert (paras35[0].page, paras35[-1].page_end) == ("3978", "4044")
 
 
+def test_body_heading_with_congressional_is_not_a_running_header():
+    # a running header also has a RECORD-like token or a page-number token
+    for line in ("CONGRESSIONAL REAPPORTIONMENT.", "CONGRESSIONAL ELECTIONS IN ALABAMA"):
+        assert not ocr._is_running_header(line), line
+    for line in ("1873. CONGRESSIONAL RECORD. 3", "4 CONGRESSIONAL RECORD.", "1873. CONGRESSIONAL RECORP. 17",
+                 "399() CONGRESSIONAL: RKCORD~HOUSE -=: MARCH 19 ·", "1935 CONGRESSIONAL ~ECOR~HOUS~",
+                 "4026 CONGRESSIONAL RECD.RD-HOUSE MARCH 19", "CONGRESSIONAL RECORD—SENATE"):
+        assert ocr._is_running_header(line), line
+    text = (header(3) + "\nThe bill was read.\f" + header(4) + "\nCONGRESSIONAL REAPPORTIONMENT.\n"
+            "Mr. SUMNER. I ask for the bill.")
+    pairs = ocr.split_debates(ocr.clean(text))
+    assert [h for h, _ in pairs] == ["", "CONGRESSIONAL REAPPORTIONMENT."]
+    assert pairs[1][1][0].page == "4"
+
+
 def test_page_numbers_read_from_running_headers():
     assert ocr.page_numbers(text_of("CRECB-1873", G73)) == [str(n) for n in range(3, 20)]
     assert ocr.page_numbers(text_of("CRECB-1935", G35)) == [str(n) for n in range(3978, 4045)]
@@ -126,6 +166,29 @@ def test_page_numbers_read_from_running_headers():
     # a misread header (`1R` for 18, `13` for 15) is outvoted
     pages = [header(13), header(14), "13 CONGRESSIONAL RECORD. MARCH 6,", header(16)]
     assert ocr.page_numbers("\f".join(p + "\nwords" for p in pages)) == ["13", "14", "15", "16"]
+
+
+def test_page_header_disagreeing_with_the_offset_is_logged(caplog):
+    # a plate or a skipped page at the end: the last page's clear header reads 7, not 6
+    pages = [header(3), header(4), header(5), header(7)]
+    text = "\f".join(p + "\nwords" for p in pages)
+    assert ocr.page_numbers(text) == ["3", "4", "5", "6"]  # one disagreement: outvoted
+    assert ocr.header_mismatches(text) == [(4, "6", 7)]   # (PDF page, cited as, header reads)
+    # a bare number or a header read on the wrong side is not clear: not reported
+    assert ocr.header_mismatches("\f".join([header(3), header(4), "9\nwords"])) == []
+    assert ocr.header_mismatches(text_of("CRECB-1873", G73)) == []
+    assert ocr.header_mismatches(text_of("CRECB-1935", G35)) == []
+    raw = raw73()
+    body = ("\f".join([header(3) + "\nIN THE SENATE.\nTHURSDAY, March 6, 1873.\nThe Senate met.",
+                       header(4) + "\nwords", header(5) + "\nwords", header(7) + "\nwords"]))
+    caplog.set_level("WARNING", logger="crecsearch.sources.crecb_scanned")
+    unit = source().parse(RawUnit(raw.ref, raw.summary, body.encode()))
+    assert unit.pages == ("3", "6")
+    assert any(G73 in r.getMessage() and "PDF page 4" in r.getMessage() and "reads 7" in r.getMessage()
+               for r in caplog.records), caplog.text
+    caplog.clear()
+    source().parse(raw73())
+    assert not any("reads" in r.getMessage() for r in caplog.records), caplog.text
 
 
 def test_paragraphs_keep_page_breaks_inside_them():
@@ -252,6 +315,147 @@ def test_trim_keeps_everything_when_the_opening_is_not_found():
                         date(1935, 3, 19)).end_found
 
 
+D91 = date(1991, 3, 19)
+
+
+def _pages91(*bodies: str) -> str:
+    """A 1991 granule's text: one running header per page, then the body."""
+    return "\f".join(header(n, 1991, "MARCH 19,") + "\n" + b for n, b in enumerate(bodies, 3))
+
+
+def _two_chambers(house_page: int = 2) -> str:
+    """A day-level unit (March 6, 1873) holding the Senate and then the House, whose opening
+    is on PDF page `house_page` (0-based) of four."""
+    bodies = ["IN THE SENATE.\nTHURSDAY, March 6, 1873.\nPAYMENT OF PENSIONS.\nMr. SUMNER. Senate words one.",
+              "Mr. SUMNER. Senate words two.", "Mr. SUMNER. Senate words three.",
+              "Mr. SUMNER. Senate words four."]
+    bodies[house_page] += ("\nThe Senate adjourned.\nHOUSE OF REPRESENTATIVES.\nTHURSDAY, March 6, 1873.\n"
+                           "PRIVATE LAND CLAIMS.\nMr. DAWES. House words one.")
+    for k in range(house_page + 1, 4):
+        bodies[k] = f"Mr. DAWES. House words {k}."
+    return "\f".join(header(n) + "\n" + b for n, b in enumerate(bodies, 3))
+
+
+def test_trim_keeps_both_chambers_of_a_day_level_unit():  # I1, the reviewer's case
+    for house_page in (3, 1):  # on the last pages (was cut), earlier (was mislabelled)
+        text = _two_chambers(house_page)
+        t = ocr.trim(text, None, date(1873, 3, 6))
+        assert t.start_found and not t.end_found and t.chamber == "senate"
+        assert [c for c, _ in t.segments] == ["senate", "house"]
+        senate, house = (seg for _, seg in t.segments)
+        assert senate.count("\f") == house.count("\f") == text.count("\f")  # pages kept
+        assert "Senate words one" in senate and "House" not in senate.replace("HOUSE", "")
+        assert "House words" in house and "Senate words" not in house
+        assert house.split("\f")[house_page].startswith("HOUSE OF REPRESENTATIVES.")
+        assert "Senate words one" in t.text and "House words" in t.text
+    # a chamber unit still ends at the other chamber's opening on its last pages
+    t = ocr.trim(_two_chambers(3), "senate", date(1873, 3, 6))
+    assert t.end_found and "House words" not in t.text and [c for c, _ in t.segments] == ["senate"]
+    assert t.end_lines == 4 and t.end_page == 3
+
+
+def test_day_level_unit_with_both_chambers_splits_by_chamber():  # I1 and M7, through the source
+    raw = raw73(fields=None, title="March 6, 1873")
+    for house_page in (3, 1):
+        raw = RawUnit(raw.ref, raw.summary, _two_chambers(house_page).encode())
+        unit, debates = split(raw)
+        assert unit.chamber == "senate"  # its first chamber
+        chambers = [d.chamber for d, _ in debates]
+        assert chambers == sorted(chambers, key=["senate", "house"].index) and "house" in chambers
+        for d, ps in debates:
+            text = " ".join(p.text for p in ps)
+            if d.chamber == "senate":
+                assert "House words" not in text
+            else:
+                assert "Senate words" not in text
+        passages = [p for _, ps in debates for p in ps]
+        assert unit.pages == (passages[0].page_start, passages[-1].page_end) == ("3", "6")
+        assert "House words" in passages[-1].text
+        house_only = split(raw, sections="house")[1]
+        assert {d.chamber for d, _ in house_only} == {"house"}
+        assert [d.debate_id for d, _ in house_only] == [f"{G73}-d{i}" for i in range(len(house_only))]
+        assert {d.chamber for d, _ in split(raw, sections="senate")[1]} == {"senate"}
+
+
+def test_trim_extensions_with_a_previous_section_on_the_first_page():  # I2 (a)
+    text = _pages91("the House adjourned.\nEXTENSIONS OF REMARKS\nA TRIBUTE TO JOHN DOE\n"
+                    "Previous day remarks.\nEXTENSIONS OF REMARKS\nHONORING JANE ROE\nOwn remarks begin.",
+                    "Own remarks continue.", "Own remarks end.")
+    t = ocr.trim(text, "extensions", D91)
+    assert t.start_found and not t.end_found and t.chamber == "extensions"
+    assert "Previous day remarks" not in t.text and "JOHN DOE" not in t.text
+    assert t.text.split("\f")[0].startswith("EXTENSIONS OF REMARKS\nHONORING JANE ROE")
+    for own in ("Own remarks begin.", "Own remarks continue.", "Own remarks end."):
+        assert own in t.text
+    assert t.notes == ()
+    # one page holding both: which is this unit's can't be told; everything kept, noted
+    one = header(3, 1991, "MARCH 19,") + ("\nEXTENSIONS OF REMARKS\nPrevious day remarks.\n"
+                                          "EXTENSIONS OF REMARKS\nOwn remarks.")
+    t = ocr.trim(one, "extensions", D91)
+    assert "Previous day remarks." in t.text and "Own remarks." in t.text and t.notes
+
+
+def test_trim_extensions_repeated_opening_line_does_not_cut():  # I2 (b)
+    text = _pages91("EXTENSIONS OF REMARKS\nHONORING JANE ROE\nOwn remarks begin.",
+                    "Own remarks continue.\nEXTENSIONS OF REMARKS\nmore own remarks.",
+                    "EXTENSIONS OF REMARKS\nOwn remarks end.")
+    t = ocr.trim(text, "extensions", D91)
+    assert t.start_found and not t.end_found
+    assert "more own remarks." in t.text and t.text.rstrip().endswith("Own remarks end.")
+    assert all("EXTENSIONS OF REMARKS" in n for n in t.notes)
+    assert any("PDF page 3" in n for n in t.notes) and any("2" in n for n in t.notes)
+    # an opening line on the first page and another on the second: kept from the first, noted
+    text = _pages91("the House adjourned.\nEXTENSIONS OF REMARKS\nOwn remarks begin.",
+                    "EXTENSIONS OF REMARKS\nOwn remarks continue.", "Own remarks end.")
+    t = ocr.trim(text, "extensions", D91)
+    assert t.text.split("\f")[0] == "EXTENSIONS OF REMARKS\nOwn remarks begin."
+    assert "Own remarks continue." in t.text and t.notes
+
+
+def test_trim_extensions_ends_at_a_dated_opening_not_at_a_byline():  # I2
+    byline = ("TRIBUTE TO A TEACHER\nHON. JOHN DOE\nOF NEW YORK\nIN THE HOUSE OF REPRESENTATIVES\n"
+              "Tuesday, March 19, 1991\nMr. DOE. Mr. Speaker, a teacher.")
+    text = _pages91("EXTENSIONS OF REMARKS\nOwn remarks begin.", "Own remarks continue.\n" + byline,
+                    byline + "\nSENATE—Wednesday, March 20, 1991\nThe Senate met at noon.")
+    t = ocr.trim(text, "extensions", D91)
+    assert t.start_found and t.end_found and t.end_page == 2
+    assert t.text.count("Mr. DOE. Mr. Speaker, a teacher.") == 2
+    assert "The Senate met" not in t.text and "SENATE—" not in t.text
+    # a House unit's own opening is still found after the byline guard
+    t = ocr.trim(_pages91("words.\nHOUSE OF REPRESENTATIVES\nTUESDAY, MARCH 19, 1991\nThe House met."),
+                 "house", D91)
+    assert t.start_found and t.text.startswith("HOUSE OF REPRESENTATIVES")
+
+
+def _messages(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "crecsearch.sources.crecb_scanned"]
+
+
+def test_end_cuts_and_missing_ends_are_logged(caplog):  # M4
+    caplog.set_level("INFO", logger="crecsearch.sources.crecb_scanned")
+    source().parse(raw73())
+    cuts = [m for m in _messages(caplog) if "cut" in m]
+    assert len(cuts) == 1 and G73 in cuts[0] and "PDF page 17" in cuts[0], _messages(caplog)
+    assert int(re.search(r"(\d+) lines", cuts[0]).group(1)) > 0
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    caplog.clear()
+    raw = raw73()  # no next opening on its last pages
+    body = header(3) + "\nIN THE SENATE.\nTHURSDAY, March 6, 1873.\nThe Senate met.\f" + header(4) + "\nwords."
+    source().parse(RawUnit(raw.ref, raw.summary, body.encode()))
+    assert any(G73 in m and "no next unit" in m for m in _messages(caplog))
+    caplog.clear()
+    raw = raw73(fields=[{"name": "CRECBgranuleClass", "value": "SENATE"}])  # the House on PDF page 2 of 4
+    source().parse(RawUnit(raw.ref, raw.summary, _two_chambers(2).encode()))
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any(G73 in m and "PDF page 3" in m and "more than its last page" in m for m in warned), warned
+    caplog.clear()
+    raw = raw73(fields=None, title="Extensions of Remarks: March 19, 1991")
+    raw = RawUnit(raw.ref, raw.summary, _pages91("EXTENSIONS OF REMARKS\nOwn.", "more.\nEXTENSIONS OF REMARKS\nmore.").encode())
+    unit = source().parse(raw)
+    assert unit.chamber == "extensions"
+    assert any(G73 in m and "EXTENSIONS OF REMARKS" in m for m in _messages(caplog)), _messages(caplog)
+
+
 # ---- the source: metadata, passages, citations, links --------------------------------------
 def test_scanned_source_registered():
     src = get("CRECB-scanned")
@@ -357,6 +561,33 @@ def test_scanned_fixture_passages_cover_the_text():
     assert all(len(p.text.split()) <= 400 for p in passages)
     words = ocr.clean(ocr.trim(text_of("CRECB-1935", G35), "house", date(1935, 3, 19)).text)
     assert not Counter(w for p in words for w in p.text.split()) - joined_words(debates)
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\s\-\u00ad]+", "", text)
+
+
+@pytest.mark.parametrize("era,granule,chamber,day", [
+    ("CRECB-1873", G73, "senate", date(1873, 3, 6)), ("CRECB-1935", G35, "house", date(1935, 3, 19))])
+def test_clean_keeps_every_line_of_the_trimmed_raw_text(era, granule, chamber, day):  # M5
+    """Each line of the unit's own raw text, squashed (whitespace and hyphens out), is in the
+    squashed cleaned text, unless it is a running header, a page number, a signature mark or
+    debris (no letter or digit)."""
+    trimmed = ocr.trim(text_of(era, granule), chamber, day).text
+    cleaned = _squash("".join(p.text for p in ocr.clean(trimmed, ocr.page_numbers(text_of(era, granule)))))
+    missing, dropped = [], Counter()
+    for line in ocr._strip_controls(trimmed).replace("\f", "\n").split("\n"):
+        line = line.strip()
+        if not any(c.isalnum() for c in line):
+            dropped["debris"] += 1
+        elif ocr._is_running_header(line):
+            dropped["header"] += 1
+        elif ocr._BARE_NUMBER.match(line) or ocr._SIGNATURE.match(line):
+            dropped["number"] += 1
+        elif _squash(line) not in cleaned:
+            missing.append(line)
+    assert missing == []
+    assert dropped["header"] >= {"CRECB-1873": 15, "CRECB-1935": 66}[era]
 
 
 # ---- listing and fetching ------------------------------------------------------------------
@@ -552,3 +783,31 @@ def test_scanned_bound_edition_replaces_the_daily_edition(tmp_path):
         rows = ix.conn.execute("SELECT DISTINCT year, edition FROM passages").fetchall()
     assert rows == [(1995, "bound")]
     assert not any("/packages/CREC-" in c[0] for c in t.calls)  # the daily edition never fetched
+
+
+def test_outage_probe_after_a_scanned_fetch_asks_for_the_summary_only(tmp_path, monkeypatch):  # M6
+    from crecsearch import indexer
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", (0.001,))
+    w = ScannedWorld()
+    gids = w.part(87, 3, [date(1941, 3, 4), date(1941, 3, 5), date(1941, 3, 6)])
+    pkg = "GPO-CRECB-1941-pt3-v87"
+    bad = f"/packages/{pkg}/granules/{gids[2]}/pdf"
+    w.routes[bad] = Response(500, {}, b"")  # govinfo answers 500 for this unit's PDF only
+    status, t = _run(tmp_path, w, [1941], ["CRECB-scanned"])
+    assert status.state == "incomplete"  # the unit failed (charged: govinfo answered the probes)
+    called = [c[0] for c in t.calls]
+    pdfs = [c for c in called if c.endswith("/pdf")]
+    for gid in gids[:2]:  # downloaded once each: the probes never fetch a whole PDF again
+        assert pdfs.count(f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/pdf") == 1
+    probed = [gid for gid in gids[:2]
+              if called.count(f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/summary") > 1]
+    assert probed  # the probe was the last good unit's summary
+    src = ScannedSource(today=lambda: TODAY)
+    client, t = _client(_fetch_routes(b""))
+    src.probe(client, UnitRef("CRECB-scanned", P73, G73))
+    assert [c[0] for c in t.calls] == [f"https://api.govinfo.gov/packages/{P73}/granules/{G73}/summary"]
+    from crecsearch.sources.govinfo_articles import ArticleSource  # the same probe applies there
+    client, t = _client(_fetch_routes(b""))
+    ArticleSource("CREC", "CREC", "daily", (1994, None), today=lambda: TODAY).probe(
+        client, UnitRef("CREC", P73, G73))
+    assert [c[0] for c in t.calls] == [f"https://api.govinfo.gov/packages/{P73}/granules/{G73}/summary"]

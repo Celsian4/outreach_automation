@@ -15,15 +15,19 @@ the text; the volume from the package (summary field and id, which must agree), 
 session from the package summary (else from the date). The printed page of each PDF page
 comes from the running headers (`ocr.page_numbers`); a unit whose page numbers can't be read
 is refused rather than cited with a guessed page. Text shared with the neighbouring units on
-the first and last PDF pages is trimmed (`ocr.trim`), then split into debates at headings
-(`ocr.split_debates`) and passages; every passage is flagged scanned and links to the PDF
-page it starts on.
+the first and last PDF pages is trimmed (`ocr.trim`, once, with the chamber govinfo gives, so
+parse and split agree), then split into debates at headings (`ocr.split_debates`) and
+passages; every passage is flagged scanned and links to the PDF page it starts on. A
+day-level granule holding several chambers gives debates of each chamber (the unit's chamber
+is the first). Trim cuts, missing openings, undecided trims and page headers disagreeing with
+the page offset are logged at parse. The outage probe (`probe`) asks for the summary only.
 """
 from __future__ import annotations
 
 import logging
 import re
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Callable, Iterator
 
@@ -111,6 +115,17 @@ def _granule_class(summary: dict) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class _Own:
+    """A unit's own text as read: the raw text, (chamber, paragraphs) per chamber section, the
+    trim, the page offset (None: unreadable) and the PDF's page count."""
+    text: str
+    sections: list[tuple[str | None, list[Para]]]
+    cut: ocr.Trim
+    offset: int | None
+    n_pages: int
+
+
 class ScannedSource:
     """Bound Record volumes held as scans, one chamber granule per unit."""
 
@@ -180,6 +195,11 @@ class ScannedSource:
         return RawUnit(ref, {**summary, PACKAGE_KEY: self._package(client, ref.package_id)},
                        text.encode("utf-8"))
 
+    def probe(self, client: "GovInfo", ref: UnitRef) -> dict:
+        """A cheap request about a fetched unit, for the indexer's outage probe: its summary
+        (never its PDF again, 18-28 MB for 1935)."""
+        return client.summary(ref.package_id, ref.granule_id)
+
     def _package(self, client: "GovInfo", package_id: str) -> dict:
         if package_id in self._packages:
             self._packages.move_to_end(package_id)
@@ -195,18 +215,49 @@ class ScannedSource:
         return dict(fields)
 
     # ---- parsing and splitting (no network) -----------------------------------------------
-    def _read(self, raw: RawUnit, chamber: str | None,
-              day: date) -> tuple[list[Para], ocr.Trim, int | None, int]:
-        """(paragraphs, trim, page offset, PDF pages) of the unit's own text."""
+    @staticmethod
+    def _title_and_chamber(s: dict) -> tuple[str, str | None]:
+        """The unit's title and its chamber as govinfo gives it (`CRECBgranuleClass`, else the
+        title's prefix); None for a day-level granule, whose chambers come from its text."""
+        title = " ".join(clean_text(str(s.get("title") or "")).split())
+        chamber = _CLASSES.get(_granule_class(s) or "")
+        if chamber is None and ":" in title:
+            chamber = _PREFIXES.get(title.split(":", 1)[0].strip().lower())
+        return title, chamber
+
+    def _read(self, raw: RawUnit, chamber: str | None, day: date) -> _Own:
+        """The unit's own text, trimmed once with the chamber govinfo gives (parse and split
+        both read it so, so `unit.pages` and the passages agree), in chamber sections."""
         text = raw.html.decode("utf-8", errors="replace")  # (ocr strips controls, keeping \f)
-        n_pages = text.count("\f") + 1
         numbers = ocr.page_numbers(text, day.year)
-        offset = int(numbers[0]) if numbers[0] is not None else None
         cut = ocr.trim(text, chamber, day)
+        words = ocr.vocabulary(cut.text)
+        sections = [(ch or chamber, ocr.clean(seg, numbers, words=words)) for ch, seg in cut.segments]
+        return _Own(text, sections, cut, int(numbers[0]) if numbers[0] is not None else None,
+                    text.count("\f") + 1)
+
+    def _log(self, granule_id: str, chamber: str | None, day: date, own: _Own) -> None:
+        cut, n = own.cut, own.n_pages
         if not cut.start_found:
             log.warning("%s: its opening (%s, %s) was not found; all its text is kept",
-                        raw.ref.granule_id, chamber or "any chamber", day)
-        return ocr.clean(cut.text, numbers), cut, offset, n_pages
+                        granule_id, chamber or "any chamber", day)
+        if cut.end_page is None:
+            log.warning("%s: no next unit's opening found on its last pages; all its text to the "
+                        "end is kept", granule_id)
+        elif cut.end_page < n - 1:
+            log.warning("%s: the next unit's opening found on PDF page %d of %d; %d lines cut, "
+                        "more than its last page's tail", granule_id, cut.end_page + 1, n,
+                        cut.end_lines)
+        else:
+            log.info("%s: the next unit's opening found on PDF page %d; %d lines cut", granule_id,
+                     cut.end_page + 1, cut.end_lines)
+        for note in cut.notes:
+            log.warning("%s: %s", granule_id, note)
+        if own.offset is not None:
+            for pdf_page, cited, reads in ocr.header_mismatches(own.text, day.year):
+                log.warning("%s: PDF page %d's running header reads %d, but the unit's page "
+                            "offset makes it %s (cited as %s)", granule_id, pdf_page, reads,
+                            cited, cited)
 
     def parse(self, raw: RawUnit) -> Unit:
         ref, s = raw.ref, raw.summary
@@ -218,7 +269,7 @@ class ScannedSource:
             raise ValueError(f"summary is for granule {s.get('granuleId')!r}, not {granule_id!r}")
         if s.get("packageId") not in (None, package_id):
             raise ValueError(f"summary is for package {s.get('packageId')!r}, not {package_id!r}")
-        title = " ".join(clean_text(str(s.get("title") or "")).split())
+        title, given = self._title_and_chamber(s)
         day = title_date(title)
         if day is None:
             raise ValueError(f"{granule_id}: no date in its title {title!r}")
@@ -232,17 +283,16 @@ class ScannedSource:
         volume = volume or id_volume
         if volume is None:
             raise ValueError(f"{granule_id}: no volume in the package summary or its id")
-        chamber = _CLASSES.get(_granule_class(s) or "")
-        if chamber is None and ":" in title:
-            chamber = _PREFIXES.get(title.split(":", 1)[0].strip().lower())
-        paras, cut, offset, _ = self._read(raw, chamber, day)
-        chamber = chamber or cut.chamber
+        own = self._read(raw, given, day)
+        chamber = given or own.cut.chamber
         if chamber is None:
             raise ValueError(f"{granule_id}: chamber unknown (no CRECBgranuleClass, title prefix "
                              f"or opening for {day} in the text)")
-        if offset is None:
+        if own.offset is None:
             raise ValueError(f"{granule_id}: no printed page number could be read from the running "
                              f"headers; not indexed rather than cited with a guessed page")
+        self._log(granule_id, given, day, own)
+        paras = [p for _, ps in own.sections for p in ps]
         pages = (paras[0].page, paras[-1].page_end) if paras else None
         session = _int(package.get("session"))  # 0: a special session
         return Unit(  # unit_id is the ref's granule id (the summary's was checked above)
@@ -255,33 +305,37 @@ class ScannedSource:
             pages=pages)
 
     def split(self, unit: Unit, raw: RawUnit, cfg: "Config") -> list[tuple[Debate, list[Passage]]]:
-        """Debates at headings (page-sized where there are none), cut into passages; none when
-        the unit's section is turned off."""
+        """Debates at headings (page-sized where there are none), cut into passages, each with
+        the chamber of its section of the unit; none for a section turned off."""
         if unit.unit_id != raw.ref.granule_id or "/" in unit.unit_id:
             raise ValueError(f"unit {unit.unit_id!r} does not match granule {raw.ref.granule_id!r}")
         sections = {x.strip() for x in cfg.get("sections").split(",")}
-        if unit.chamber not in sections:
-            return []
-        paras, _, offset, n_pages = self._read(raw, unit.chamber, unit.date)
-        if offset is None:
+        _, given = self._title_and_chamber(raw.summary)
+        own = self._read(raw, given, unit.date)
+        if own.offset is None:
             raise ValueError(f"{unit.unit_id}: no printed page number could be read")
         out = []
-        for heading, group in ocr.split_debates(paras):
-            if not group:
+        for chamber, paras in own.sections:
+            chamber = chamber or unit.chamber
+            if chamber not in sections:
                 continue
-            ordinal = len(out)
-            debate = Debate(source=unit.source, debate_id=f"{unit.unit_id}-d{ordinal}",
-                            unit_id=unit.unit_id,
-                            heading=heading or f"{unit.title} (page {group[0].page})",
-                            date=unit.date, chamber=unit.chamber, ordinal=ordinal)
-            passages = [
-                Passage(source=unit.source, passage_id=f"{debate.debate_id}-p{i}",
-                        debate_id=debate.debate_id, ordinal=i, text=text, page_start=first,
-                        page_end=last, citation=cite(unit, first, last),
-                        pdf_url=self._pdf_link(unit, first, offset, n_pages), scanned=True)
-                for i, (text, first, last) in enumerate(make_passages(group, cfg))]
-            if passages:
-                out.append((debate, passages))
+            for heading, group in ocr.split_debates(paras):
+                if not group:
+                    continue
+                ordinal = len(out)
+                debate = Debate(source=unit.source, debate_id=f"{unit.unit_id}-d{ordinal}",
+                                unit_id=unit.unit_id,
+                                heading=heading or f"{unit.title} (page {group[0].page})",
+                                date=unit.date, chamber=chamber, ordinal=ordinal)
+                passages = [
+                    Passage(source=unit.source, passage_id=f"{debate.debate_id}-p{i}",
+                            debate_id=debate.debate_id, ordinal=i, text=text, page_start=first,
+                            page_end=last, citation=cite(unit, first, last),
+                            pdf_url=self._pdf_link(unit, first, own.offset, own.n_pages),
+                            scanned=True)
+                    for i, (text, first, last) in enumerate(make_passages(group, cfg))]
+                if passages:
+                    out.append((debate, passages))
         return out
 
     @staticmethod
