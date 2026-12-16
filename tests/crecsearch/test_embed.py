@@ -121,7 +121,7 @@ def test_embeddinggemma_2_loads_text_only_with_its_retrieval_prompts(monkeypatch
     e.documents(["x"])
     e.query("y")
     assert [(c[0], c[2]) for c in m.calls] == [
-        ("encode_document", {"prompt_name": "Document", "convert_to_numpy": True}),
+        ("encode_document", {"prompt_name": "Document", "convert_to_numpy": True, "batch_size": 8}),
         ("encode_query", {"prompt_name": "SearchQuery", "convert_to_numpy": True})]
     Embedder("google/embeddinggemma-2", 8, revision="0123abc")
     assert _Model.instances[1].kwargs["revision"] == "0123abc"
@@ -138,7 +138,58 @@ def test_other_models_keep_their_own_default_prompts(monkeypatch):
     e = Embedder("some/model", 8)
     assert _Model.instances[0].kwargs == {}
     e.documents(["x"])
-    assert _Model.instances[0].calls[0][2] == {"convert_to_numpy": True}
+    assert _Model.instances[0].calls[0][2] == {"convert_to_numpy": True, "batch_size": 8}
+
+
+def test_embed_batch_is_the_encode_batch_size_for_documents_only(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    e = Embedder("m", 8, batch=32)
+    e.documents(["x"])
+    e.query("y")
+    calls = _Model.instances[0].calls
+    assert calls[0][2]["batch_size"] == 32 and "batch_size" not in calls[1][2]
+
+
+@pytest.mark.parametrize("dtype,device,expected", [
+    ("auto", "mps", "float16"), ("auto", "cuda", "float16"), ("auto", "cuda:1", "float16"),
+    ("auto", "cpu", None), ("float32", "mps", None), ("float16", "cpu", "float16"),
+    ("float16", "mps", "float16")])
+def test_embed_dtype_resolves_per_device(monkeypatch, dtype, device, expected):
+    _fake_st(monkeypatch, _Model)
+    Embedder("m", 8, device=device, dtype=dtype)
+    kw = _Model.instances[0].kwargs
+    assert kw.get("model_kwargs", {}).get("torch_dtype") == expected
+
+
+def test_embed_dtype_auto_detects_the_default_device(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    monkeypatch.setattr(embed, "_default_device", lambda: "mps")
+    Embedder("m", 8)
+    assert _Model.instances[0].kwargs["model_kwargs"] == {"torch_dtype": "float16"}
+    monkeypatch.setattr(embed, "_default_device", lambda: "cpu")
+    Embedder("m", 8)
+    assert "model_kwargs" not in _Model.instances[1].kwargs
+
+
+def test_embed_dtype_keeps_the_models_own_model_kwargs(monkeypatch):
+    _fake_st(monkeypatch, _Model)
+    monkeypatch.setitem(embed._MODELS, "own/model", ({"model_kwargs": {"x": 1}}, {}))
+    Embedder("own/model", 8, device="mps", dtype="auto")
+    assert _Model.instances[0].kwargs["model_kwargs"] == {"x": 1, "torch_dtype": "float16"}
+
+
+def test_cli_embedder_passes_the_embed_settings(monkeypatch):
+    from crecsearch import cli
+    from crecsearch.config import Config
+    import sqlite3
+    _fake_st(monkeypatch, _Model)
+    cfg = Config(sqlite3.connect(":memory:"))
+    cfg.set("embed_dtype", "float16")
+    cfg.set("embed_batch", "16")
+    e = cli._make_embedder(cfg)
+    assert _Model.instances[0].kwargs["model_kwargs"] == {"torch_dtype": "float16"}
+    e.documents(["x"])
+    assert _Model.instances[0].calls[0][2]["batch_size"] == 16
 
 
 def test_cli_embedder_passes_the_index_model_revision(monkeypatch):

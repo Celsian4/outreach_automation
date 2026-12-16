@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from crecsearch.config import DEFAULTS
+
 
 class ModelNotInstalled(RuntimeError):
     """The embedding model (or its library) isn't on this machine, and nothing may download it.
@@ -53,6 +55,26 @@ _MODELS: dict[str, tuple[dict, dict[str, str]]] = {
 }
 
 
+def _default_device() -> str:
+    """The device sentence-transformers picks when none is given: mps, cuda or cpu."""
+    try:
+        import torch
+        if torch.backends.mps.is_available():
+            return "mps"
+        if torch.cuda.is_available():
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
+def _half(dtype: str, device: str | None) -> bool:
+    """True when the model should load in float16: asked for, or "auto" on mps/cuda."""
+    if dtype == "auto":
+        return (device or _default_device()).split(":")[0] in ("mps", "cuda")
+    return dtype == "float16"
+
+
 def _normalise(v: np.ndarray, dims: int) -> np.ndarray:
     v = np.asarray(v, dtype=np.float32)
     if v.ndim == 1:
@@ -74,11 +96,15 @@ class Embedder:
     Uses the model's query and document prompts (`encode_query` / `encode_document`, with the
     prompt names `_MODELS` gives, or `encode(prompt_name=...)` on older sentence-transformers).
     `device` None lets sentence-transformers choose (MPS on a Mac, CUDA, else CPU). `revision`
-    (a Hugging Face commit hash; None or empty: the latest) pins the model's files.
+    (a Hugging Face commit hash; None or empty: the latest) pins the model's files. `dtype`
+    ("auto": float16 on mps/cuda, float32 on cpu; or "float32" / "float16") and `batch` (passages
+    per model call when embedding documents) are the index-build settings embed_dtype and
+    embed_batch.
     """
 
     def __init__(self, model_id: str, dims: int, device: str | None = None,
-                 revision: str | None = None):
+                 revision: str | None = None, dtype: str = DEFAULTS["embed_dtype"],
+                 batch: int = int(DEFAULTS["embed_batch"])):
         revision = revision or None
         try:
             from sentence_transformers import SentenceTransformer
@@ -90,19 +116,23 @@ class Embedder:
         self.model_id = model_id
         self.dims = dims
         options, self.prompts = _MODELS.get(model_id, ({}, {}))
+        self.batch = batch
         kwargs = dict(options)
+        if _half(dtype, device):
+            kwargs["model_kwargs"] = {**kwargs.get("model_kwargs", {}), "torch_dtype": "float16"}
         if revision:
             kwargs["revision"] = revision
         self.model = SentenceTransformer(model_id, device=device, truncate_dim=dims, **kwargs)
 
     def _encode(self, texts: list[str], kind: str) -> np.ndarray:
         prompt = self.prompts.get(kind)
+        extra = {"batch_size": self.batch} if kind == "document" else {}
         method = getattr(self.model, f"encode_{kind}", None)
         if callable(method):
             if prompt:
-                return method(texts, prompt_name=prompt, convert_to_numpy=True)
-            return method(texts, convert_to_numpy=True)
-        return self.model.encode(texts, prompt_name=prompt or kind, convert_to_numpy=True)
+                return method(texts, prompt_name=prompt, convert_to_numpy=True, **extra)
+            return method(texts, convert_to_numpy=True, **extra)
+        return self.model.encode(texts, prompt_name=prompt or kind, convert_to_numpy=True, **extra)
 
     def documents(self, texts: list[str]) -> np.ndarray:
         if not texts:

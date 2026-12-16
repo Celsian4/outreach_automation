@@ -17,6 +17,8 @@ DEFAULTS: dict[str, str] = {
     "model": "google/embeddinggemma-2",  # EmbeddingGemma 2, text encoder only (see embed.py)
     "model_revision": "",  # a Hugging Face revision (commit hash) to pin; empty: the latest
     "dims": "256",
+    "embed_dtype": "auto",  # auto: float16 on mps/cuda, float32 on cpu (vectors practically equal)
+    "embed_batch": "8",  # passages per model call
     "batch_passages": "1000",
     "batch_seconds": "60",
     "rate_share_pct": "80",
@@ -35,9 +37,10 @@ SECTION_NAMES = ("house", "senate", "extensions", "digest")
 _RANGES = {
     "passage_words": (50, 2000), "passage_min_words": (50, 2000), "passage_max_words": (50, 2000),
     "overlap_paragraphs": (0, 5), "batch_passages": (1, 100000), "batch_seconds": (1, 3600),
-    "rate_share_pct": (1, 100), "cpu_cores": (0, 256), "keep_raw": (0, 1),
+    "rate_share_pct": (1, 100), "cpu_cores": (0, 256), "keep_raw": (0, 1), "embed_batch": (1, 256),
     "keep_daily_where_bound": (0, 1),
 }
+_EMBED_DTYPES = ("auto", "float32", "float16")
 _DIMS = (128, 256, 512, 768)
 _REVISION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # a commit hash, tag or branch
 _SOURCES_KEY = "sources_enabled"
@@ -96,6 +99,11 @@ class Config:
             if text and not _REVISION.fullmatch(text):
                 raise ValueError("model_revision must be empty (the latest) or a revision such as "
                                  "a commit hash (letters, digits, . _ -, at most 100)")
+            return text
+        if name == "embed_dtype":
+            text = str(value).strip()
+            if text not in _EMBED_DTYPES:
+                raise ValueError(f"embed_dtype must be one of {', '.join(_EMBED_DTYPES)}")
             return text
         if name == "sections":
             parts = [p.strip() for p in str(value).split(",")]

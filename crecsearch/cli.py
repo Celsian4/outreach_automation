@@ -75,7 +75,8 @@ def _make_embedder(cfg: Config):
         torch.set_num_threads(cores if cores > 0 else max(1, (os.cpu_count() or 2) - 1))
     except Exception:
         pass
-    return Embedder(cfg.get("model"), cfg.int("dims"), revision=cfg.get("model_revision") or None)
+    return Embedder(cfg.get("model"), cfg.int("dims"), revision=cfg.get("model_revision") or None,
+                    dtype=cfg.get("embed_dtype"), batch=cfg.int("embed_batch"))
 
 
 def _execv(argv: list[str], env: dict) -> None:

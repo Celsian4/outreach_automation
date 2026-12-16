@@ -43,6 +43,8 @@ def test_config_defaults_and_set_validates(cfg):
     ("batch_seconds", "3601"), ("rate_share_pct", "0"), ("rate_share_pct", "101"),
     ("cpu_cores", "257"), ("keep_raw", "2"), ("keep_daily_where_bound", "yes"),
     ("model", ""), ("sections", ""), ("sections", "house,bogus"),
+    ("embed_dtype", "bfloat16"), ("embed_dtype", ""), ("embed_batch", "0"), ("embed_batch", "257"),
+    ("embed_batch", "8.5"), ("embed_batch", "x"),
     ("model_revision", "a b"), ("model_revision", "x" * 101), ("model_revision", "../x"),
 ])
 def test_invalid_values_rejected(cfg, name, value):
@@ -58,6 +60,18 @@ def test_unknown_setting_is_an_error(cfg):
         cfg.get("nope")
     with pytest.raises(KeyError):
         cfg.set("sources_enabled", "{}")
+
+
+def test_embed_settings_defaults_validation_and_not_rebuild(cfg):
+    assert cfg.get("embed_dtype") == "auto" and cfg.int("embed_batch") == 8
+    for v in ("auto", "float32", "float16"):
+        cfg.set("embed_dtype", v)
+        assert cfg.get("embed_dtype") == v
+    cfg.set("embed_batch", "256")
+    assert cfg.int("embed_batch") == 256
+    cfg.set("embed_batch", 1)
+    assert cfg.int("embed_batch") == 1
+    assert not Config.needs_rebuild("embed_dtype") and not Config.needs_rebuild("embed_batch")
 
 
 def test_rebuild_settings_flagged(cfg):

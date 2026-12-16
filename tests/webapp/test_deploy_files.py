@@ -289,7 +289,7 @@ def test_search_requirements_pin_the_embedding_library():
     # I4: the Mac's document vectors and the server's query vectors come from the same code
     text = _text(DEPLOY / "requirements-search.txt")
     code = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
-    assert [ln.split("==")[0] for ln in code] == ["sentence-transformers", "transformers"]
+    assert [ln.split("==")[0] for ln in code] == ["sentence-transformers", "transformers", "pillow", "torchvision"]
     assert all(re.fullmatch(r"[a-z-]+==[\d.]+", ln) for ln in code), code
     pyproject = _text(ROOT / "pyproject.toml")
     for ln in code:  # the Mac's ".[search]" installs the same versions

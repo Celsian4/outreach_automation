@@ -303,6 +303,7 @@ def test_index_settings_shown_read_only(rec):
     assert "Record index (change with crecsearch config on the Mac)" in page
     assert "passage_words" in page and "300" in page and 'name="passage_words"' not in page
     assert 'name="dims"' not in page
+    assert "embed_dtype" in page and "auto" in page and 'name="embed_batch"' not in page
 
 
 # --- robustness -----------------------------------------------------------------------------
