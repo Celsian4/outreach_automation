@@ -500,6 +500,84 @@ def test_embedder_failing_in_a_row_stops_the_run_after_saving(tmp_path, monkeypa
     assert stages(home)["indexed"] == 3
 
 
+class OomEmbedder(FakeEmbedder):
+    """Runs out of GPU memory on the calls numbered in `ooms` (from 1); `always` on every call."""
+
+    def __init__(self, ooms=(), always=False, message="MPS backend out of memory (MPS allocated: 12 GB)"):
+        super().__init__(8)
+        self.ooms, self.always, self.message = set(ooms), always, message
+        self.n = 0
+        self.cleared = 0
+
+    def clear_cache(self):
+        self.cleared += 1
+
+    def documents(self, texts):
+        self.n += 1
+        if self.always or self.n in self.ooms:
+            raise RuntimeError(self.message)
+        return super().documents(texts)
+
+
+def _attempts(home: Path) -> int:
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        return conn.execute("SELECT coalesce(sum(attempts), 0) FROM units").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_out_of_memory_clears_the_cache_retries_and_charges_no_unit(tmp_path, full):
+    home = tmp_path / "h"
+    configure(home, embed_oom_wait="0", embed_oom_retries="3")
+    emb = OomEmbedder(ooms=(1, 2, 5, 6))  # two in a row (twice), each cleared by a success
+    status = build(home, embedder=emb)
+    assert status.state == "done" and _attempts(home) == 0
+    assert emb.cleared == 4
+    assert snapshot(home) == full[1]
+
+
+def test_out_of_memory_in_a_row_pauses_the_run_without_charging_units(tmp_path, full):
+    home = tmp_path / "h"
+    configure(home, embed_oom_wait="0", embed_oom_retries="3")
+    emb = OomEmbedder(ooms=(), always=True)
+    status = build(home, embedder=emb)
+    assert status.state == "paused" and emb.n == 4  # the try and three retries
+    assert any("out of memory" in r for r in status.reasons)
+    assert _attempts(home) == 0 and "failed" not in stages(home)
+    assert build(home).state == "done"  # the next run carries on, units still had all attempts
+    assert snapshot(home) == full[1]
+
+
+def test_out_of_memory_also_matches_cuda_and_other_runtime_errors_still_count(tmp_path):
+    home = tmp_path / "h"
+    configure(home, embed_oom_wait="0", embed_oom_retries="1")
+    cuda = OomEmbedder(always=True, message="CUDA out of memory. Tried to allocate 2.00 GiB")
+    assert build(home, embedder=cuda).state == "paused" and _attempts(home) == 0
+    other = OomEmbedder(always=True, message="model broke")
+    with pytest.raises(RuntimeError, match="in a row"):
+        build(tmp_path / "h2", embedder=other)
+
+
+def test_retry_failed_resets_units_failed_by_out_of_memory(tmp_path, full):
+    home = tmp_path / "h"
+    assert build(home, only="download").state in ("done", "incomplete")
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        ids = [r[0] for r in conn.execute("SELECT unit_id FROM units ORDER BY unit_id LIMIT 4")]
+        conn.executemany("UPDATE units SET stage='failed', attempts=3, "
+                         "last_error='MPS backend out of memory' WHERE unit_id=?", [(i,) for i in ids])
+        conn.commit()
+    finally:
+        conn.close()
+    assert set(_failed(home)) == set(ids)
+    t = corpus.transport()
+    status = build(home, transport=t, retry_failed=True)
+    assert status.state == "done" and not _failed(home)
+    assert snapshot(home) == full[1]
+    assert not [g for g in ids if g in " ".join(_content_calls(t))]  # from their kept raw files
+
+
 def _units_in_order() -> list[tuple[str, str]]:
     """(source, unit_id) in the order the indexer takes them: newest year, then source, package, unit."""
     return [(s, g) for s, p, g, y in sorted(corpus.all_units(), key=lambda u: (-u[3], u[0], u[1], u[2]))]

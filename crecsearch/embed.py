@@ -99,12 +99,15 @@ class Embedder:
     (a Hugging Face commit hash; None or empty: the latest) pins the model's files. `dtype`
     ("auto": float16 on mps/cuda, float32 on cpu; or "float32" / "float16") and `batch` (passages
     per model call when embedding documents) are the index-build settings embed_dtype and
-    embed_batch.
+    embed_batch. On mps and cuda `documents` encodes `clear_every` passages at a time (setting
+    embed_clear_every) and empties the GPU cache after each group: sentence-transformers on MPS
+    otherwise keeps memory from every batch and runs out; the vectors are the same.
     """
 
     def __init__(self, model_id: str, dims: int, device: str | None = None,
                  revision: str | None = None, dtype: str = DEFAULTS["embed_dtype"],
-                 batch: int = int(DEFAULTS["embed_batch"])):
+                 batch: int = int(DEFAULTS["embed_batch"]),
+                 clear_every: int = int(DEFAULTS["embed_clear_every"])):
         revision = revision or None
         try:
             from sentence_transformers import SentenceTransformer
@@ -117,6 +120,8 @@ class Embedder:
         self.dims = dims
         options, self.prompts = _MODELS.get(model_id, ({}, {}))
         self.batch = batch
+        self.clear_every = max(1, int(clear_every))
+        self.device = (device or _default_device()).split(":")[0]
         kwargs = dict(options)
         if _half(dtype, device):
             kwargs["model_kwargs"] = {**kwargs.get("model_kwargs", {}), "torch_dtype": "float16"}
@@ -137,7 +142,24 @@ class Embedder:
     def documents(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dims), dtype=np.float32)
-        return _normalise(self._encode(list(texts), "document"), self.dims)
+        texts = list(texts)
+        if self.device not in ("mps", "cuda"):
+            return _normalise(self._encode(texts, "document"), self.dims)
+        parts = []
+        for i in range(0, len(texts), self.clear_every):
+            parts.append(np.asarray(self._encode(texts[i:i + self.clear_every], "document")))
+            self.clear_cache()
+        return _normalise(np.concatenate(parts), self.dims)
+
+    def clear_cache(self) -> None:
+        """Give the GPU's cached memory back (mps or cuda; nothing on cpu). Never raises."""
+        if self.device not in ("mps", "cuda"):
+            return
+        try:
+            import torch
+            getattr(torch, self.device).empty_cache()
+        except Exception:
+            pass
 
     def query(self, text: str) -> np.ndarray:
         return _normalise(self._encode([text], "query"), self.dims)[0]

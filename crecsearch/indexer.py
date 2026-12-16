@@ -232,6 +232,10 @@ class _Prepared:
     texts: list[str]
 
 
+class _OutOfMemory(Exception):
+    """The embedder kept running out of memory: the run was paused."""
+
+
 class _Run:
     def __init__(self, home: Path, client, embedder, srcs: dict[str, Source], ranges, start: date,
                  end: date, stop: threading.Event, on_status, only, index: Index | None,
@@ -257,6 +261,7 @@ class _Run:
         self.pause_path = home / PAUSE_NAME
         self.halt = threading.Event()            # the run is failing: download thread exits
         self.download_error: BaseException | None = None
+        self.oom_message = ""  # why the run paused itself (out of memory), if it did
         self.embed_error: BaseException | None = None  # too many failures in a row
         self.listing = True                      # False on the retry pass
         self.failed_listings: dict[tuple[str, date, date], str] = {}
@@ -825,12 +830,42 @@ class _Run:
                 f"{fails[0]} attempts in a row could not be embedded or stored; "
                 f"last: {item.source} {item.unit_id}: {_message(exc)}")
 
+    def _documents(self, texts: list[str]):
+        """Embed `texts`. Running out of GPU memory is the host's problem, not the unit's: clear
+        the embedder's cache, wait (embed_oom_wait seconds, doubling) and try again, up to
+        embed_oom_retries times in a row; then pause the run (nothing is charged to any unit,
+        the units stay as they were for the next run) and raise _OutOfMemory."""
+        retries, wait = self.cfg.int("embed_oom_retries"), self.cfg.int("embed_oom_wait")
+        tries = 0
+        while True:
+            try:
+                return self.embedder.documents(texts)
+            except RuntimeError as exc:
+                if "out of memory" not in str(exc).lower():
+                    raise
+                clear = getattr(self.embedder, "clear_cache", None)
+                if callable(clear):
+                    clear()
+                tries += 1
+                if tries > retries or self.stopping():
+                    self.oom_message = (f"the GPU ran out of memory {tries} times in a row "
+                                        f"({_message(exc)}); paused, no unit was charged. Run the "
+                                        f"same command to resume, or lower embed_batch or "
+                                        f"embed_clear_every")
+                    self.stop.set()
+                    raise _OutOfMemory from exc
+                end = time.monotonic() + wait * 2 ** (tries - 1)
+                while not self.stopping() and (left := end - time.monotonic()) > 0:
+                    time.sleep(min(left, WAIT))
+
     def _embed_and_add(self, group: list[_Prepared], buffer: deque, fails: list) -> list[_Prepared]:
         texts = [t for p in group for t in p.texts]
         try:
-            vecs = np.asarray(self.embedder.documents(texts))
+            vecs = np.asarray(self._documents(texts))
             if vecs.ndim != 2 or vecs.shape[0] != len(texts):
                 raise ValueError(f"embedder returned shape {vecs.shape} for {len(texts)} texts")
+        except _OutOfMemory:
+            return []  # the run is paused (see _documents); no unit is charged
         except Exception as exc:
             if len(group) > 1:  # find the unit at fault
                 return [p for one in group for p in self._embed_and_add([one], buffer, fails)]
@@ -926,7 +961,7 @@ class _Run:
 
     def _finish(self) -> Status:
         if self.stop.is_set():
-            return self._status("paused")
+            return self._status("paused", [self.oom_message] if self.oom_message else [])
         reasons = [f"{name} {first}..{last}: listing failed ({message}); listed again on the next run"
                    for (name, first, last), message in self.failed_listings.items()]
         reasons += [f"bound edition coverage of {year} unknown ({message}); its daily edition "

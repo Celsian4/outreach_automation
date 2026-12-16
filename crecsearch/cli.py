@@ -76,7 +76,8 @@ def _make_embedder(cfg: Config):
     except Exception:
         pass
     return Embedder(cfg.get("model"), cfg.int("dims"), revision=cfg.get("model_revision") or None,
-                    dtype=cfg.get("embed_dtype"), batch=cfg.int("embed_batch"))
+                    dtype=cfg.get("embed_dtype"), batch=cfg.int("embed_batch"),
+                    clear_every=cfg.int("embed_clear_every"))
 
 
 def _execv(argv: list[str], env: dict) -> None:
@@ -186,6 +187,8 @@ def _print_status_line(status: Status) -> None:
 
 def _finish_run(status: Status) -> int:
     if status.state == "paused":
+        for reason in status.reasons:
+            print(f"  {reason}")
         print("Paused. Run the same command to resume.")
         return 0
     if status.state == "incomplete":

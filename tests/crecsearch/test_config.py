@@ -45,6 +45,9 @@ def test_config_defaults_and_set_validates(cfg):
     ("model", ""), ("sections", ""), ("sections", "house,bogus"),
     ("embed_dtype", "bfloat16"), ("embed_dtype", ""), ("embed_batch", "0"), ("embed_batch", "257"),
     ("embed_batch", "8.5"), ("embed_batch", "x"),
+    ("embed_clear_every", "0"), ("embed_clear_every", "10001"), ("embed_clear_every", "1.5"),
+    ("embed_clear_every", "x"), ("embed_oom_retries", "0"), ("embed_oom_retries", "101"),
+    ("embed_oom_wait", "-1"), ("embed_oom_wait", "601"), ("embed_oom_wait", "2.5"),
     ("download_workers", "0"), ("download_workers", "17"), ("download_workers", "2.5"),
     ("model_revision", "a b"), ("model_revision", "x" * 101), ("model_revision", "../x"),
 ])
@@ -73,6 +76,17 @@ def test_embed_settings_defaults_validation_and_not_rebuild(cfg):
     cfg.set("embed_batch", 1)
     assert cfg.int("embed_batch") == 1
     assert not Config.needs_rebuild("embed_dtype") and not Config.needs_rebuild("embed_batch")
+
+
+def test_embed_memory_settings_defaults_validation_and_not_rebuild(cfg):
+    assert cfg.int("embed_clear_every") == 100 and cfg.int("embed_oom_retries") == 3
+    assert cfg.int("embed_oom_wait") == 10
+    for name, low, high in (("embed_clear_every", 1, 10000), ("embed_oom_retries", 1, 100),
+                            ("embed_oom_wait", 0, 600)):
+        cfg.set(name, str(low))
+        cfg.set(name, high)
+        assert cfg.int(name) == high
+        assert not Config.needs_rebuild(name)
 
 
 def test_rebuild_settings_flagged(cfg):

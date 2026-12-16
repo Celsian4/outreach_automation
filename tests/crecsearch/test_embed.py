@@ -294,3 +294,80 @@ def test_missing_model_library_is_model_not_installed(monkeypatch):
     monkeypatch.setitem(sys.modules, "sentence_transformers", None)  # import fails
     with pytest.raises(embed.ModelNotInstalled, match="Search model not installed"):
         Embedder("org/any", 8)
+
+
+class _TextModel(_Model):
+    """Each text's vector depends only on the text, so chunking can't change the output."""
+
+    def _vecs(self, texts):
+        return np.array([[(ord(t[0]) + i) % 7 + 1 for i in range(self.args[2])] for t in texts],
+                        dtype=np.float32)
+
+
+def _fake_torch(monkeypatch):
+    cleared = []
+    torch = types.ModuleType("torch")
+    torch.mps = types.SimpleNamespace(empty_cache=lambda: cleared.append("mps"))
+    torch.cuda = types.SimpleNamespace(empty_cache=lambda: cleared.append("cuda"))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    return cleared
+
+
+def _doc_sizes():
+    return [len(c[1]) for c in _Model.instances[0].calls if c[0] == "encode_document"]
+
+
+def test_documents_on_mps_encode_in_groups_and_clear_the_cache_after_each(monkeypatch):
+    _fake_st(monkeypatch, _TextModel)
+    cleared = _fake_torch(monkeypatch)
+    texts = [chr(ord("a") + i) * 3 for i in range(7)]
+    grouped = Embedder("m", 8, device="mps", clear_every=3).documents(texts)
+    assert _doc_sizes() == [3, 3, 1] and cleared == ["mps"] * 3
+    whole = Embedder("m", 8, device="cpu", clear_every=3).documents(texts)
+    assert np.array_equal(grouped, whole)  # same vectors in the same order
+
+
+def test_documents_on_cuda_clear_the_cuda_cache(monkeypatch):
+    _fake_st(monkeypatch, _TextModel)
+    cleared = _fake_torch(monkeypatch)
+    Embedder("m", 8, device="cuda:0", clear_every=2).documents(["a", "b", "c"])
+    assert _doc_sizes() == [2, 1] and cleared == ["cuda"] * 2
+
+
+def test_documents_on_cpu_are_one_call_and_touch_no_cache(monkeypatch):
+    _fake_st(monkeypatch, _TextModel)
+    cleared = _fake_torch(monkeypatch)
+    Embedder("m", 8, device="cpu", clear_every=2).documents(["a", "b", "c"])
+    assert _doc_sizes() == [3] and cleared == []
+
+
+def test_device_none_uses_the_default_device_for_cache_clearing(monkeypatch):
+    _fake_st(monkeypatch, _TextModel)
+    cleared = _fake_torch(monkeypatch)
+    monkeypatch.setattr(embed, "_default_device", lambda: "mps")
+    Embedder("m", 8, clear_every=5).documents(["a"] * 6)
+    assert _doc_sizes() == [5, 1] and cleared == ["mps"] * 2
+
+
+def test_clearing_the_cache_never_fails_the_embedding(monkeypatch):
+    _fake_st(monkeypatch, _TextModel)
+    torch = types.ModuleType("torch")  # no mps/cuda attributes at all
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    e = Embedder("m", 8, device="mps", clear_every=1)
+    assert e.documents(["a", "b"]).shape == (2, 8)
+    e.clear_cache()
+
+
+def test_cli_embedder_passes_embed_clear_every(monkeypatch):
+    from crecsearch import cli
+    from crecsearch.config import Config
+    import sqlite3
+    _fake_st(monkeypatch, _TextModel)
+    _fake_torch(monkeypatch)
+    cfg = Config(sqlite3.connect(":memory:"))
+    assert cfg.int("embed_clear_every") == 100
+    cfg.set("embed_clear_every", "2")
+    e = cli._make_embedder(cfg)
+    e.device = "mps"
+    e.documents(["a", "b", "c"])
+    assert _doc_sizes() == [2, 1]
