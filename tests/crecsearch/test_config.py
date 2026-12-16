@@ -45,6 +45,7 @@ def test_config_defaults_and_set_validates(cfg):
     ("model", ""), ("sections", ""), ("sections", "house,bogus"),
     ("embed_dtype", "bfloat16"), ("embed_dtype", ""), ("embed_batch", "0"), ("embed_batch", "257"),
     ("embed_batch", "8.5"), ("embed_batch", "x"),
+    ("download_workers", "0"), ("download_workers", "17"), ("download_workers", "2.5"),
     ("model_revision", "a b"), ("model_revision", "x" * 101), ("model_revision", "../x"),
 ])
 def test_invalid_values_rejected(cfg, name, value):
@@ -115,3 +116,11 @@ def test_sections_normalised_and_whole_numbers_strict(cfg):
             cfg.set("batch_passages", bad)
     cfg.set("batch_passages", " 500 ")
     assert cfg.get("batch_passages") == "500"
+
+
+def test_download_workers_default_range_and_not_rebuild(cfg):
+    assert cfg.int("download_workers") == 4
+    for v in (1, "16"):
+        cfg.set("download_workers", v)
+        assert cfg.get("download_workers") == str(v)
+    assert not Config.needs_rebuild("download_workers")

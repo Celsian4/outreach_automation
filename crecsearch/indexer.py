@@ -1,10 +1,13 @@
 """Resumable staged indexer: list, download, then parse, split, embed and store, newest year first.
 
 Two loops: a download thread (lists each source's units a year at a time, then fetches them,
-storing the raw summary and body gzipped under `home/raw/<source>/<package>/` when `keep_raw`,
-or handing them over in a bounded in-memory queue otherwise) and the embed loop in the calling
-thread (the only code that touches the Index). Either can run alone (`only="download"` /
-`only="embed"`).
+`download_workers` at once on fetch threads that only make requests, and records each one
+itself: the raw summary and body stored gzipped under `home/raw/<source>/<package>/` when
+`keep_raw`, or handed over in a bounded in-memory queue otherwise) and the embed loop in the
+calling thread (the only code that touches the Index). Only those two threads write progress.db
+(serialised by its lock); fetch threads write nothing, so a stop never leaves a unit half
+recorded: a fetch not yet recorded leaves its unit "listed", downloaded again next run. Either
+loop can run alone (`only="download"` / `only="embed"`).
 
 Saved progress: every `batch_passages` passages or `batch_seconds` seconds the embed loop
 flushes vector shards and only then marks the batch's units indexed in `progress.db`. A kill
@@ -80,6 +83,7 @@ OUTAGE_WAITS = (30.0, 60.0, 120.0, 240.0, 480.0, 900.0)  # seconds between tries
 OUTAGE_GIVE_UP = 3600.0  # seconds of waiting with only content down before the held are charged
 PROBE_UNITS = 3          # distinct units whose content the outage probe asks for
 JOIN_TIMEOUT = 10.0      # seconds a stopping run waits for the download thread
+FETCH_NAME = "crecsearch-fetch"
 _replace = os.replace    # (a seam for the interruption tests)
 
 
@@ -184,6 +188,41 @@ class _Item:
         return UnitRef(self.source, self.package_id, self.unit_id)
 
 
+class _Fetchers:
+    """`n` daemon threads fetching units for the download thread: each takes an _Item from
+    `jobs`, calls `fetch(item)` (requests only: nothing is written) and puts (item, raw,
+    error) on `results`. The download thread hands out at most `n` at a time and records the
+    results itself. `close` lets them end after the fetch in hand (whose result nobody reads);
+    being daemons, one stuck in a request never holds the process."""
+
+    def __init__(self, n: int, fetch: Callable[[_Item], RawUnit]):
+        self.fetch = fetch
+        self.jobs: queue.Queue = queue.Queue()
+        self.results: queue.Queue = queue.Queue()
+        self.closed = threading.Event()
+        self.threads = [threading.Thread(target=self._work, name=f"{FETCH_NAME}-{i}", daemon=True)
+                        for i in range(n)]
+        for t in self.threads:
+            t.start()
+
+    def _work(self) -> None:
+        while not self.closed.is_set():
+            try:
+                item = self.jobs.get(timeout=WAIT)
+            except queue.Empty:
+                continue
+            if self.closed.is_set():
+                return
+            try:
+                raw, error = self.fetch(item), None
+            except BaseException as exc:  # handed over: the download thread decides
+                raw, error = None, exc
+            self.results.put((item, raw, error))
+
+    def close(self) -> None:
+        self.closed.set()
+
+
 @dataclass
 class _Prepared:
     item: _Item
@@ -223,6 +262,8 @@ class _Run:
         self.held: list[tuple[UnitRef, str]] = []  # failures not yet charged to their units
         self.good: dict[str, deque[UnitRef]] = {}  # per source: units fetched lately, latest first
         self.thread: threading.Thread | None = None
+        self.download_workers = cfg.int("download_workers")
+        self.fetch_threads: list[threading.Thread] = []
         self._new_pass()
         self.last_status = clock()
 
@@ -564,50 +605,91 @@ class _Run:
             self.listed_now.add((name, year))
             return
 
+    def _fetch(self, item: _Item) -> RawUnit:
+        """Fetch a unit (on a fetch thread: requests only)."""
+        raw_paths(self.home, item.ref)  # (an id unusable as a file name fails the unit)
+        return self.srcs[item.source].fetch(self.client, item.ref)
+
     def _download_year(self, names: list[str], year: int) -> None:
         if not names:
             return
-        while True:  # passes until every unit of the year is downloaded or failed for good
-            rows = self.progress.pending("listed", names, year, year, exclude=self.queued)
-            if not rows:
-                return
-            for source, unit_id, package_id, y in rows:
-                if self._halted():
+        fetchers = _Fetchers(self.download_workers, self._fetch)
+        self.fetch_threads = [t for t in self.fetch_threads if t.is_alive()] + fetchers.threads
+        try:
+            while True:  # passes until every unit of the year is downloaded or failed for good
+                rows = self.progress.pending("listed", names, year, year, exclude=self.queued)
+                if not rows:
                     return
-                item = _Item(source, unit_id, package_id, y)
+                todo = deque(rows)
+                busy = 0  # units handed to the fetch threads, not yet recorded
+                while todo or busy:
+                    # (none handed out while a failure is being settled: that runs here)
+                    while todo and busy < self.download_workers and not self._halted():
+                        source, unit_id, package_id, y = todo.popleft()
+                        fetchers.jobs.put(_Item(source, unit_id, package_id, y))
+                        busy += 1
+                    if self._halted():
+                        self._keep_finished(fetchers)
+                        return  # those not recorded stay "listed": downloaded next run
+                    try:
+                        item, raw, error = fetchers.results.get(timeout=WAIT)
+                    except queue.Empty:
+                        continue
+                    busy -= 1
+                    if not self._record(item, raw, error):
+                        self._keep_finished(fetchers)
+                        return
+                if self.held and not self._halted():  # settle before trying them again
+                    self._settle(self.held[-1][0].source, self.held[-1][1])
+        finally:
+            fetchers.close()
+
+    def _keep_finished(self, fetchers: _Fetchers) -> None:
+        """On a stop: record the downloads already finished (not those still in a request, nor
+        failures: those units stay "listed", uncharged)."""
+        while True:
+            try:
+                item, raw, error = fetchers.results.get_nowait()
+            except queue.Empty:
+                return
+            if error is None and not self._record(item, raw, None):
+                return
+
+    def _record(self, item: _Item, raw: RawUnit | None, exc: BaseException | None) -> bool:
+        """Record one fetch (on the download thread): a failure held or charged, a download
+        stored (or queued). False if the run stops."""
+        source, unit_id = item.source, item.unit_id
+        if exc is not None:
+            if not isinstance(exc, Exception):
+                raise exc  # (a kill, KeyboardInterrupt): not the unit's
+            if isinstance(exc, Stopped) or self._halted():
+                return False  # still "listed": downloaded next run
+            if _unreachable(exc):
+                self.held.append((item.ref, _message(exc)))
+                if len(self.held) >= OUTAGE_AFTER:
+                    self._settle(source, _message(exc))
+            else:
+                self._answered()
+                self.progress.mark_failure(source, unit_id, _message(exc))
+            return True
+        self._answered(item.ref)
+        raw = RawUnit(item.ref, raw.summary, raw.html)
+        if self.keep_raw:
+            _write_raw(self.home, raw)  # disk errors are fatal, not the unit's fault
+            self.progress.mark_downloaded(source, unit_id)
+            self.ready.set()
+        else:
+            item.raw = raw
+            self.queued.add(item.key)
+            while True:
                 try:
-                    raw_paths(self.home, item.ref)
-                    raw = self.srcs[source].fetch(self.client, item.ref)
-                except Exception as exc:
-                    if isinstance(exc, Stopped) or self._halted():
-                        return  # still "listed": downloaded next run
-                    if _unreachable(exc):
-                        self.held.append((item.ref, _message(exc)))
-                        if len(self.held) >= OUTAGE_AFTER:
-                            self._settle(source, _message(exc))
-                    else:
-                        self._answered()
-                        self.progress.mark_failure(source, unit_id, _message(exc))
-                    continue
-                self._answered(item.ref)
-                raw = RawUnit(item.ref, raw.summary, raw.html)
-                if self.keep_raw:
-                    _write_raw(self.home, raw)  # disk errors are fatal, not the unit's fault
-                    self.progress.mark_downloaded(source, unit_id)
-                    self.ready.set()
-                else:
-                    item.raw = raw
-                    self.queued.add(item.key)
-                    while True:
-                        try:
-                            self.queue.put(item, timeout=WAIT)
-                            break
-                        except queue.Full:
-                            if self._halted():
-                                return  # still "listed": downloaded again next run
-                    self.ready.set()
-            if self.held and not self._halted():  # settle before trying them again
-                self._settle(self.held[-1][0].source, self.held[-1][1])
+                    self.queue.put(item, timeout=WAIT)
+                    break
+                except queue.Full:
+                    if self._halted():
+                        return False  # still "listed": downloaded again next run
+            self.ready.set()
+        return True
 
     # ---- embed loop (the only code using the Index) -----------------------------------
     def embed(self) -> None:
@@ -856,7 +938,8 @@ class _Run:
             if previous is not None:
                 signal.signal(signal.SIGINT, previous)
             if self.thread is None or not self.thread.is_alive():
-                if hooked:
+                if hooked and not any(t.is_alive() for t in self.fetch_threads):
+                    # (a fetch thread still in a request keeps seeing the stop)
                     self.client.should_stop = old_should_stop
                 self.progress.close()
 

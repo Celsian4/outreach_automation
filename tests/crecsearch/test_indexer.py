@@ -815,3 +815,111 @@ def test_outage_probe_query_uses_an_index(tmp_path):
                            (f"u{i}", stage, now + i))
         assert p.fetched("S", 2) == [("P", "u3"), ("P", "u1")]  # latest first, listed skipped
         assert p.fetched("S", 9) == [("P", "u3"), ("P", "u1"), ("P", "u0")]
+
+
+# ---- parallel downloads (download_workers) -----------------------------------------------
+class Concurrency:
+    """A transport whose content requests take `delay` seconds, counting how many are in
+    flight at once."""
+
+    def __init__(self, inner, delay: float = 0.05, on_content=None):
+        self.inner, self.delay, self.on_content = inner, delay, on_content
+        self.lock = threading.Lock()
+        self.active = self.peak = self.content = 0
+
+    def __call__(self, url, params, headers=None):
+        if "/content/" not in url:
+            return self.inner(url, params, headers)
+        with self.lock:
+            self.active += 1
+            self.content += 1
+            self.peak = max(self.peak, self.active)
+            n = self.content
+        try:
+            if self.on_content is not None:
+                self.on_content(n, url)
+            time.sleep(self.delay)
+            return self.inner(url, params, headers)
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_download_workers_overlap_downloads(tmp_path, full, workers):
+    home = tmp_path / "h"
+    configure(home, download_workers=workers)
+    t = Concurrency(corpus.transport())
+    status = build(home, transport=t)
+    assert status.state == "done"
+    assert t.peak == workers  # never more than the setting, and as many as it allows
+    assert snapshot(home) == full[1]
+
+
+def test_pause_during_parallel_downloads_is_prompt_and_resumable(tmp_path, full):
+    home = tmp_path / "h"
+    configure(home, download_workers=4)
+
+    def pause_at_the_fifth(n, url):
+        if n == 5:
+            (home / "PAUSE").write_text("")
+    t = Concurrency(corpus.transport(), delay=0.3, on_content=pause_at_the_fifth)
+    began = time.monotonic()
+    status = build(home, transport=t)
+    assert time.monotonic() - began < 3
+    assert status.state == "paused"
+    got = stages(home)
+    assert set(got) <= {"listed", "downloaded", "indexed"} and got.get("listed")
+    assert _max_attempts(home) == 0  # nothing charged for the pause
+    assert not list(home.rglob("*.tmp"))  # no half-written raw file
+    status = build(home)
+    assert status.state == "done" and stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]
+
+
+def test_a_hung_unit_in_one_worker_does_not_stall_the_others(tmp_path, full):
+    home = tmp_path / "h"
+    configure(home, download_workers=2)
+    release = threading.Event()
+    inner = corpus.transport()
+    hung = "/content/FAKEA-2021-01-g1.htm"
+    year_2021 = [u for _, u in _units_in_order() if "2021" in u]
+
+    def transport(url, params, headers=None):
+        if url.endswith(hung):
+            release.wait(20)
+        return inner(url, params, headers)
+    out = {}
+    runner = threading.Thread(target=lambda: out.setdefault("status", build(home, transport=transport)))
+    runner.start()
+    others = {f"/content/{u}.htm" for u in year_2021} - {hung}
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not others <= {
+            c[0][len(corpus.BASE):] for c in list(inner.calls)}:
+        time.sleep(0.02)
+    done_while_hung = others <= {c[0][len(corpus.BASE):] for c in list(inner.calls)}
+    release.set()
+    runner.join(30)
+    assert done_while_hung  # the other worker downloaded the rest of the year meanwhile
+    assert out["status"].state == "done"
+    assert snapshot(home) == full[1]
+
+
+def test_rate_limit_respected_across_download_workers(tmp_path, full, monkeypatch):
+    from crecsearch import govinfo
+    monkeypatch.setattr(govinfo, "LIMITS", ((0.1, 5),))  # 80%: 4 requests per 0.1 s
+    home = tmp_path / "h"
+    configure(home, download_workers=4)
+    inner = corpus.transport()
+    stamps = []
+    lock = threading.Lock()
+
+    def transport(url, params, headers=None):
+        with lock:
+            stamps.append(time.monotonic())
+        return inner(url, params, headers)
+    status = build(home, client=GovInfo("k", transport=transport))  # real clock and sleep
+    assert status.state == "done"
+    stamps.sort()
+    assert all(stamps[i + 4] - stamps[i] >= 0.1 - 0.005 for i in range(len(stamps) - 4))
+    assert snapshot(home) == full[1]

@@ -230,3 +230,38 @@ def test_non_json_answer_is_a_govinfo_error():
     t = FakeTransport({"/packages/X/summary": Response(200, {}, b"<html>busy</html>")})
     with pytest.raises(GovInfoError, match="not JSON"):
         GovInfo("k", transport=t).summary("X")
+
+
+def test_rate_limit_holds_across_threads(monkeypatch):
+    """Several download workers share one client: its sliding windows are never overrun."""
+    import threading
+    import time
+
+    from crecsearch import govinfo
+    monkeypatch.setattr(govinfo, "LIMITS", ((0.3, 5),))  # 80%: 4 requests per 0.3 s
+    stamps = []
+    lock = threading.Lock()
+
+    def transport(url, params, headers=None):
+        with lock:
+            stamps.append(time.monotonic())
+        return ok({})
+
+    from collections import deque
+
+    class SlowDeque(deque):  # a thread switch between reading a window and recording a request
+        def __len__(self):
+            n = super().__len__()
+            time.sleep(0.002)
+            return n
+    g = GovInfo("k", transport=transport)
+    g._windows = [(w, cap, SlowDeque()) for w, cap, _ in g._windows]
+    threads = [threading.Thread(target=lambda: [g.summary("X") for _ in range(4)])
+               for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert len(stamps) == 16
+    stamps.sort()
+    assert all(stamps[i + 4] - stamps[i] >= 0.3 - 0.01 for i in range(len(stamps) - 4)), stamps

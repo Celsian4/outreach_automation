@@ -22,6 +22,7 @@ DEFAULTS: dict[str, str] = {
     "batch_passages": "1000",
     "batch_seconds": "60",
     "rate_share_pct": "80",
+    "download_workers": "4",  # units downloaded at once (one connection each)
     "cpu_cores": "0",
     "keep_raw": "1",
 }
@@ -38,7 +39,7 @@ _RANGES = {
     "passage_words": (50, 2000), "passage_min_words": (50, 2000), "passage_max_words": (50, 2000),
     "overlap_paragraphs": (0, 5), "batch_passages": (1, 100000), "batch_seconds": (1, 3600),
     "rate_share_pct": (1, 100), "cpu_cores": (0, 256), "keep_raw": (0, 1), "embed_batch": (1, 256),
-    "keep_daily_where_bound": (0, 1),
+    "keep_daily_where_bound": (0, 1), "download_workers": (1, 16),
 }
 _EMBED_DTYPES = ("auto", "float32", "float16")
 _DIMS = (128, 256, 512, 768)

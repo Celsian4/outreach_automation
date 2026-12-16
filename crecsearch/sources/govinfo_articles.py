@@ -20,6 +20,7 @@ markers.
 from __future__ import annotations
 
 import re
+import threading
 from collections import OrderedDict
 from datetime import date
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator
@@ -85,6 +86,7 @@ class ArticleSource:
         self.name, self.collection, self.edition, self.years = name, collection, edition, years
         self.today = today
         self._packages: OrderedDict[str, dict] = OrderedDict()
+        self._lock = threading.Lock()  # the cache is used by several download workers at once
 
     # ---- listing and fetching (network, through GovInfo) ----------------------------------
     def _package_ids(self, client: "GovInfo", start: date, end: date,
@@ -158,14 +160,16 @@ class ArticleSource:
         return RawUnit(ref, {**summary, PACKAGE_KEY: self._package(client, ref.package_id)}, html)
 
     def _package(self, client: "GovInfo", package_id: str) -> dict:
-        if package_id in self._packages:
-            self._packages.move_to_end(package_id)
-            return dict(self._packages[package_id])
+        with self._lock:
+            if package_id in self._packages:
+                self._packages.move_to_end(package_id)
+                return dict(self._packages[package_id])
         summary = client.summary(package_id)
         fields = {k: str(summary[k]) for k in PACKAGE_FIELDS if summary.get(k) not in (None, "")}
-        self._packages[package_id] = fields
-        while len(self._packages) > PACKAGE_CACHE:
-            self._packages.popitem(last=False)
+        with self._lock:
+            self._packages[package_id] = fields
+            while len(self._packages) > PACKAGE_CACHE:
+                self._packages.popitem(last=False)
         return dict(fields)
 
     # ---- parsing and splitting (no network) -----------------------------------------------

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -80,7 +81,11 @@ class GovInfo:
 
     `should_stop`, when set (the indexer sets it while it runs), is checked every WAIT_STEP
     seconds of any wait (rate limit, back-off, Retry-After); when it returns True the call
-    raises Stopped, so a pause never waits out a long Retry-After."""
+    raises Stopped, so a pause never waits out a long Retry-After.
+
+    One client is shared by the indexer's download workers: the rate-limit windows are read
+    and a request recorded under a lock (waits are taken outside it), so the limits hold
+    across threads."""
 
     def __init__(self, key: str, *, transport: Transport | None = None, rate_share: float = 0.8,
                  clock=time.monotonic, sleep=time.sleep,
@@ -91,6 +96,7 @@ class GovInfo:
         self._sleep = sleep
         self.should_stop = should_stop
         self._windows = [(w, max(1, int(cap * rate_share)), deque()) for w, cap in LIMITS]
+        self._lock = threading.Lock()  # guards _windows
 
     def _wait(self, seconds: float) -> None:
         stop = self.should_stop
@@ -109,18 +115,19 @@ class GovInfo:
     # -- rate limiting ------------------------------------------------
     def _throttle(self) -> None:
         while True:
-            now = self._clock()
-            wait = 0.0
-            for window, limit, stamps in self._windows:
-                while stamps and stamps[0] <= now - window:
-                    stamps.popleft()
-                if len(stamps) >= limit:
-                    wait = max(wait, stamps[0] + window - now)
-            if wait <= 0:
-                for _, _, stamps in self._windows:
-                    stamps.append(now)
-                return
-            self._wait(wait)
+            with self._lock:  # check and record as one step: no other thread slips in between
+                now = self._clock()
+                wait = 0.0
+                for window, limit, stamps in self._windows:
+                    while stamps and stamps[0] <= now - window:
+                        stamps.popleft()
+                    if len(stamps) >= limit:
+                        wait = max(wait, stamps[0] + window - now)
+                if wait <= 0:
+                    for _, _, stamps in self._windows:
+                        stamps.append(now)
+                    return
+            self._wait(wait)  # outside the lock: other workers' checks (and stops) go on
 
     # -- requests -----------------------------------------------------
     def _headers(self, url: str, extra: dict | None) -> dict:
