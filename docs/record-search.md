@@ -75,6 +75,11 @@ Options, if you want less than everything (all optional):
 * `crecsearch index --only download` or `--only embed` does just one of the two stages.
 * `crecsearch index --rebuild` starts the splitting and embedding over from the saved raw
   files (needed after changing a build setting; see *Settings*).
+* `crecsearch index --retry-failed` first gives the units listed as failed (`crecsearch
+  status`) a fresh set of attempts: those whose raw files were kept are parsed again from them
+  with no download (after an update that fixes how a page is read, say), the rest downloaded
+  again. It then runs as usual; a pause keeps the fresh attempts for the next run. It takes
+  `--source`, `--from` and `--to` to retry only those.
 
 ### Pause and resume
 

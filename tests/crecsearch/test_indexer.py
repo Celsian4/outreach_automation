@@ -36,7 +36,8 @@ def configure(home: Path, **settings) -> None:
 
 def build(home: Path, crash_after: int | None = None, *, monkeypatch=None, transport=None,
           registry=None, stop=None, only=None, on_status=None, clock=None, batch_passages=7,
-          sources=SOURCES, client=None, embedder=None, end=None, count_only=False):
+          sources=SOURCES, client=None, embedder=None, end=None, count_only=False,
+          retry_failed=False):
     """One run over the corpus. With crash_after, a Crash is raised at that numbered call into
     the transport, Index.add, shard saves and commits, raw-file renames and progress marks
     (counted before and after each call); returns None when it crashed. With count_only, the
@@ -46,6 +47,8 @@ def build(home: Path, crash_after: int | None = None, *, monkeypatch=None, trans
     kw = dict(sources=sources, start=corpus.START, end=end or corpus.END,
               stop=stop or threading.Event(), registry=registry or corpus.registry(),
               on_status=on_status, only=only)
+    if retry_failed:
+        kw["retry_failed"] = True
     if clock is not None:
         kw["clock"] = clock
     emb = embedder if embedder is not None else FakeEmbedder(8)
@@ -560,6 +563,50 @@ def test_failed_units_are_retried_after_fresh_work(tmp_path, full, monkeypatch):
     assert sorted(added[len(fresh):]) == sorted(bad)
     assert status.state == "done"
     assert snapshot(home) == full[1]
+
+
+def _content_calls(transport) -> list[str]:
+    return [c[0] for c in transport.calls if "/content/" in c[0] or "/summary" in c[0]]
+
+
+def test_retry_failed_reparses_kept_raw_files_without_downloading(tmp_path, full):
+    home = tmp_path / "h"
+    bad = tuple(g for s, p, g, y in corpus.all_units() if s == "FAKEA" and y == 2020)
+    status = build(home, registry=corpus.registry(split_broken={"FAKEA": bad}), end=date(2020, 12, 31))
+    assert status.state == "incomplete" and set(_failed(home)) == set(bad)
+    # one failed unit lost its raw files: it is downloaded again
+    gone = next((s, p, g) for s, p, g, y in corpus.all_units() if g == bad[0])
+    for path in indexer.raw_paths(home, indexer.UnitRef(*gone)):
+        path.unlink()
+    t = corpus.transport()
+    status = build(home, transport=t, retry_failed=True)  # the parser is fixed now
+    assert status.state == "done"
+    assert snapshot(home) == full[1]
+    fetched = " ".join(_content_calls(t))
+    assert bad[0] in fetched
+    assert not [g for g in bad[1:] if g in fetched]  # reparsed from their raw files
+
+
+def test_retry_failed_reset_survives_a_pause(tmp_path, full):
+    home = tmp_path / "h"
+    bad = tuple(g for s, p, g, y in corpus.all_units() if s == "FAKEA" and y == 2020)
+    build(home, registry=corpus.registry(split_broken={"FAKEA": bad}))
+    assert set(_failed(home)) == set(bad)
+    stop = threading.Event()
+    stop.set()  # paused straight away: the failed units keep their fresh attempts
+    assert build(home, stop=stop, retry_failed=True).state == "paused"
+    assert not _failed(home)
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        rows = conn.execute(f"SELECT stage, attempts FROM units WHERE unit_id IN "
+                            f"({','.join('?' * len(bad))})", bad).fetchall()
+    finally:
+        conn.close()
+    assert rows and all(r == ("downloaded", 0) for r in rows)
+    t = corpus.transport()
+    assert build(home, transport=t).state == "done"  # resumed by a plain run
+    assert snapshot(home) == full[1]
+    assert not [g for g in bad if g in " ".join(_content_calls(t))]
 
 
 # ---- govinfo unreachable ------------------------------------------------------------------

@@ -390,6 +390,26 @@ def test_rebuild_rejects_other_options(env):
     assert env("index", "--rebuild", "--source", "FAKEA") == 2
 
 
+def test_rebuild_rejects_retry_failed(env):
+    assert env("index", "--rebuild", "--retry-failed") == 2
+
+
+def test_index_retry_failed_reparses_failed_units_from_raw(env, capsys):
+    import dataclasses
+    bad = tuple(g for s, p, g, y in corpus.all_units() if s == "FAKEA" and y == 2021)
+    good = env.deps
+    env.deps = dataclasses.replace(good, registry=corpus.registry(split_broken={"FAKEA": bad}))
+    assert env("index", "--source", "FAKEA") == 3
+    env.deps = good
+    env.transport = corpus.transport()
+    env.deps.make_client = lambda k, share: corpus.client(env.transport)
+    assert env("index", "--source", "FAKEA", "--retry-failed") == 0
+    assert not [c for c in env.transport.calls if "/content/" in c[0] or "/summary" in c[0]]
+    db = sqlite3.connect(env.home / "progress.db")
+    assert db.execute("SELECT count(*) FROM units WHERE stage != 'indexed'").fetchone()[0] == 0
+    assert f"{len(bad)} failed unit(s) to parse again from their raw files" in capsys.readouterr().out
+
+
 def test_index_reexecs_under_caffeinate_on_mac(tmp_path):
     e = Env(tmp_path, platform="darwin")
     assert e("index", "--source", "FAKEA") == 0

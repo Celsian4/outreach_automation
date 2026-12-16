@@ -208,7 +208,7 @@ def _end_for(to_year: int | None, today: date) -> date:
 
 # ---- index / update --------------------------------------------------------------------------
 def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, only=None,
-        relist_years=()) -> Status:
+        relist_years=(), retry_failed=False) -> Status:
     """Run the indexer with the real client and embedder for the settings stored at `home`."""
     cfg = _config(home)
     key = _key(deps)
@@ -216,7 +216,12 @@ def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, o
     embedder = deps.make_embedder(cfg) if only != "download" else None
     return indexer.run(home, client, embedder, sources=sources, start=start, end=end,
                        stop=threading.Event(), on_status=_print_status_line, only=only,
-                       registry=deps.registry, relist_years=relist_years)
+                       registry=deps.registry, relist_years=relist_years,
+                       retry_failed=retry_failed, on_retry=_print_retry)
+
+
+def _print_retry(from_raw: int, again: int) -> None:
+    print(f"{from_raw} failed unit(s) to parse again from their raw files, {again} to download again.")
 
 
 def _under_caffeinate(argv: Sequence[str], deps: Deps) -> None:
@@ -231,8 +236,9 @@ def _under_caffeinate(argv: Sequence[str], deps: Deps) -> None:
 def cmd_index(args, deps: Deps, argv: Sequence[str]) -> int:
     home = _home(args, deps)
     if args.rebuild:
-        if args.source or args.from_year is not None or args.to_year is not None or args.only:
-            raise CliError("--rebuild takes no --source, --from, --to or --only.", 2)
+        if (args.source or args.from_year is not None or args.to_year is not None or args.only
+                or args.retry_failed):
+            raise CliError("--rebuild takes no --source, --from, --to, --only or --retry-failed.", 2)
     _check_sources(args.source or [], deps)
     _key(deps)  # fail before restarting under caffeinate or loading a model
     _under_caffeinate(argv, deps)
@@ -248,7 +254,8 @@ def cmd_index(args, deps: Deps, argv: Sequence[str]) -> int:
     if start > end:
         raise CliError("--from is after --to.", 2)
     with _Running(home):
-        return _finish_run(_go(home, deps, sources=names, start=start, end=end, only=args.only))
+        return _finish_run(_go(home, deps, sources=names, start=start, end=end, only=args.only,
+                               retry_failed=args.retry_failed))
 
 
 def _last_indexed(home: Path) -> date | None:
@@ -722,6 +729,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
     sp.add_argument("--only", choices=["download", "embed"])
     sp.add_argument("--rebuild", action="store_true", help="re-split and re-embed the kept raw files")
+    sp.add_argument("--retry-failed", action="store_true",
+                    help="first give failed units fresh attempts: parsed again from their kept raw "
+                         "files, downloaded again only when those are gone")
     command("pause", cmd_pause, "stop a running index after its current batch")
     command("status", cmd_status, "show progress")
     sp = command("sources", cmd_sources, "list, add or remove record sources")

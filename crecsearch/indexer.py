@@ -235,8 +235,10 @@ class _Prepared:
 class _Run:
     def __init__(self, home: Path, client, embedder, srcs: dict[str, Source], ranges, start: date,
                  end: date, stop: threading.Event, on_status, only, index: Index | None,
-                 cfg: Config, progress: Progress, clock, relist_years=frozenset()):
+                 cfg: Config, progress: Progress, clock, relist_years=frozenset(),
+                 retry_failed: bool = False, on_retry: Callable[[int, int], None] | None = None):
         self.relist = set(relist_years)  # years listed again even if listed after they ended
+        self.retry_first, self.on_retry = retry_failed, on_retry  # (`index --retry-failed`)
         self.home, self.client, self.embedder, self.srcs = home, client, embedder, srcs
         self.ranges, self.start, self.end = ranges, start, end
         self.stop, self.on_status, self.only = stop, on_status, only
@@ -297,10 +299,11 @@ class _Run:
         self.last_status = self.clock()
         return status
 
-    def _retry_failed(self, units) -> bool:
+    def _retry_failed(self, units) -> tuple[int, int]:
         """Give units failed in an earlier run a fresh set of attempts (those this run can
         take on: download-only takes back only those to download again, embed-only only
-        those with raw files). Returns True if any."""
+        those with raw files): back to "downloaded" when their raw files are kept (parsed
+        again from them, never downloaded), else "listed". Returns how many went to each."""
         keys = []
         for source, unit_id, package_id, _year in units:
             js, htm = raw_paths(self.home, UnitRef(source, package_id, unit_id))
@@ -311,7 +314,8 @@ class _Run:
             keys.append((source, unit_id, stage))
         if keys:
             self.progress.retry(keys)
-        return bool(keys)
+        kept = sum(1 for k in keys if k[2] == "downloaded")
+        return kept, len(keys) - kept
 
     # ---- download thread -------------------------------------------------------------
     def download(self) -> None:
@@ -935,6 +939,11 @@ class _Run:
 
     def go(self) -> Status:
         self.progress.set_started(time.time())
+        if self.retry_first:
+            # before any fresh work, so a pause keeps the fresh attempts for the next run
+            kept, again = self._retry_failed(self.progress.failed(self.names, self.year_min, self.year_max))
+            if self.on_retry is not None:
+                self.on_retry(kept, again)
         earlier = self.progress.failed(self.names, self.year_min, self.year_max)
         previous = None
         if threading.current_thread() is threading.main_thread():
@@ -946,7 +955,7 @@ class _Run:
         try:
             self._pass()
             # units failed in an earlier run: tried again once this run's fresh work is done
-            if earlier and not self._halted() and self._retry_failed(earlier):
+            if earlier and not self._halted() and any(self._retry_failed(earlier)):
                 self.listing = False
                 self._pass()
             self._swap()
@@ -985,13 +994,17 @@ def _ranges(srcs: dict[str, Source], cfg: Config, start: date, end: date) -> dic
 def run(home: Path, client, embedder, *, sources: list[str], start: date, end: date,
         stop: threading.Event, on_status: Callable[[Status], None] | None = None,
         only: str | None = None, registry: Registry | None = None,
-        relist_years: Iterable[int] = (),
+        relist_years: Iterable[int] = (), retry_failed: bool = False,
+        on_retry: Callable[[int, int], None] | None = None,
         clock: Callable[[], float] = time.monotonic) -> Status:
     """Index `sources` for issues dated start..end into the index at `home`, resuming any
     earlier run. Returns the final Status: "done"; "paused" when stopped on request; or
     "incomplete" when a listing or units failed (`Status.reasons`; the next run retries them).
     Years in `relist_years` are listed again even if they were listed after they ended (the
-    nightly update uses this to pick up late-published volumes); known units keep their stage."""
+    nightly update uses this to pick up late-published volumes); known units keep their stage.
+    With `retry_failed`, units failed in earlier runs get fresh attempts before any other work:
+    those whose raw files are kept are parsed again from them, the rest downloaded again
+    (`on_retry(from_raw, to_download)` is told how many)."""
     if only not in (None, "download", "embed"):
         raise ValueError(f'only must be "download" or "embed", not {only!r}')
     if start > end:
@@ -1008,7 +1021,8 @@ def run(home: Path, client, embedder, *, sources: list[str], start: date, end: d
             raise ValueError("Downloading alone needs keep_raw=1 (downloads are kept only on disk).")
         progress = Progress(home / PROGRESS_NAME)
         return _Run(home, client, embedder, srcs, _ranges(srcs, cfg, start, end), start, end, stop,
-                    on_status, only, index, cfg, progress, clock, relist_years).go()
+                    on_status, only, index, cfg, progress, clock, relist_years,
+                    retry_failed, on_retry).go()
     finally:
         if index is not None:
             index.close()
