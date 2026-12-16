@@ -25,7 +25,7 @@ the first time.
    the window needs.
 3. **Import the modules.** In File Explorer open the `vba` folder, select every `.bas` and
    `.cls` file (23 files), and drag them onto `Project1` in the Project pane. Do the same with
-   the 13 `.bas`/`.cls` files in `vba\tests`. If dragging doesn't work on your PC, use
+   the 16 `.bas`/`.cls` files in `vba\tests`. If dragging doesn't work on your PC, use
    **File > Import File...** (**Ctrl+M**) once per file.
    Don't import `TMForm.txt`, `cases.txt`, the `.xlsx` or the `.md` files.
 4. Choose **Debug > Compile Project1**. Nothing should happen (no message means no errors).
@@ -68,8 +68,7 @@ signature when the code changes.
 1. Click **TemplateMerge**. The window opens.
 2. Click **Self-test**. The first time it asks for `cases.txt`: pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.
-   If no file window appears, it may have opened behind Outlook: check the taskbar for an
-   Excel icon.
+   An empty Excel window opens behind the file picker; it closes by itself afterwards.
 3. Expected in the report box, at the top:
    `Passed 796 of 796; failed 0; not wired 0` (the number may differ by version; what matters
    is `failed 0`) and further down `Office checks: passed 2; failed 0`.

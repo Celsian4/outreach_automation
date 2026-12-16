@@ -42,8 +42,19 @@ Public Function PickWorkbook(ByVal xl As Object, ByVal startPath As String) As S
     fd.Filters.Clear
     fd.Filters.Add "Excel workbooks", "*.xlsx;*.xlsm;*.xls"
     If Len(startPath) > 0 Then fd.InitialFileName = startPath
+    ShowForDialog xl
     If fd.Show = -1 Then PickWorkbook = fd.SelectedItems(1)
 End Function
+
+' A file dialog belongs to the Excel that shows it; while that Excel is hidden the dialog opens
+' out of sight behind Outlook, with no taskbar button. So Excel is shown and brought forward
+' just before a dialog (and quit right after by CloseExcel).
+Public Sub ShowForDialog(ByVal xl As Object)
+    On Error Resume Next
+    xl.Visible = True
+    xl.ScreenUpdating = True
+    AppActivate xl.Caption
+End Sub
 
 ' A value Excel reports as an error. LibreOffice (the quick test stand-in) gives errors as
 ' numbers that only display as #N/A etc., so the display text is checked too.

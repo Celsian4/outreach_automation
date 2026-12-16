@@ -66,7 +66,9 @@ Public Function NewWorkbook(ByVal startFolder As String, ByRef errMsg As String)
     errMsg = ""
     On Error GoTo Failed
     Set xl = TM_Excel.NewHiddenExcel()
+    TM_Excel.ShowForDialog xl
     target = xl.GetSaveAsFilename(TM_Util.PathJoin(startFolder, "TemplateMerge.xlsx"), "Excel workbook (*.xlsx), *.xlsx")
+    xl.Visible = False
     If VarType(target) = vbString Then
         If TM_Excel.WriteStarter(xl, CStr(target), errMsg) Then NewWorkbook = CStr(target)
     End If
@@ -115,6 +117,7 @@ Private Function BrowseForCases() As String
     fd.AllowMultiSelect = False
     fd.Filters.Clear
     fd.Filters.Add "Self-test cases (cases.txt)", "*.txt"
+    TM_Excel.ShowForDialog xl
     If fd.Show = -1 Then BrowseForCases = fd.SelectedItems(1)
 Done:
     TM_Excel.CloseExcel xl
