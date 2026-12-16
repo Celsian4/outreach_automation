@@ -83,6 +83,9 @@ def _fake_st(monkeypatch, cls):
     mod = types.ModuleType("sentence_transformers")
     mod.SentenceTransformer = cls
     monkeypatch.setitem(sys.modules, "sentence_transformers", mod)
+    # the host's own device (mps on a Mac, cuda) would load "auto" in float16: tests that
+    # need a device set it themselves
+    monkeypatch.setattr(embed, "_default_device", lambda: "cpu")
     _Model.instances.clear()
 
 
