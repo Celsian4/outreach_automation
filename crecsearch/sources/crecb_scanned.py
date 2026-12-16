@@ -1,7 +1,8 @@
 """CRECB-scanned: the bound Record from SCANNED_FROM (1873) to DIGITAL_BOUND_FROM - 1 (1999).
 
-govinfo holds these volumes as scans: packages `GPO-CRECB-<year>-pt<N>-v<vol>` (collection
-CRECB on `/published`, dated by the part's last day) with, per sitting day, a day-level
+govinfo holds these volumes as scans: packages `GPO-CRECB-<year>-pt<N>-v<vol>` up to 1940
+and `GPO-CRECB-<year>-pt<N>` (no volume in the id) from 1941 on (collection CRECB on
+`/published`, dated by the part's last day) with, per sitting day, a day-level
 granule `<package>-<n>` ("March 4, 1873") and one granule per chamber `<package>-<n>-<m>`
 ("Senate: March 4, 1873"). Their only text is the PDF's OCR layer (Ruling F): each unit is
 one chamber granule, fetched as its summary and its own PDF (`pdfLink`; never `zipLink`, the
@@ -11,7 +12,8 @@ none.
 
 Parsing reads the date from the granule title, the chamber from the summary's
 `CRECBgranuleClass` field, else the title's prefix, else the chamber of the opening found in
-the text; the volume from the package (summary field and id, which must agree), congress and
+the text; the volume from the package (summary field, else the summary title's `Volume N`, and the id
+when it has one; they must agree; a unit with no volume anywhere fails), congress and
 session from the package summary (else from the date). The printed page of each PDF page
 comes from the running headers (`ocr.page_map`, re-anchored at a plate or a skipped page); a
 unit whose page numbers can't be read, or whose clear headers disagree in a way that doesn't
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date
@@ -49,7 +52,10 @@ log = logging.getLogger(__name__)
 
 COLLECTION = "CRECB"
 PACKAGE_CACHE = 16
-_PACKAGE = re.compile(r"^GPO-CRECB-(\d{4})-pt[0-9A-Za-z]+-v(\d+)$")
+# `GPO-CRECB-1935-pt4-v79` (to 1940) and `GPO-CRECB-1945-pt8` (from 1941: no volume)
+_PACKAGE = re.compile(r"^GPO-CRECB-(\d{4})-pt[0-9A-Za-z]+(?:-v(\d+))?$")
+_DIGITAL = re.compile(r"^CRECB-\d{4}-")  # born-digital parts (`CRECB-2005-pt3`): CRECB-digital's
+_TITLE_VOLUME = re.compile(r"\bVolume\s+(\d+)\b", re.IGNORECASE)
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
            "september", "october", "november", "december")
@@ -140,6 +146,7 @@ class ScannedSource:
     def __init__(self, *, today: Callable[[], date] = date.today):
         self.today = today
         self._packages: OrderedDict[str, dict] = OrderedDict()
+        self._lock = threading.Lock()
 
     # ---- listing and fetching (network, through GovInfo) ----------------------------------
     def _dated(self, client: "GovInfo", first: date,
@@ -154,9 +161,17 @@ class ScannedSource:
         seen: set[str] = set()
         for entry in client.published(COLLECTION, lo, hi):
             package_id = str(entry.get("packageId") or "")
-            if not _PACKAGE.match(package_id) or package_id in seen:
-                continue  # born-digital parts (`CRECB-2005-pt3`) are CRECB-digital's
+            if package_id in seen:
+                continue
             seen.add(package_id)
+            if not _PACKAGE.match(package_id):
+                if _DIGITAL.match(package_id):  # born-digital parts are CRECB-digital's
+                    log.debug("%s: a born-digital part, not scanned; skipped", package_id)
+                else:  # never skipped silently: an id scheme this source doesn't know
+                    log.warning("%s: package id not recognised as a scanned part "
+                                "(GPO-CRECB-<year>-pt<N>[-v<volume>]); its units are not listed",
+                                package_id)
+                continue
             span = title_range(str(entry.get("title") or ""))
             if span is not None and (span[1] < first or span[0] > last):
                 continue
@@ -209,17 +224,23 @@ class ScannedSource:
         return client.content_head(link)
 
     def _package(self, client: "GovInfo", package_id: str) -> dict:
-        if package_id in self._packages:
-            self._packages.move_to_end(package_id)
-            return dict(self._packages[package_id])
+        with self._lock:
+            if package_id in self._packages:
+                self._packages.move_to_end(package_id)
+                return dict(self._packages[package_id])
         s = client.summary(package_id)
         fields = {k: str(s[k]) for k in ("volume", "congress", "session") if s.get(k) not in (None, "")}
         for f in s.get("fields") or []:
             if isinstance(f, dict) and f.get("name") == "volume" and f.get("value") not in (None, ""):
                 fields.setdefault("volume", str(f["value"]))
-        self._packages[package_id] = fields
-        while len(self._packages) > PACKAGE_CACHE:
-            self._packages.popitem(last=False)
+        if "volume" not in fields:  # "Volume 91, Part 8 (October 1, 1945 to ...)"
+            m = _TITLE_VOLUME.search(str(s.get("title") or ""))
+            if m:
+                fields["volume"] = m.group(1)
+        with self._lock:  # (fetched from several download workers at once)
+            self._packages[package_id] = fields
+            while len(self._packages) > PACKAGE_CACHE:
+                self._packages.popitem(last=False)
         return dict(fields)
 
     # ---- parsing and splitting (no network) -----------------------------------------------
@@ -280,14 +301,15 @@ class ScannedSource:
             raise ValueError(f"{granule_id}: no date in its title {title!r}")
         package = s.get(PACKAGE_KEY) or {}
         m = _PACKAGE.match(package_id)
-        id_volume = int(m.group(2)) if m else None
+        id_volume = int(m.group(2)) if m and m.group(2) else None  # none from 1941 on
         volume = _int(package.get("volume"))
         if volume is not None and id_volume is not None and volume != id_volume:
             raise ValueError(f"{granule_id}: volume {volume} in the package summary, "
                              f"{id_volume} in its id")
         volume = volume or id_volume
         if volume is None:
-            raise ValueError(f"{granule_id}: no volume in the package summary or its id")
+            raise ValueError(f"{granule_id}: no volume in the package summary or its id; "
+                             f"not indexed rather than cited with a wrong volume")
         own = self._read(raw, given, day)
         chamber = given or own.cut.chamber
         if chamber is None:

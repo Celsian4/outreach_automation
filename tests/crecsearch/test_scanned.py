@@ -541,6 +541,44 @@ def test_metadata_checks():
         source().parse(RawUnit(UnitRef("CRECB-scanned", P73, "a/b"), bad.summary, bad.html))
 
 
+# ---- package ids without the volume (from 1941 on: `GPO-CRECB-1945-pt8`) --------------------
+P45 = "GPO-CRECB-1945-pt8"
+
+
+def raw45(package: dict | None = None) -> RawUnit:
+    """The 1873 fixture unit filed under a 1945-style package id (no `-v<volume>`)."""
+    gid = f"{P45}-2-1"
+    s = dict(load("CRECB-1873", f"{G73}.summary.json"), granuleId=gid, packageId=P45,
+             _package=package if package is not None else {"volume": "91", "congress": "79",
+                                                           "session": "1"})
+    return RawUnit(UnitRef("CRECB-scanned", P45, gid), s, text_of("CRECB-1873", G73).encode())
+
+
+def test_package_id_without_a_volume_takes_the_package_summarys():
+    unit, debates = split(raw45())
+    assert (unit.package_id, unit.volume, unit.congress) == (P45, 91, 79)
+    assert unit.pdf_url.endswith(f"/pkg/{P45}/pdf/{P45}-2-1.pdf")
+    assert debates and all(p.citation.startswith("91 Cong. Rec. ") for _, ps in debates for p in ps)
+    assert debates[0][0].debate_id == f"{P45}-2-1-d0"
+
+
+def test_package_id_without_a_volume_and_none_in_the_summary_fails_the_unit():
+    with pytest.raises(ValueError, match="no volume"):
+        source().parse(raw45({"congress": "79", "session": "1"}))
+    with pytest.raises(ValueError, match="no volume"):
+        source().parse(raw45({}))
+
+
+def test_package_volume_read_from_the_summary_title_when_no_volume_field():
+    s = load("CRECB-1935", "package-summary.json")
+    s["fields"] = [f for f in s["fields"] if f["name"] != "volume"]
+    client, _ = _client({f"/packages/{P45}/summary": ok(s)})
+    assert source()._package(client, P45)["volume"] == "79"  # "Volume 79, Part 4 (...)"
+    s["title"] = "Part 8"
+    client, _ = _client({f"/packages/{P45}/summary": ok(s)})
+    assert "volume" not in source()._package(client, P45)
+
+
 def test_congress_before_1935_began_in_march():
     from crecsearch.sources.crecb_scanned import congress_for
     assert congress_for(date(1873, 3, 6)) == 43 and congress_for(date(1873, 3, 3)) == 42
@@ -672,6 +710,32 @@ def test_list_units_skips_day_level_granules_with_chamber_granules():
     assert [r.granule_id for r in refs] == [G73, f"{P73}-3-1"]
 
 
+def test_list_units_accepts_package_ids_with_and_without_the_volume(caplog):
+    routes = {
+        "/published/1944-01-01/1946-12-31": _published(
+            (P45, "1945-12-20", "Volume 91, Part 8 (October 1, 1945 to November 5, 1945)"),
+            ("GPO-CRECB-1945-pt9-v91", "1945-12-21", None),
+            ("GPO-CRECB-1945-odd", "1945-12-22", None),  # an id scheme the source doesn't know
+            ("CRECB-1999-pt3", "1999-03-10", None)),     # born-digital: CRECB-digital's
+        f"/packages/{P45}/granules": ok({"granules": [
+            _g(f"{P45}-1", "October 1, 1945"), _g(f"{P45}-1-1", "Senate: October 1, 1945"),
+            _g(f"{P45}-1-2", "House of Representatives: October 1, 1945")], "nextPage": None}),
+        "/packages/GPO-CRECB-1945-pt9-v91/granules": ok({"granules": [
+            _g("GPO-CRECB-1945-pt9-v91-1-1", "Senate: November 6, 1945")], "nextPage": None}),
+    }
+    client, t = _client(routes)
+    with caplog.at_level("INFO", logger="crecsearch.sources.crecb_scanned"):
+        refs = list(source().list_units(client, date(1945, 1, 1), date(1945, 12, 31)))
+    assert [(r.package_id, r.granule_id) for r in refs] == [
+        (P45, f"{P45}-1-1"), (P45, f"{P45}-1-2"),
+        ("GPO-CRECB-1945-pt9-v91", "GPO-CRECB-1945-pt9-v91-1-1")]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "GPO-CRECB-1945-odd" in warnings[0]
+    assert not any("odd" in c[0] for c in t.calls)
+    parts = source().issue_parts(client, 1945)
+    assert parts[date(1945, 10, 1)] == {P45}
+
+
 def test_list_units_without_package_titles_reads_the_granule_dates():
     routes = {
         "/published/1934-01-01/1936-12-31": _published((P35, "1935-03-28", None)),
@@ -739,9 +803,12 @@ class ScannedWorld:
         self.daily: dict[int, list[str]] = {}
         self.page = 1
 
-    def part(self, vol: int, n: int, days: list[date]) -> list[str]:
+    def part(self, vol: int, n: int, days: list[date], *, volume_in_id: bool = True,
+             package_summary: dict | None = None) -> list[str]:
+        """A part's routes; from 1941 on govinfo's ids carry no volume (`volume_in_id=False`:
+        `GPO-CRECB-1945-pt8`); `package_summary` replaces the part's summary."""
         year = days[0].year
-        pkg = f"GPO-CRECB-{year}-pt{n}-v{vol}"
+        pkg = f"GPO-CRECB-{year}-pt{n}" + (f"-v{vol}" if volume_in_id else "")
         granules, gids = [], []
         for k, day in enumerate(days, 1):
             title = f"Senate: {day:%B} {day.day}, {day.year}"
@@ -760,8 +827,9 @@ class ScannedWorld:
             self.routes[f"/packages/{pkg}/granules/{gid}/pdf"] = Response(200, {}, make_pdf(pages))
             gids.append(gid)
         self.routes[f"/packages/{pkg}/granules"] = ok({"granules": granules, "nextPage": None})
-        self.routes[f"/packages/{pkg}/summary"] = ok({"congress": "104", "session": "1",
-                                                      "fields": [{"name": "volume", "value": str(vol)}]})
+        self.routes[f"/packages/{pkg}/summary"] = ok(
+            package_summary if package_summary is not None else
+            {"congress": "104", "session": "1", "fields": [{"name": "volume", "value": str(vol)}]})
         self.parts.append((pkg, days[-1]))
         return gids
 
@@ -806,6 +874,36 @@ def test_indexer_runs_the_scanned_source(tmp_path):
         assert [p.citation for p in passages] == ["87 Cong. Rec. 3-4 (1941)"]
         assert passages[0].scanned and passages[0].pdf_url.endswith(f"{gids[1]}.pdf#page=1")
         assert ix.coverage() == {"CRECB-scanned": {1941: 2}}
+
+
+def test_indexer_runs_parts_with_and_without_the_volume_in_their_id(tmp_path):
+    w = ScannedWorld()
+    old_ids = w.part(87, 3, [date(1941, 3, 4)])
+    new_ids = w.part(87, 4, [date(1941, 3, 5)], volume_in_id=False)
+    status, t = _run(tmp_path, w, [1941], ["CRECB-scanned"])
+    assert status.state == "done", status
+    assert new_ids == ["GPO-CRECB-1941-pt4-1-1"]
+    with Index(tmp_path) as ix:
+        assert ix.coverage() == {"CRECB-scanned": {1941: 2}}
+        for gid in old_ids + new_ids:
+            _, unit, passages = ix.debate(f"{gid}-d0")
+            assert unit.volume == 87 and passages[0].citation.startswith("87 Cong. Rec. ")
+
+
+def test_indexer_fails_a_unit_with_no_volume_anywhere_visibly(tmp_path):
+    w = ScannedWorld()
+    w.part(87, 3, [date(1941, 3, 4)])
+    w.part(87, 4, [date(1941, 3, 5)], volume_in_id=False,
+           package_summary={"congress": "77", "session": "1", "title": "Part 4"})
+    status, _ = _run(tmp_path, w, [1941], ["CRECB-scanned"])
+    assert status.state == "incomplete" and any("failed" in r for r in status.reasons)
+    conn = sqlite3.connect(tmp_path / "progress.db")
+    try:
+        assert conn.execute("SELECT unit_id FROM units WHERE stage='failed'").fetchall() == [
+            ("GPO-CRECB-1941-pt4-1-1",)]
+        assert any("no volume" in m for (m,) in conn.execute("SELECT message FROM errors"))
+    finally:
+        conn.close()
 
 
 def test_scanned_bound_edition_replaces_the_daily_edition(tmp_path):
