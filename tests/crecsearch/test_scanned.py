@@ -205,7 +205,7 @@ def test_plate_re_anchor_cites_and_links_the_header_page(caplog):
 
 @pytest.mark.parametrize("pages", [
     [header(3), header(4), header(5), header(7)],            # last page alone reads 7, not 6
-    [header(3), header(4), header(7), header(6)],            # one page out of place (or misread)
+    [header(3), header(9), header(5), header(11), header(7)],  # every other header disagrees
     [header(3), header(4), "plate", "plate", header(6), header(7)],  # page 5 and a plate: which?
     [header(3), header(4), "no header", header(8), header(9)],  # a skip, but before or after?
 ])
@@ -1268,3 +1268,123 @@ def test_flapping_probes_back_off_and_give_up_across_settles(tmp_path, monkeypat
     assert status.state == "incomplete", status
     assert _units(tmp_path) == [("failed", 3, 1), ("indexed", 0, 2)]
     assert len(waits) >= 3 and max(waits) > waits[0], waits
+
+
+# ---- the 1940 units once refused at parse (fixtures/CRECB-1940-refused) ----------------------
+P40 = "GPO-CRECB-1940-pt1-v86"
+CITE40 = re.compile(r"^86 Cong\. Rec\. (\d+)(?:-(\d+))? \(1940\)$")
+# (granule suffix, PDF page from 1, the page printed there) — verified by the neighbours
+REFUSED_1940 = [
+    ("12-1", 3, 527),    # `1940 CON.GRESSIONAL RECORD-SENATE`: number missing, title garbled
+    ("25-1", 1, 1131),   # `1940 CO.NGRESSIONAL REGORD-SENATE 1131 ·`
+    ("18-2", 14, 750),   # `. 750 CONGRESSIONAL RECORD-HOUSE lJANUARY 29`
+    ("20-1", 22, 837),   # `1940 CONGRESSIONAL RECORD-HOUSE 887` between 836 and 838
+    ("17-2", 28, 714),   # `714 CONGRESSIONAL RECORD-HOUSE ITANUARY 25`
+    ("18-1", 6, 720),    # `720 CONGRESSIONAL RECORD-SENATE JANUARY . 29`
+]
+
+
+def raw40(suffix: str) -> RawUnit:
+    g = f"{P40}-{suffix}"
+    s = load("CRECB-1940-refused", f"{g}.summary.json")
+    return RawUnit(UnitRef("CRECB-scanned", P40, g), s, text_of("CRECB-1940-refused", g).encode())
+
+
+def _manifest_1940() -> dict:
+    return {u["granule"]: u for u in load("CRECB-1940-refused", "manifest.json")["units"]}
+
+
+@pytest.mark.parametrize("suffix,pdf_page,printed", REFUSED_1940)
+def test_1940_refused_units_read_the_right_page(suffix, pdf_page, printed):
+    text = text_of("CRECB-1940-refused", f"{P40}-{suffix}")
+    m = ocr.page_map(text, 1940)
+    assert m.reason is None, m.reason
+    numbers = [int(n) for n in m.numbers]
+    assert numbers[pdf_page - 1] == printed
+    # every page consecutive: no re-anchor was needed in any of these units
+    assert numbers == list(range(numbers[0], numbers[0] + len(numbers)))
+    assert len(numbers) == _manifest_1940()[f"{P40}-{suffix}"]["pdf_pages"]
+
+
+@pytest.mark.parametrize("suffix,pdf_page,printed", REFUSED_1940)
+def test_1940_refused_units_cite_a_passage_on_that_page(suffix, pdf_page, printed):
+    unit, debates = split(raw40(suffix))
+    passages = [p for _, ps in debates for p in ps]
+    assert passages and all(CITE40.match(p.citation) for p in passages)
+    assert all(int(p.page_end) - int(p.page_start) <= 2 for p in passages)
+    # a line from the middle of the unit's own text on that PDF page is in a passage cited
+    # with that page
+    own = ocr.trim(text_of("CRECB-1940-refused", f"{P40}-{suffix}"), unit.chamber, unit.date).text
+    page = ocr._strip_controls(own).split("\f")[pdf_page - 1]
+    lines = [ln.strip() for ln in page.split("\n") if len(ln.strip()) > 30]
+    line = _squash(lines[len(lines) // 2])
+    found = [p for p in passages if line in _squash(p.text)]
+    assert found
+    for p in found:
+        assert int(p.page_start) <= printed <= int(p.page_end)
+        span = p.page_start if p.page_start == p.page_end else f"{p.page_start}-{p.page_end}"
+        assert p.citation == f"86 Cong. Rec. {span} (1940)"
+    assert any(str(printed) in (p.page_start, p.page_end) for p in found)
+
+
+def test_1940_indexed_units_unchanged():
+    expect = {"17-1": range(661, 688), "2-2": range(46, 59)}
+    for suffix, pages in expect.items():
+        assert _manifest_1940()[f"{P40}-{suffix}"]["status"] == "indexed"
+        m = ocr.page_map(text_of("CRECB-1940-refused", f"{P40}-{suffix}"), 1940)
+        assert m.reason is None and m.notes == ()
+        assert m.numbers == [str(n) for n in pages]
+        split(raw40(suffix))
+
+
+def test_lone_misread_header_between_agreeing_pages_is_overridden():
+    # 887 for 837 (one digit), between 836 and 838: the offset wins, noted for the log
+    m = ocr.page_map(_pages_text(header(3), header(4), header(9), header(6), header(7)))
+    assert m.reason is None and m.numbers == ["3", "4", "5", "6", "7"]
+    assert any("PDF page 3" in n and "9" in n for n in m.notes)
+    # a missing number (the year alone on an odd page) is the offset's page
+    m = ocr.page_map(_pages_text(header(526, 1940, "JANUARY 19"), "1940 CON.GRESSIONAL RECORD-SENATE",
+                                 header(528, 1940, "JANUARY 20")), 1940)
+    assert m.reason is None and m.numbers == ["526", "527", "528"]
+
+
+def test_lone_misreads_overridden_only_while_most_headers_agree():
+    # every other header disagrees: no consistent offset, refused
+    pages = [header(3), header(9), header(5), header(11), header(7)]
+    assert ocr.page_map(_pages_text(*pages)).reason
+    # two misreads, each between agreeing pages, in a unit where most agree: overridden
+    pages = [header(3), header(9), header(5), header(6), header(13), header(8)]
+    assert ocr.page_numbers(_pages_text(*pages)) == ["3", "4", "5", "6", "7", "8"]
+
+
+def test_real_plate_and_skip_still_re_anchor_around_a_misread():
+    # a skip (two pages never scanned) shifts several consecutive pages: re-anchored
+    text = _pages_text(header(3), header(4), header(5), header(8), header(9), header(10))
+    assert ocr.page_numbers(text) == ["3", "4", "5", "8", "9", "10"]
+    # a plate, then a misread among the pages after it
+    text = _pages_text(header(3), header(4), "PLATE", header(5), header(6), header(17), header(8))
+    assert ocr.page_numbers(text) == ["3", "4", "4", "5", "6", "7", "8"]
+
+
+def test_header_numbers_skip_year_day_and_ocr_debris():
+    h = lambda line: ocr._header_numbers(line, 1940)
+    assert h("1940 CON.GRESSIONAL RECORD-SENATE") == []
+    assert h("1940 CO.NGRESSIONAL REGORD-SENATE 1131 ·") == [(1131, "right")]
+    assert h(". 750 CONGRESSIONAL RECORD-HOUSE lJANUARY 29") == [(750, "left")]
+    assert h("714 CONGRESSIONAL RECORD-HOUSE ITANUARY 25") == [(714, "left")]
+    assert h("720 CONGRESSIONAL RECORD-SENATE JANUARY . 29") == [(720, "left")]
+    assert h("1940 CONGRESSIONAL RECORD-HOUSE 697 . . .") == [(697, "right")]
+    # page 1940 of the 1940 volume is an even page: the number left of the title, the date right
+    assert h("1940 CONGRESSIONAL RECORD-SENATE FEBRUARY 26") == [(1940, "left")]
+    assert ocr._is_running_header("1940 CONGR~SSIONAL ~ECORD-SENATE 683")
+    assert ocr._is_running_header("1940 _CONGEESSIONAL RECORD-SENATE 727")
+    assert not ocr._is_running_header("CONGRESSMAN SMITH OF OHIO")
+
+
+def test_ambiguous_header_read_by_the_run_around_it():
+    # two sided numbers: the one fitting the pages around it
+    text = _pages_text(header(3), header(4), "4 CONGRESSIONAL RECORD. 5", header(6), header(7))
+    assert ocr.page_numbers(text) == ["3", "4", "5", "6", "7"]
+    # between runs that disagree (5 fits before, 4 after): which page it is can't be told
+    text = _pages_text(header(3), header(4), "4 CONGRESSIONAL RECORD. 5", header(5), header(6))
+    assert ocr.page_map(text).reason and "ambiguous" in ocr.page_map(text).reason

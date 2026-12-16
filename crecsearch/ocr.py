@@ -7,8 +7,10 @@ with "\\f", lines as pypdf gives them (no indentation, OCR errors and all).
   CONGRESSIONAL RECORD. 3`, `4 CONGRESSIONAL RECORD. MARCH 6,`): every readable header votes
   for an offset (printed page minus PDF page index) and the pages of one granule are taken to
   be consecutive. No clear winner: no page numbers (never guessed). Where a clearly readable
-  header disagrees, `page_map` re-anchors at it if the headers say unambiguously which pages
-  are which (a plate, a skipped page), and refuses the unit otherwise.
+  header disagrees, `page_map` takes it for a misread when the headers on both sides agree
+  with each other (`887` between 836 and 838), re-anchors at it if the headers say
+  unambiguously which pages are which (a plate, a skipped page), and refuses the unit
+  otherwise.
 - `trim` cuts the text a granule shares with its neighbours (the PDF's first and last pages
   are whole printed pages): what comes before the unit's own opening (`IN THE SENATE.` /
   `THURSDAY, March 6, 1873.`) and from the next unit's opening on. A day-level granule holding
@@ -28,7 +30,7 @@ import difflib
 import re
 import statistics
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Collection, Sequence
 
@@ -41,6 +43,9 @@ SOFT_HYPHEN = "­"
 EDGE_LINES = 3          # running headers and page numbers are looked for in a page's first lines
 SHORT_LINE = 0.8        # a line shorter than this share of the page's usual line can end a paragraph
 RECORD_LIKE = 0.75      # a word this similar to RECORD (difflib ratio) is the header's (`RKCORD`)
+CONGRESS_LIKE = 0.8     # letters this similar to CONGRESSIONAL, with a RECORD-like word: a header
+MONTH_LIKE = 0.75       # a word this similar to a month's name is the header's date (`ITANUARY`)
+MISREAD_SHARE = 0.5     # lone misread headers overridden: at most this share of their run's agreeing ones
 _C0 = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")  # C0 controls except \t \n \f
 _MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER",
            "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -81,22 +86,31 @@ def _record_like(word: str) -> bool:
     return difflib.SequenceMatcher(None, word, "RECORD").ratio() >= RECORD_LIKE
 
 
+def _congress_like(upper: str) -> bool:
+    """Some 13 letters of `upper` (a line's capitals, nothing else) read about CONGRESSIONAL
+    (`CONGRSSIONAL`, `CONGEESSIONAL`, `CONGRESFFIONAT`)."""
+    return any(difflib.SequenceMatcher(None, upper[i:i + 13], "CONGRESSIONAL").ratio() >= CONGRESS_LIKE
+               for i in range(max(1, len(upper) - 9)))
+
+
 def _is_running_header(line: str) -> bool:
     """`1873. CONGRESSIONAL RECORD. 3`, OCR damage and all: mostly capitals, a CONGRESSIONAL-like
     word, and a RECORD-like word (`RECORP`, `RKCORD`) or a number as its first or last token (a
-    body heading at a page's top, `CONGRESSIONAL REAPPORTIONMENT.`, has neither)."""
+    body heading at a page's top, `CONGRESSIONAL REAPPORTIONMENT.`, has neither). A title too
+    garbled for the CONGRESSIONAL test (`CONGR~SSIONAL`) passes with a RECORD-like word."""
     letters = [c for c in line if c.isalpha()]
     if not letters or len(line) > 90:
         return False
     if sum(c.islower() for c in letters) > 0.25 * len(letters):
         return False
     upper = re.sub(r"[^A-Z]", "", line.upper())
+    record = any(_record_like(w) for w in re.findall(r"[A-Z]+", line.upper()))
     if not any(w in upper for w in _HEADER_WORDS):
-        return False
+        return record and _congress_like(upper)
     tokens = line.split()
     if any(c.isdigit() for c in tokens[0] + tokens[-1]):
         return True
-    return any(_record_like(w) for w in re.findall(r"[A-Z]+", line.upper()))
+    return record
 
 
 def _edge_lines(lines: list[str]) -> list[int]:
@@ -116,25 +130,33 @@ def _number(token: str) -> int | None:
 
 
 def _month_like(token: str) -> bool:
+    """A month's name, OCR damage and all (`JAN.`, `lJANUARY`, `ITANUARY`, `g-ANUARY`)."""
     letters = re.sub(r"[^A-Za-z]", "", token).upper()
-    return len(letters) >= 3 and any(m.startswith(letters[:3]) for m in _MONTHS)
+    if len(letters) < 3:
+        return False
+    return any(m.startswith(letters[:3]) or difflib.SequenceMatcher(None, letters, m).ratio() >= MONTH_LIKE
+               for m in _MONTHS)
 
 
 def _header_numbers(line: str, year: int | None) -> list[tuple[int, str]]:
-    """(number, side) candidates for the printed page in a running header: the first token
-    (`left`, even pages) and the last (`right`, odd pages), a number after a month name (the
-    date) excluded. With both present, only those on their page's side are kept, and the year
-    is dropped while another remains."""
-    tokens = line.split()
+    """(number, side) candidates for the printed page in a running header, by its layout: even
+    pages `page TITLE MONTH day`, odd pages `year TITLE page`. Tokens with no letter or digit
+    (`.`, `·`) are OCR debris and skipped. The first token (`left`) unless it is the volume's
+    `year` with no date at the right (an odd page's year, its page number maybe lost); the last
+    (`right`) unless it follows a month's name (the day). With both, only those on their
+    page's side are kept, then the year is dropped while another remains."""
+    tokens = [t for t in line.split() if _has_alnum(t)]
     found: list[tuple[int, str]] = []
-    if tokens:
-        n = _number(tokens[0])
-        if n is not None:
-            found.append((n, "left"))
-    if len(tokens) > 1:
-        n = _number(tokens[-1])
-        if n is not None and not _month_like(tokens[-2]):
-            found.append((n, "right"))
+    if not tokens:
+        return found
+    last = _number(tokens[-1]) if len(tokens) > 1 else None
+    day = last is not None and len(tokens) > 2 and _month_like(tokens[-2])
+    dated = day or (len(tokens) > 1 and _month_like(tokens[-1]))  # (the day itself lost)
+    n = _number(tokens[0])
+    if n is not None and not (year is not None and n == year and not dated):
+        found.append((n, "left"))
+    if last is not None and not day:
+        found.append((last, "right"))
     if len(found) == 2:
         found = [(n, side) for n, side in found if (n % 2 == 0) == (side == "left")] or found
         if year is not None and len(found) == 2:
@@ -194,26 +216,57 @@ class PageMap:
     notes: tuple[str, ...] = ()
 
 
-def _runs(clear: list[tuple[int, int]]) -> list[tuple[int, list[int]]]:
-    """(offset, PDF pages) of each run of consecutive clear readings (page, number) with one
-    offset, in PDF order."""
-    runs: list[tuple[int, list[int]]] = []
+@dataclass
+class _Run:
+    offset: int
+    pages: list[int]                                                   # agreeing clear headers
+    misread: list[tuple[int, int]] = field(default_factory=list)  # (PDF page, reading) overridden
+
+
+def _runs(clear: list[tuple[int, int]]) -> list[_Run]:
+    """Each run of consecutive clear readings (page, number) with one offset, in PDF order."""
+    runs: list[_Run] = []
     for i, n in clear:
-        if runs and runs[-1][0] == n - i:
-            runs[-1][1].append(i)
+        if runs and runs[-1].offset == n - i:
+            runs[-1].pages.append(i)
         else:
-            runs.append((n - i, [i]))
+            runs.append(_Run(n - i, [i]))
     return runs
+
+
+def _override_misreads(runs: list[_Run]) -> list[_Run]:
+    """A lone clear reading whose nearest clear readings on both sides agree with each other
+    is a misread (`887` between 836 and 838): consecutive pages can't leave a run and come
+    back to it, while a plate or a skipped page moves every page after it. Its run is joined
+    to the run around it, the reading kept as overridden."""
+    out: list[_Run] = []
+    for run in runs:
+        out.append(run)
+        while (len(out) >= 3 and len(out[-2].pages) == 1 and not out[-2].misread
+               and out[-3].offset == out[-1].offset):
+            a, x, b = out[-3:]
+            out[-3:] = [_Run(a.offset, a.pages + b.pages,
+                             a.misread + [(x.pages[0], x.pages[0] + x.offset)] + b.misread)]
+    return out
+
+
+def _fits(run: _Run, i: int, candidates: list[int]) -> bool:
+    return any(n - i == run.offset for n in candidates)
 
 
 def page_map(text: str, year: int | None = None) -> PageMap:
     """Read the printed pages: one offset by majority (`page_offset`) while every clearly
     readable header (a sided number) agrees with it; otherwise piecewise, from the clear
-    headers alone, re-anchoring where they move: each run of agreeing clear headers needs two
-    of them, a printed page skipped is a jump with no page between, and unnumbered inserts
-    (plates) are as many header-less pages between as the numbering falls back (each cited as
-    the page before it). A header that is ambiguous, unconfirmed or doesn't fit: refused,
-    never cited with a page the code knows may be wrong."""
+    headers alone, re-anchoring where they move. A lone clear header between clear headers
+    that agree with each other is a misread and overridden by their offset (noted), while at
+    most MISREAD_SHARE of the run's agreeing headers are; a header with two sided numbers
+    (ambiguous) is one of them if one fits the run around it, else read as no number. Then
+    each run of agreeing clear headers needs two of them, a printed page skipped is a jump
+    with no page between, and unnumbered inserts (plates) are as many header-less pages
+    between as the numbering falls back (each cited as the page before it). Anything else (a
+    lone disagreeing header at a unit's edge or between runs that disagree, too many misreads,
+    an ambiguous header between runs) is refused, never cited with a page the code knows may
+    be wrong."""
     pages = _strip_controls(text).split("\f")
     none = [None] * len(pages)
     offset = page_offset(pages, year)
@@ -222,32 +275,50 @@ def page_map(text: str, year: int | None = None) -> PageMap:
         return PageMap([str(i + offset) for i in range(len(pages))])
     if not any(sided):
         return PageMap(none, "no printed page number could be read from the running headers")
-    for i, c in enumerate(sided):
-        if len(c) > 1:
-            return PageMap(none, f"PDF page {i + 1}'s running header is ambiguous ({c})")
-    runs = _runs([(i, c[0]) for i, c in enumerate(sided) if c])
-    for off, at in runs:
-        if len(at) < 2:
-            return PageMap(none, f"PDF page {at[0] + 1}'s running header reads {at[0] + off}, "
-                                 f"which the other pages' headers don't confirm")
-    out = [runs[0][0] + i for i in range(runs[0][1][-1] + 1)]
+    runs = _override_misreads(_runs([(i, c[0]) for i, c in enumerate(sided) if len(c) == 1]))
     notes = []
-    for (off, at), (new, nxt) in zip(runs, runs[1:]):
-        gap = nxt[0] - at[-1] - 1  # header-less pages between the two runs
+    for i, c in enumerate(sided):
+        if len(c) < 2:
+            continue
+        inside = [r for r in runs if r.pages[0] < i < r.pages[-1]]
+        before = [r for r in runs if r.pages[-1] < i][-1:]
+        after = [r for r in runs if r.pages[0] > i][:1]
+        if inside:
+            if not _fits(inside[0], i, c):
+                notes.append(f"PDF page {i + 1}'s running header is ambiguous ({c}) and fits "
+                             f"neither; cited as page {i + inside[0].offset} by the pages around it")
+        elif not (before or after) or not any(all(n - i == r.offset for r in before + after) for n in c):
+            return PageMap(none, f"PDF page {i + 1}'s running header is ambiguous ({c})")
+    for run in runs:
+        if len(run.pages) < 2:
+            i = run.pages[0]
+            return PageMap(none, f"PDF page {i + 1}'s running header reads {i + run.offset}, "
+                                 f"which the other pages' headers don't confirm")
+        if len(run.misread) > MISREAD_SHARE * len(run.pages):
+            return PageMap(none, f"the running headers of PDF pages "
+                                 f"{', '.join(str(i + 1) for i, _ in run.misread)} disagree with the "
+                                 f"pages around them, too many to take for misreads")
+        for i, n in run.misread:
+            notes.append(f"PDF page {i + 1}'s running header reads {n}, but the pages around it "
+                         f"read as page {i + run.offset}; cited as {i + run.offset} (a misread)")
+    out = [runs[0].offset + i for i in range(runs[0].pages[-1] + 1)]
+    for prev, nxt in zip(runs, runs[1:]):
+        off, new = prev.offset, nxt.offset
+        gap = nxt.pages[0] - prev.pages[-1] - 1  # header-less pages between the two runs
         if new > off and gap == 0:
-            notes.append(f"printed pages {out[-1] + 1}-{nxt[0] + new - 1} are not in the scan; "
-                         f"PDF page {nxt[0] + 1} on is cited by its header")
+            notes.append(f"printed pages {out[-1] + 1}-{nxt.pages[0] + new - 1} are not in the scan; "
+                         f"PDF page {nxt.pages[0] + 1} on is cited by its header")
         elif new < off and gap == off - new:
-            notes.append(f"PDF page{'s' if gap > 1 else ''} {at[-1] + 2}"
-                         f"{f'-{nxt[0]}' if gap > 1 else ''} {'carry' if gap > 1 else 'carries'} no printed number (a plate); "
-                         f"cited as page {out[-1]}; PDF page {nxt[0] + 1} on is cited by its header")
+            notes.append(f"PDF page{'s' if gap > 1 else ''} {prev.pages[-1] + 2}"
+                         f"{f'-{nxt.pages[0]}' if gap > 1 else ''} {'carry' if gap > 1 else 'carries'} no printed number (a plate); "
+                         f"cited as page {out[-1]}; PDF page {nxt.pages[0] + 1} on is cited by its header")
         else:
             return PageMap(none, f"the running headers move from page {out[-1]} (PDF page "
-                                 f"{at[-1] + 1}) to {nxt[0] + new} (PDF page {nxt[0] + 1}) in a "
-                                 f"way that doesn't say which pages are which")
+                                 f"{prev.pages[-1] + 1}) to {nxt.pages[0] + new} (PDF page "
+                                 f"{nxt.pages[0] + 1}) in a way that doesn't say which pages are which")
         out += [out[-1]] * gap
-        out += [new + i for i in range(nxt[0], nxt[-1] + 1)]
-    last = runs[-1][0]
+        out += [new + i for i in range(nxt.pages[0], nxt.pages[-1] + 1)]
+    last = runs[-1].offset
     out += [last + i for i in range(len(out), len(pages))]
     return PageMap([str(n) for n in out], None, tuple(notes))
 
