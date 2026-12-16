@@ -178,6 +178,7 @@ class _Item:
     package_id: str
     year: int
     raw: RawUnit | None = None   # None: read the kept raw files
+    seq: int = 0                 # its number when handed to a fetch thread (from 1)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -261,6 +262,12 @@ class _Run:
         self.outage_waited = 0.0                 # of which seconds with only content down
         self.held: list[tuple[UnitRef, str]] = []  # failures not yet charged to their units
         self.good: dict[str, deque[UnitRef]] = {}  # per source: units fetched lately, latest first
+        # downloads run in parallel, so results arrive from fetches handed out earlier: numbered
+        # as handed out, a fetch handed out by `outage_mark` began before the latest outage, and
+        # one handed out by `held_mark` before the first failure now held
+        self.handed = 0
+        self.outage_mark = 0
+        self.held_mark = 0
         self.thread: threading.Thread | None = None
         self.download_workers = cfg.int("download_workers")
         self.fetch_threads: list[threading.Thread] = []
@@ -350,13 +357,18 @@ class _Run:
     # after an outage wait, the waits grow until real work answers, and a held unit whose own
     # cheap probe answers is never excused by it. Waiting while only content fails ends after
     # OUTAGE_GIVE_UP seconds (then the held set is charged); waiting while the listing fails
-    # too (offline) never charges anything.
-    def _answered(self, ref: UnitRef | None = None) -> None:
+    # too (offline) never charges anything. With parallel downloads, only a download handed
+    # out after the first held failure shows govinfo answered after it (`fresh`), and a
+    # download handed out before the latest outage that failed as if govinfo were down failed
+    # in the outage: dropped uncharged, as the outage's own failures are.
+    def _answered(self, ref: UnitRef | None = None, *, fresh: bool = True) -> None:
         if ref is not None:
             good = self.good.setdefault(ref.source, deque(maxlen=PROBE_UNITS))
             if ref in good:
                 good.remove(ref)
             good.appendleft(ref)
+        if not fresh:
+            return  # began before the held failures: shows nothing about them
         self.outage_waits = 0
         self.outage_waited = 0.0
         held, self.held = self.held, []
@@ -496,6 +508,7 @@ class _Run:
             held = self._charge(charge, held)
             if state == "up":
                 break  # over: the rest are tried again, uncharged
+        self.outage_mark = self.handed  # fetches in flight now failing failed in the outage
         return False
 
     def _outage_wait(self, seconds: float) -> None:
@@ -626,7 +639,8 @@ class _Run:
                     # (none handed out while a failure is being settled: that runs here)
                     while todo and busy < self.download_workers and not self._halted():
                         source, unit_id, package_id, y = todo.popleft()
-                        fetchers.jobs.put(_Item(source, unit_id, package_id, y))
+                        self.handed += 1
+                        fetchers.jobs.put(_Item(source, unit_id, package_id, y, seq=self.handed))
                         busy += 1
                     if self._halted():
                         self._keep_finished(fetchers)
@@ -655,6 +669,10 @@ class _Run:
             if error is None and not self._record(item, raw, None):
                 return
 
+    def _fresh(self, item: _Item) -> bool:
+        """May this fetch's answer charge the held failures: was it handed out after the first?"""
+        return not self.held or item.seq > self.held_mark
+
     def _record(self, item: _Item, raw: RawUnit | None, exc: BaseException | None) -> bool:
         """Record one fetch (on the download thread): a failure held or charged, a download
         stored (or queued). False if the run stops."""
@@ -665,14 +683,18 @@ class _Run:
             if isinstance(exc, Stopped) or self._halted():
                 return False  # still "listed": downloaded next run
             if _unreachable(exc):
+                if item.seq <= self.outage_mark:
+                    return True  # in flight in the outage: still "listed", tried again
+                if not self.held:
+                    self.held_mark = self.handed
                 self.held.append((item.ref, _message(exc)))
                 if len(self.held) >= OUTAGE_AFTER:
                     self._settle(source, _message(exc))
             else:
-                self._answered()
+                self._answered(fresh=self._fresh(item))
                 self.progress.mark_failure(source, unit_id, _message(exc))
             return True
-        self._answered(item.ref)
+        self._answered(item.ref, fresh=self._fresh(item))
         raw = RawUnit(item.ref, raw.summary, raw.html)
         if self.keep_raw:
             _write_raw(self.home, raw)  # disk errors are fatal, not the unit's fault

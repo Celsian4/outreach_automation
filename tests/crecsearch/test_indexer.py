@@ -923,3 +923,135 @@ def test_rate_limit_respected_across_download_workers(tmp_path, full, monkeypatc
     stamps.sort()
     assert all(stamps[i + 4] - stamps[i] >= 0.1 - 0.005 for i in range(len(stamps) - 4))
     assert snapshot(home) == full[1]
+
+
+# ---- parallel downloads and govinfo outages ------------------------------------------------
+class _Down:
+    """A transport failing every call with a network error while `down` is set, except calls
+    made on a thread marked exempt."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.down = threading.Event()
+        self.exempt = threading.local()
+        self.started = False
+
+    def start(self) -> None:
+        """Go down, the first time only."""
+        if not self.started:
+            self.started = True
+            self.down.set()
+
+    def __call__(self, url, params, headers=None):
+        if self.down.is_set() and not getattr(self.exempt, "on", False):
+            raise ConnectionError("network is down")
+        return self.inner(url, params, headers)
+
+
+def _end_outage_at_first_wait(monkeypatch, t: _Down, before=lambda: None):
+    monkeypatch.setattr(indexer, "OUTAGE_WAITS", (0.001,))
+    real = indexer._Run._outage_wait
+
+    def wait(self, seconds):
+        before()
+        t.down.clear()
+        return real(self, seconds)
+    monkeypatch.setattr(indexer._Run, "_outage_wait", wait)
+
+
+def test_outage_with_units_in_flight_charges_no_unit(tmp_path, monkeypatch):
+    # with 4 workers, the 5th held failure settles while 3 more units are in flight; they fail
+    # during the outage but are recorded after it: govinfo's failures, not theirs
+    monkeypatch.setattr(corpus, "GRANULES", 4)  # 12 units in 2021
+    home = tmp_path / "h"
+    configure(home, download_workers=4)
+    t = _Down(corpus.transport())
+    lock = threading.Lock()
+    failed = [0]
+    real_fetch = indexer._Run._fetch
+
+    def fetch(self, item):
+        t.start()  # from the first download on
+        try:
+            return real_fetch(self, item)
+        except Exception:
+            with lock:
+                failed[0] += 1
+            raise
+    monkeypatch.setattr(indexer._Run, "_fetch", fetch)
+
+    def in_flight_failed():  # the 5 held and the 3 in flight have all failed
+        deadline = time.monotonic() + 5
+        while failed[0] < 8 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)  # (their results handed over)
+    _end_outage_at_first_wait(monkeypatch, t, in_flight_failed)
+    stop, timer = _guard()
+    status = build(home, client=corpus.client(t), stop=stop)
+    timer.cancel()
+    assert failed[0] >= 8
+    assert status.state == "done"
+    assert stages(home) == {"indexed": len(corpus.all_units())}
+    assert _max_attempts(home) == 0
+
+
+def test_an_old_long_download_finishing_after_failures_does_not_charge_them(tmp_path, monkeypatch):
+    # X was handed out before govinfo went down; three units fail, then X's transfer (begun
+    # before) finishes: no proof govinfo answers after they failed. More failures make it an
+    # outage, which charges nobody.
+    home = tmp_path / "h"
+    configure(home, download_workers=2)
+    year_2021 = [u for _, u in _units_in_order() if "2021" in u]
+    x = year_2021[0]
+    t = _Down(corpus.transport())
+    x_go, x_recorded = threading.Event(), threading.Event()
+    real_fetch, real_record = indexer._Run._fetch, indexer._Run._record
+
+    def fetch(self, item):
+        t.start()
+        if item.unit_id == x and not x_recorded.is_set():
+            assert x_go.wait(10)
+            t.exempt.on = True  # its transfer began before the outage
+            try:
+                return real_fetch(self, item)
+            finally:
+                t.exempt.on = False
+        if x_go.is_set() and not x_recorded.is_set():
+            assert x_recorded.wait(10)  # fail after X is recorded
+        return real_fetch(self, item)
+
+    def record(self, item, raw, exc):
+        out = real_record(self, item, raw, exc)
+        if item.unit_id == x and exc is None:
+            x_recorded.set()
+        elif len(self.held) >= 3:
+            x_go.set()
+        return out
+    monkeypatch.setattr(indexer._Run, "_fetch", fetch)
+    monkeypatch.setattr(indexer._Run, "_record", record)
+    _end_outage_at_first_wait(monkeypatch, t)
+    stop, timer = _guard()
+    status = build(home, client=corpus.client(t), stop=stop)
+    timer.cancel()
+    assert x_recorded.is_set()
+    assert status.state == "done"
+    assert stages(home) == {"indexed": N_UNITS}
+    assert _max_attempts(home) == 0
+
+
+@pytest.mark.parametrize("workers", [2, 4])
+def test_one_unit_failing_for_good_is_failed_with_parallel_workers(tmp_path, monkeypatch, workers):
+    waits = _record_waits(monkeypatch)
+    home = tmp_path / "h"
+    configure(home, download_workers=workers)
+    bad = "FAKEA-2021-01-g1"  # the first unit of the first year: others are in flight with it
+    t = corpus.transport()
+    t.routes[f"/content/{bad}.htm"] = Response(503, {}, b"")
+    stop, timer = _guard()
+    status = build(home, transport=t, stop=stop)
+    timer.cancel()
+    assert status.state == "incomplete"
+    assert set(_failed(home)) == {bad} and _failed(home)[bad][0] == 3
+    assert stages(home) == {"indexed": N_UNITS - 1, "failed": 1}
+    assert waits == [] and not _logged(home, "govinfo unreachable")
+    assert _max_attempts(home) == 3
