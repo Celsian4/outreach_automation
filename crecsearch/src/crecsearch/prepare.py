@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import signal
 import sqlite3
 from concurrent.futures import Future, ProcessPoolExecutor
 from pathlib import Path
@@ -32,7 +33,10 @@ AHEAD = 4  # units in flight per process
 
 
 def worker_init() -> None:
-    """In a worker: log to the run's log file, as the main process does (cli._log_to)."""
+    """In a worker: ignore Ctrl-C (it reaches the whole process group; the main process pauses
+    the run and shuts the workers down), and log to the run's log file, as the main process
+    does (cli._log_to)."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     path = os.environ.get("CRECSEARCH_LOG")
     if not path:
         return
