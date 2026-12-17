@@ -40,7 +40,8 @@ RAW_DIR = "raw"
 PARITY_MIN = 0.99    # lowest cosine any re-embedded passage may have to its stored vector
 PARITY_MEAN = 0.995  # and the mean
 # Settings the notebook changes for the GPU; the Mac's values go back with the index.
-GPU_SETTINGS = ("embed_batch", "embed_clear_every", "embed_dtype")
+GPU_SETTINGS = ("embed_batch", "embed_clear_every", "embed_dtype", "prepare_processes")
+MAX_PREPARE = 8  # processes preparing units ahead of the GPU (cores less two, at most this)
 # embed_batch by GPU (passages per model call; config allows 1-256). embed_clear_every 256:
 # one model call per indexer group (EMBED_GROUP), since CUDA doesn't keep memory as MPS does.
 GPU_BATCH = {"A100": 128, "H100": 128, "L4": 64, "T4": 32}
@@ -205,10 +206,14 @@ def restore(folder: Path, home: Path, log=print) -> str:
 
 
 # ---- settings ----------------------------------------------------------------------------------
-def gpu_settings(gpu_name: str) -> dict[str, str]:
-    """`crecsearch config set` values for a GPU (named as torch.cuda.get_device_name gives it)."""
+def gpu_settings(gpu_name: str, cpus: int | None = None) -> dict[str, str]:
+    """`crecsearch config set` values for a GPU (named as torch.cuda.get_device_name gives it)
+    on a machine with `cpus` cores (default: this one's): the units are read and split in
+    cores-less-two processes (at most MAX_PREPARE) while the GPU embeds."""
     batch = next((b for key, b in GPU_BATCH.items() if key in gpu_name.upper()), DEFAULT_BATCH)
-    return {"embed_batch": str(batch), "embed_clear_every": str(CLEAR_EVERY), "embed_dtype": "auto"}
+    cpus = cpus if cpus is not None else (os.cpu_count() or 2)
+    return {"embed_batch": str(batch), "embed_clear_every": str(CLEAR_EVERY), "embed_dtype": "auto",
+            "prepare_processes": str(max(1, min(MAX_PREPARE, cpus - 2)))}
 
 
 def read_settings(path: Path) -> dict[str, str]:
@@ -235,11 +240,13 @@ def cli_args(command: str, home: Path, *extra: str) -> list[str]:
     raise ValueError(f"unknown command {command!r}")
 
 
-def chunk_command(python: str, home: Path, seconds: int, grace: int = 900) -> list[str]:
+def chunk_command(python: str, home: Path, seconds: int, grace: int = 900,
+                  progress: str = "lines") -> list[str]:
     """One embedding chunk: `timeout` sends SIGINT after `seconds` (the indexer then finishes
-    its group, saves and exits 0 "Paused"); KILL `grace` seconds later only if it hangs."""
+    its group, saves and exits 0 "Paused"); KILL `grace` seconds later only if it hangs.
+    `progress` bar (a terminal: warnings go to the index's log file) or lines (a notebook)."""
     return ["timeout", "-s", "INT", "-k", str(grace), "--preserve-status", str(int(seconds)),
-            python, "-m", "crecsearch", *cli_args("index", home)]
+            python, "-m", "crecsearch", *cli_args("index", home), "--progress", progress]
 
 
 def search_requirements(pyproject: Path) -> tuple[list[str], list[str]]:

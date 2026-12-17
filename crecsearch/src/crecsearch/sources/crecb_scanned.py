@@ -148,6 +148,13 @@ class ScannedSource:
         self._packages: OrderedDict[str, dict] = OrderedDict()
         self._lock = threading.Lock()
 
+    def __getstate__(self) -> dict:
+        # (to a worker preparing units, crecsearch.prepare: no lock or package cache travels)
+        return {"today": self.today}
+
+    def __setstate__(self, state: dict) -> None:
+        self.__init__(today=state["today"])
+
     # ---- listing and fetching (network, through GovInfo) ----------------------------------
     def _dated(self, client: "GovInfo", first: date,
                last: date) -> Iterator[tuple[str, list[tuple[str, date]]]]:

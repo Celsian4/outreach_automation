@@ -67,7 +67,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
-from crecsearch import pdfpool
+from crecsearch import pdfpool, prepare
 from crecsearch.adaptive import Concurrency
 from crecsearch.config import Config
 from crecsearch.embed import quantize
@@ -306,6 +306,11 @@ class _Run:
         self.fetch_threads: list[threading.Thread] = []
         # scanned PDFs' text read in processes (made at the first PDF; closed when the run ends)
         self.pdf_processes = cfg.int("pdf_processes")
+        # saved units prepared (read, parsed, split) in spawned processes ahead of the GPU
+        n = cfg.int("prepare_processes")
+        self.preparer = (prepare.Preparer(n, home, prepare.settings_of(cfg))
+                         if n > 0 and only != "download" else None)
+        self.inflight: deque = deque()  # (item, Future or None) handed to the preparer
         self.pdf_pool: pdfpool.PdfPool | None = None
         self._new_pass()
         self.last_status = clock()
@@ -825,10 +830,9 @@ class _Run:
             texts = 0
             want = min(EMBED_GROUP, max(1, self.batch_passages - batch_n))
             while texts < want and self.embed_error is None:
-                item = self._next(buffer)
-                if item is None:
+                took, prepared = self._take(buffer, fails)
+                if not took:
                     break
-                prepared = self._prepare(item, buffer, fails)
                 if prepared is not None:
                     group.append(prepared)
                     texts += len(prepared.texts)
@@ -843,7 +847,7 @@ class _Run:
                 self._commit(batch, batch_n)
                 batch, batch_n, batch_t = [], 0, None
                 self._status()
-            if not group and not buffer:
+            if not group and not buffer and not self.inflight:
                 if downloads_over:
                     break
                 self.ready.wait(WAIT)
@@ -876,6 +880,48 @@ class _Run:
             self.queued.discard(item.key)
         else:
             buffer.append(item)  # another attempt later in this run
+
+    def _take(self, buffer: deque, fails: list) -> tuple[bool, _Prepared | None]:
+        """The next unit, prepared: (False, None) when none is waiting; (True, None) when one
+        was taken but failed or needs nothing. With a preparer, keeps its window of saved units
+        in flight in its processes and takes them in order (a unit handed over in memory, or
+        one whose process broke, is prepared here)."""
+        if self.preparer is None:
+            item = self._next(buffer)
+            return (False, None) if item is None else (True, self._prepare(item, buffer, fails))
+        while len(self.inflight) < self.preparer.window:
+            item = self._next(buffer)
+            if item is None:
+                break
+            fut = None if item.raw is not None else self.preparer.submit(self.srcs[item.source], item.ref)
+            self.inflight.append((item, fut))
+        if not self.inflight:
+            return False, None
+        item, fut = self.inflight.popleft()
+        if fut is None:
+            return True, self._prepare(item, buffer, fails)
+        try:
+            result = fut.result()
+        except Exception:  # the process died or the pool broke: prepare it here
+            return True, self._prepare(item, buffer, fails)
+        if result[0] == "read":  # missing or damaged: download again
+            self._fail(item, ValueError(result[1]), buffer, back_to="listed")
+            return True, None
+        if result[0] == "parse":  # the unit's own data
+            self._embed_failed(item, ValueError(result[1]), buffer, fails, systematic=False)
+            return True, None
+        _, unit, debates, texts = result
+        if self.index.has_unit(unit.source, unit.unit_id):
+            self.progress.mark_indexed([item.key], passages=0)
+            self.claimed.discard(item.key)
+            self.queued.discard(item.key)
+            return True, None
+        return True, _Prepared(item, unit, debates, texts)
+
+    def _close_preparer(self) -> None:
+        if self.preparer is not None:
+            self.preparer.close()
+        self.inflight.clear()  # (still claimed only in this run's memory: taken again next run)
 
     def _prepare(self, item: _Item, buffer: deque, fails: list) -> _Prepared | None:
         raw = item.raw
@@ -1091,6 +1137,7 @@ class _Run:
         finally:
             # (first: fetch threads waiting on a PDF see the stop; no process outlives the run)
             self._close_pdf_pool()
+            self._close_preparer()
             if previous is not None:
                 signal.signal(signal.SIGINT, previous)
             if self.thread is None or not self.thread.is_alive():
