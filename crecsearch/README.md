@@ -173,7 +173,7 @@ You can't sync while an index run is going: pause it first.
 * **The website says "The Record index isn't on this server yet."** Run `crecsearch sync`.
 * **"This index was packed to be worked on elsewhere"**: the index was packed for Colab
   (section 9) and is locked until the Colab copy comes back with
-  `scripts/unpack_from_colab.sh`. If you gave up on the Colab copy, delete the `MOVED` file
+  `crecsearch/scripts/unpack_from_colab.sh`. If you gave up on the Colab copy, delete the `MOVED` file
   in `~/CRECSearch` to work on the Mac's copy again.
 
 ## 8. Search model (on the server)
@@ -258,7 +258,7 @@ worked on. Packing marks the Mac's index as moved (a `MOVED` file): `crecsearch 
 3. On the Mac, once Drive has the final files:
 
    ```
-   scripts/unpack_from_colab.sh "$HOME/Library/CloudStorage/GoogleDrive-<you>/My Drive/CRECSearch-colab"
+   crecsearch/scripts/unpack_from_colab.sh "$HOME/Library/CloudStorage/GoogleDrive-<you>/My Drive/CRECSearch-colab"
    ```
 
    It checks the SHA-256, moves `~/CRECSearch` aside to `~/CRECSearch.before-colab-<date>`

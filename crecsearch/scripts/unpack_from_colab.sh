@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bring the index embedded on Google Colab back to this Mac.
 #
-#   scripts/unpack_from_colab.sh [--home DIR] FOLDER
+#   crecsearch/scripts/unpack_from_colab.sh [--home DIR] FOLDER
 #
 # FOLDER holds CRECSearch-final.tar and CRECSearch-final.tar.sha256 (written by the notebook's
 # last step), and mac-settings.txt (written by crecsearch/scripts/pack_for_colab.sh): your Google Drive
