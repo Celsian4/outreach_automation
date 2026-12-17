@@ -52,27 +52,33 @@ class Stopped(Exception):
     """`should_stop` returned True during a wait (not a GovInfoError: nothing failed)."""
 
 
-def _httpx_transport(url: str, params: dict, headers: dict | None = None) -> Response:
+def _httpx_transport(url: str, params: dict, headers: dict | None = None, *,
+                    on_bytes: Callable[[int], None] | None = None) -> Response:
+    """One GET, streamed: `on_bytes(n)` is told of each chunk as it arrives (so a long download's
+    bytes count towards throughput while it runs, not only when it ends)."""
     import httpx
 
+    want = None
+    if (headers or {}).get("Range"):
+        # a ranged request: read at most the bytes asked for, even if the server ignores
+        # the Range header and answers 200 with the whole file
+        want = int(headers["Range"].rsplit("-", 1)[1]) + 1
     try:
-        if (headers or {}).get("Range"):
-            # a ranged request: read at most the bytes asked for, even if the server ignores
-            # the Range header and answers 200 with the whole file
-            want = int(headers["Range"].rsplit("-", 1)[1]) + 1
-            with httpx.stream("GET", url, params=params, headers=headers, timeout=60.0,
-                              follow_redirects=False) as r:
-                body = b""
-                for chunk in r.iter_bytes():
-                    body += chunk
-                    if len(body) >= want:
-                        break
-                return Response(r.status_code, dict(r.headers), body[:want])
         # redirects are followed by GovInfo itself, so the key never follows one off KEY_HOST
-        r = httpx.get(url, params=params, headers=headers, timeout=60.0, follow_redirects=False)
+        with httpx.stream("GET", url, params=params, headers=headers, timeout=60.0,
+                          follow_redirects=False) as r:
+            chunks, got = [], 0
+            for chunk in r.iter_bytes():
+                chunks.append(chunk)
+                got += len(chunk)
+                if on_bytes is not None:
+                    on_bytes(len(chunk))
+                if want is not None and got >= want:
+                    break
+            body = b"".join(chunks)
+            return Response(r.status_code, dict(r.headers), body if want is None else body[:want])
     except httpx.TransportError as e:
         raise ConnectionError(str(e)) from e
-    return Response(r.status_code, dict(r.headers), r.content)
 
 
 class GovInfo:
@@ -85,18 +91,49 @@ class GovInfo:
 
     One client is shared by the indexer's download workers: the rate-limit windows are read
     and a request recorded under a lock (waits are taken outside it), so the limits hold
-    across threads."""
+    across threads.
+
+    Traffic, for the indexer's adaptive download concurrency (all thread-safe): `traffic()`
+    is (bytes received, network errors) so far, bytes counted as they arrive with the default
+    transport (at the end of each answer with another); every slow-down reply (429, or 503
+    with Retry-After) is noted with the label the requesting thread last gave `label()`, and
+    `take_slowdowns()` hands those labels over once."""
 
     def __init__(self, key: str, *, transport: Transport | None = None, rate_share: float = 0.8,
                  clock=time.monotonic, sleep=time.sleep,
                  should_stop: Callable[[], bool] | None = None):
         self._key = key
-        self._transport = transport or _httpx_transport
+        self._transport = transport  # None: _httpx_transport, counting bytes as they arrive
         self._clock = clock
         self._sleep = sleep
         self.should_stop = should_stop
         self._windows = [(w, max(1, int(cap * rate_share)), deque()) for w, cap in LIMITS]
         self._lock = threading.Lock()  # guards _windows
+        self._traffic_lock = threading.Lock()  # guards the counters below
+        self._bytes = 0
+        self._errors = 0
+        self._slowdowns: list = []
+        self._local = threading.local()
+
+    # -- traffic --------------------------------------------------------
+    def traffic(self) -> tuple[int, int]:
+        """(bytes received, network errors) since this client was made."""
+        with self._traffic_lock:
+            return self._bytes, self._errors
+
+    def label(self, value) -> None:
+        """Label the calling thread's requests: a slow-down reply is noted with it."""
+        self._local.label = value
+
+    def take_slowdowns(self) -> list:
+        """The labels of the slow-down replies since the last call (None: an unlabelled thread)."""
+        with self._traffic_lock:
+            out, self._slowdowns = self._slowdowns, []
+        return out
+
+    def _count_bytes(self, n: int) -> None:
+        with self._traffic_lock:
+            self._bytes += n
 
     def _wait(self, seconds: float) -> None:
         stop = self.should_stop
@@ -140,7 +177,11 @@ class GovInfo:
         """One request, following redirects by hand (the key is dropped off KEY_HOST)."""
         params = dict(params or {})
         for _ in range(MAX_REDIRECTS + 1):
-            r = self._transport(url, params, self._headers(url, extra))
+            if self._transport is None:
+                r = _httpx_transport(url, params, self._headers(url, extra), on_bytes=self._count_bytes)
+            else:
+                r = self._transport(url, params, self._headers(url, extra))
+                self._count_bytes(len(r.body))
             location = next((v for k, v in r.headers.items() if k.lower() == "location"), None)
             if r.status not in _REDIRECTS or not location:
                 return r
@@ -155,6 +196,8 @@ class GovInfo:
                 r = self._request(url, params, extra)
             except (OSError, TimeoutError) as e:
                 last_status, retry_after, err = 0, None, str(e)
+                with self._traffic_lock:
+                    self._errors += 1
             else:
                 if 200 <= r.status < 300:
                     return r.body
@@ -162,6 +205,9 @@ class GovInfo:
                 if r.status not in (429, 503) and r.status < 500:
                     raise GovInfoError(f"{err} for {url}", r.status)
                 retry_after = _retry_after(r.headers)
+                if r.status == 429 or (r.status == 503 and _has_retry_after(r.headers)):
+                    with self._traffic_lock:  # govinfo asks us to slow down
+                        self._slowdowns.append(getattr(self._local, "label", None))
             if attempt == len(BACKOFF):
                 break
             self._wait(retry_after if retry_after is not None else BACKOFF[attempt])
@@ -214,6 +260,10 @@ class GovInfo:
         """The first `size` bytes of a content link (an HTTP Range request, reading no more
         than that): a small request down the same path as `content`, to probe it with."""
         return self._get(url, extra={"Range": f"bytes=0-{size - 1}"})[:size]
+
+
+def _has_retry_after(headers: dict) -> bool:
+    return any(k.lower() == "retry-after" for k in headers)
 
 
 def _retry_after(headers: dict) -> float | None:

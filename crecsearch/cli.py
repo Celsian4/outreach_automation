@@ -8,6 +8,7 @@ only built by `index` and `update`, so the other commands work without sentence_
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
 import shlex
@@ -215,12 +216,34 @@ def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, o
     """Run the indexer with the real client and embedder for the settings stored at `home`."""
     cfg = _config(home)
     key = _key(deps)
+    _show_download_changes()
     client = deps.make_client(key, cfg.int("rate_share_pct") / 100)
     embedder = deps.make_embedder(cfg) if only != "download" else None
     return indexer.run(home, client, embedder, sources=sources, start=start, end=end,
                        stop=threading.Event(), on_status=_print_status_line, only=only,
                        registry=deps.registry, relist_years=relist_years,
                        retry_failed=retry_failed, on_retry=_print_retry)
+
+
+def _show_download_changes() -> None:
+    """Print the indexer's changes of downloads at once (INFO, logger crecsearch.downloads)
+    on stderr, without turning on INFO for anything else."""
+    logger = logging.getLogger("crecsearch.downloads")
+    logger.setLevel(logging.INFO)
+    if not any(getattr(h, "_crecsearch", False) for h in logger.handlers):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
+        handler._crecsearch = True
+        logger.addHandler(handler)
+
+
+def _downloads_text(d: dict) -> str:
+    text = f"Downloads: {d.get('workers')} at once ({'adaptive' if d.get('adaptive') else 'fixed'})"
+    if d.get("ceiling") is not None:
+        text += f", ceiling {d['ceiling']:g} (govinfo asked to slow down)"
+    if d.get("mbps") is not None:
+        text += f"; {d['mbps']:.2f} MB/s over the last check"
+    return text
 
 
 def _print_retry(from_raw: int, again: int) -> None:
@@ -451,6 +474,8 @@ def cmd_status(args, deps: Deps, argv) -> int:
     print(f"Passages saved: {status.passages_done}; {status.passages_per_sec:.1f} passages/s "
           f"over the last 10 minutes")
     print(f"Units to go: {status.remaining}; estimated finish in {_duration(status.eta_seconds)}")
+    if status.downloads:
+        print(_downloads_text(status.downloads))
     if status.errors:
         print("Most recent failures:")
         for source, unit_id, message in status.errors[:10]:
@@ -576,6 +601,14 @@ def cmd_config(args, deps: Deps, argv) -> int:
         except ValueError as exc:
             raise CliError(str(exc)) from None
     print(f"{args.name} = {args.value}")
+    if args.name == "download_max" and (home / indexer.PROGRESS_NAME).is_file():
+        progress = Progress(home / indexer.PROGRESS_NAME)
+        try:
+            if progress.download_ceiling() is not None:
+                progress.clear_download_ceiling()
+                print("Cleared the ceiling set when govinfo asked to slow down.")
+        finally:
+            progress.close()
     if args.name in REBUILD_SETTINGS:
         print('This changes how the index is built; run "crecsearch index --rebuild" to apply it.')
     return 0

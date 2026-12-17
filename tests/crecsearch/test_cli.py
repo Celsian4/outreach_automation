@@ -559,3 +559,40 @@ def test_sync_marker_is_reused_only_for_the_same_host(env):
     marker.write_text("a@one:/d/incoming-1")
     assert env("sync", "a@one:/d") == 1
     assert env.commands[-1][-1] == "a@one:/d/incoming-1/"
+
+
+def test_status_shows_downloads_at_once_ceiling_and_rate(env, capsys):
+    env.home.mkdir()
+    p = Progress(env.home / "progress.db")
+    p.set_downloads({"workers": 3, "ceiling": 3.5, "mbps": 0.62, "adaptive": True})
+    p.close()
+    assert env("status") == 0
+    line = [x for x in capsys.readouterr().out.splitlines() if x.startswith("Downloads:")][0]
+    assert "3 at once" in line and "adaptive" in line and "ceiling 3.5" in line and "0.62 MB/s" in line
+
+
+def test_status_downloads_fixed_without_ceiling(env, capsys):
+    env.home.mkdir()
+    p = Progress(env.home / "progress.db")
+    p.set_downloads({"workers": 4, "ceiling": None, "mbps": None, "adaptive": False})
+    p.close()
+    assert env("status") == 0
+    line = [x for x in capsys.readouterr().out.splitlines() if x.startswith("Downloads:")][0]
+    assert "4 at once" in line and "fixed" in line and "ceiling" not in line
+
+
+def test_config_set_download_max_clears_the_slow_down_ceiling(env, capsys):
+    env.home.mkdir()
+    p = Progress(env.home / "progress.db")
+    p.set_download_ceiling(3.5)
+    p.close()
+    assert env("config", "set", "batch_seconds", "30") == 0
+    p = Progress(env.home / "progress.db")
+    assert p.download_ceiling() == 3.5  # other settings leave it
+    p.close()
+    capsys.readouterr()
+    assert env("config", "set", "download_max", "8") == 0
+    assert "ceiling" in capsys.readouterr().out
+    p = Progress(env.home / "progress.db")
+    assert p.download_ceiling() is None
+    p.close()

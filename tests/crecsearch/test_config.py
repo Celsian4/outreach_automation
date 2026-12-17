@@ -138,3 +138,36 @@ def test_download_workers_default_range_and_not_rebuild(cfg):
         cfg.set("download_workers", v)
         assert cfg.get("download_workers") == str(v)
     assert not Config.needs_rebuild("download_workers")
+
+
+ADAPTIVE = {"download_adaptive": ("1", (0, 1)), "download_min": ("2", (1, 16)),
+            "download_max": ("16", (1, 32)), "download_check_seconds": ("120", (10, 3600)),
+            "download_gain_pct": ("10", (0, 100)), "download_error_threshold": ("2", (0, 1000)),
+            "download_hold_checks": ("5", (1, 1000))}
+
+
+@pytest.mark.parametrize("name", list(ADAPTIVE))
+def test_adaptive_download_settings_defaults_ranges_and_not_rebuild(cfg, name):
+    default, (low, high) = ADAPTIVE[name]
+    assert DEFAULTS[name] == default and cfg.get(name) == default
+    assert not Config.needs_rebuild(name)
+    for bad in (low - 1, high + 1, "1.5", "x"):
+        with pytest.raises(ValueError):
+            cfg.set(name, bad)
+    for good in (low, high):
+        if name in ("download_min", "download_max"):
+            continue  # (checked against each other below)
+        cfg.set(name, good)
+        assert cfg.int(name) == good
+
+
+def test_download_min_may_not_exceed_download_max(cfg):
+    cfg.set("download_max", 32)
+    cfg.set("download_min", 16)
+    with pytest.raises(ValueError):
+        cfg.set("download_max", 8)
+    with pytest.raises(ValueError):
+        cfg.set("download_min", 17)
+    cfg.set("download_min", 1)
+    cfg.set("download_max", 1)
+    assert (cfg.int("download_min"), cfg.int("download_max")) == (1, 1)

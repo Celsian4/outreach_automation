@@ -13,6 +13,7 @@ speed), each failure in `errors` (for status). Safe to use from two threads and 
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -59,7 +60,8 @@ class Status:
     per unit (a listing failure names its date range in place of a unit). `state` is
     "running", "paused" (stopped on request; resume by running again), "done", or
     "incomplete" (finished, but a listing failed or units failed; `reasons` says which, and
-    the next run tries them again).
+    the next run tries them again). `downloads` is the download concurrency as last recorded
+    by a run ({"workers", "ceiling", "mbps", "adaptive"}), or None before any.
     """
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     passages_done: int = 0
@@ -69,6 +71,7 @@ class Status:
     errors: list[tuple[str, str, str]] = field(default_factory=list)
     state: str = "running"
     reasons: list[str] = field(default_factory=list)
+    downloads: dict | None = None
 
     @property
     def remaining(self) -> int:
@@ -332,6 +335,35 @@ class Progress:
             "INSERT INTO meta(name, value) VALUES ('run_started', ?) "
             "ON CONFLICT(name) DO UPDATE SET value=excluded.value", (repr(float(when)),)))
 
+    def _set_meta(self, name: str, value: str) -> None:
+        self._write(lambda c: c.execute(
+            "INSERT INTO meta(name, value) VALUES (?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET value=excluded.value", (name, value)))
+
+    def _meta(self, name: str) -> str | None:
+        with self._lock:
+            row = self.conn.execute("SELECT value FROM meta WHERE name=?", (name,)).fetchone()
+        return row[0] if row else None
+
+    # ---- download concurrency (see indexer and adaptive) ----------------------------------
+    def set_downloads(self, state: dict) -> None:
+        """Record the downloads at once, slow-down ceiling and recent MB/s, for status."""
+        self._set_meta("downloads", json.dumps(state))
+
+    def download_ceiling(self) -> float | None:
+        """The slow-down ceiling a run set (kept across runs), or None."""
+        value = self._meta("download_ceiling")
+        try:
+            return float(value) if value is not None else None
+        except ValueError:
+            return None
+
+    def set_download_ceiling(self, ceiling: float) -> None:
+        self._set_meta("download_ceiling", repr(float(ceiling)))
+
+    def clear_download_ceiling(self) -> None:
+        self._write(lambda c: c.execute("DELETE FROM meta WHERE name='download_ceiling'"))
+
     # ---- reading ---------------------------------------------------------------------
     def counts(self) -> dict[str, dict[str, int]]:
         """Units at each stage, keyed "SOURCE 1990s" (sources A-Z, newest decade first)."""
@@ -368,7 +400,12 @@ class Progress:
                 if len(errors) == _ERRORS_SHOWN:
                     break
         elapsed = now - since
+        try:
+            downloads = json.loads(self._meta("downloads") or "null")
+        except ValueError:
+            downloads = None
         return Status(counts=self.counts(), passages_done=done,
                       passages_per_sec=passages / elapsed if elapsed > 0 else 0.0,
                       units_per_sec=units / elapsed if elapsed > 0 else 0.0,
-                      started=started, errors=errors, state=state, reasons=list(reasons))
+                      started=started, errors=errors, state=state, reasons=list(reasons),
+                      downloads=downloads if isinstance(downloads, dict) else None)

@@ -973,7 +973,7 @@ class Concurrency:
 @pytest.mark.parametrize("workers", [1, 3])
 def test_download_workers_overlap_downloads(tmp_path, full, workers):
     home = tmp_path / "h"
-    configure(home, download_workers=workers)
+    configure(home, download_workers=workers, download_adaptive=0)  # (adaptive: see below)
     t = Concurrency(corpus.transport())
     status = build(home, transport=t)
     assert status.state == "done"
@@ -1180,3 +1180,209 @@ def test_one_unit_failing_for_good_is_failed_with_parallel_workers(tmp_path, mon
     assert stages(home) == {"indexed": N_UNITS - 1, "failed": 1}
     assert waits == [] and not _logged(home, "govinfo unreachable")
     assert _max_attempts(home) == 3
+
+
+# ---- adaptive download concurrency ---------------------------------------------------------
+class Scaled:
+    """A clock running `factor` times faster than real time once released (frozen before)."""
+
+    def __init__(self, factor: float, released: bool = True):
+        self.factor = factor
+        self.t0 = time.monotonic()
+        self.frozen_at = 1000.0
+        self.released = threading.Event()
+        if released:
+            self.released.set()
+
+    def release(self) -> None:
+        self.t0 = time.monotonic()
+        self.released.set()
+
+    def __call__(self) -> float:
+        if not self.released.is_set():
+            return self.frozen_at
+        return self.frozen_at + (time.monotonic() - self.t0) * self.factor
+
+
+class Link:
+    """Content requests share `slots` connections' worth of bandwidth: each takes `latency`
+    seconds once it has a slot and waits for one otherwise, so throughput grows with the
+    downloads in flight up to `slots` and is flat past it (the knee). Bodies are padded to
+    `size` bytes (download-only runs: nothing parses them). Counts content requests in flight."""
+
+    def __init__(self, inner, *, slots: int = 100, latency: float = 0.05, size: int = 20_000,
+                 answer=None):
+        self.inner, self.latency, self.size, self.answer = inner, latency, size, answer
+        self.slots = threading.Semaphore(slots)
+        self.lock = threading.Lock()
+        self.active = self.peak = self.content = 0
+
+    def __call__(self, url, params, headers=None):
+        if "/content/" not in url:
+            return self.inner(url, params, headers)
+        with self.lock:
+            self.active += 1
+            self.content += 1
+            self.peak = max(self.peak, self.active)
+            n = self.content
+        try:
+            if self.answer is not None:
+                special = self.answer(n, url)
+                if special is not None:
+                    return special
+            with self.slots:
+                time.sleep(self.latency)
+            r = self.inner(url, params, headers)
+            return Response(r.status, r.headers, r.body.ljust(self.size))
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+def _record_counts(monkeypatch) -> list[tuple[int, str]]:
+    """Every change of the download count: (new count, reason)."""
+    from crecsearch import adaptive
+    seen = []
+    real = adaptive.Concurrency._change
+
+    def change(self, new, reason):
+        seen.append((new, reason))
+        return real(self, new, reason)
+    monkeypatch.setattr(adaptive.Concurrency, "_change", change)
+    return seen
+
+
+def _meta(home: Path, name: str):
+    conn = sqlite3.connect(home / "progress.db")
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE name=?", (name,)).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def test_adaptive_downloads_ramp_up_to_the_links_knee(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "GRANULES", 100)  # FAKEB: 100 units a year
+    counts = _record_counts(monkeypatch)
+    home = tmp_path / "h"
+    configure(home, download_workers=2, download_min=1, download_check_seconds=10,
+              download_hold_checks=100, download_gain_pct=20)
+    t = Link(corpus.transport(), slots=4, latency=0.1)
+    stop, timer = _guard(60)
+    status = build(home, client=corpus.client(t), only="download", sources=["FAKEB"],
+                   clock=Scaled(20), stop=stop)  # a check every 0.5 s
+    timer.cancel()
+    assert status.state == "done" and stages(home) == {"downloaded": 200}
+    grown = [n for n, _ in counts]
+    assert grown and max(grown) >= 4      # 2 -> 3 -> 4 while each step paid
+    assert max(grown) <= 5                # the link's knee is 4: one probe past it at most
+    assert t.peak <= max(grown)
+    downloads = indexer.Progress(home / "progress.db").status().downloads
+    assert downloads["workers"] in (3, 4, 5) and downloads["mbps"] > 0
+    assert downloads["adaptive"] is True and downloads["ceiling"] is None
+
+
+def test_adaptive_off_downloads_with_fixed_workers(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "GRANULES", 30)
+    counts = _record_counts(monkeypatch)
+    home = tmp_path / "h"
+    configure(home, download_workers=3, download_adaptive=0, download_check_seconds=10)
+
+    def slow_down_once(n, url):
+        return Response(429, {"Retry-After": "0"}, b"") if n == 1 else None
+    t = Link(corpus.transport(), latency=0.02, answer=slow_down_once)
+    status = build(home, client=corpus.client(t), only="download", sources=["FAKEB"],
+                   clock=Scaled(100))
+    assert status.state == "done"
+    assert counts == [] and t.peak == 3
+    assert _meta(home, "download_ceiling") is None
+    downloads = indexer.Progress(home / "progress.db").status().downloads
+    assert downloads["workers"] == 3 and downloads["adaptive"] is False
+
+
+def test_a_slow_down_reply_at_n_sets_a_ceiling_the_count_never_reaches_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "GRANULES", 40)
+    counts = _record_counts(monkeypatch)
+    home = tmp_path / "h"
+    configure(home, download_workers=4, download_min=1, download_check_seconds=10,
+              download_hold_checks=1)
+    clock = Scaled(40, released=False)  # no check before govinfo's reply: the count is 4
+
+    def slow_down_first(n, url):
+        if n == 1:
+            clock.release()
+            return Response(429, {"Retry-After": "0"}, b"")
+        return None
+    t = Link(corpus.transport(), latency=0.02, answer=slow_down_first)  # more would pay
+    status = build(home, client=corpus.client(t), only="download", sources=["FAKEB"], clock=clock)
+    assert status.state == "done" and _max_attempts(home) == 0
+    cut = [i for i, (n, why) in enumerate(counts) if "slow down" in why]
+    assert cut and counts[cut[0]][0] == 3
+    assert all(n <= 3 for n, _ in counts[cut[0]:])
+    assert float(_meta(home, "download_ceiling")) == 3.5
+    # a resumed run remembers it: starts at 3 at most and never reaches 4
+    counts.clear()
+    monkeypatch.setattr(corpus, "GRANULES", 80)  # more units to download
+    t = Link(corpus.transport(), latency=0.02)
+    with sqlite3.connect(home / "progress.db") as conn:
+        conn.execute("DELETE FROM listings")  # list again, finding the new units
+    status = build(home, client=corpus.client(t), only="download", sources=["FAKEB"],
+                   clock=Scaled(40))
+    assert status.state == "done"
+    assert t.peak <= 3 and all(n <= 3 for n, _ in counts)
+    assert indexer.Progress(home / "progress.db").status().downloads["ceiling"] == 3.5
+
+
+def test_halves_downloads_on_network_errors_without_charging_units(tmp_path, monkeypatch):
+    monkeypatch.setattr(corpus, "GRANULES", 30)
+    counts = _record_counts(monkeypatch)
+    home = tmp_path / "h"
+    configure(home, download_workers=8, download_min=2, download_check_seconds=10)
+    clock = Scaled(1000, released=False)
+
+    def flaky(n, url):
+        if n <= 3:
+            raise ConnectionError("timed out")
+        if n == 4:
+            clock.release()
+        return None
+    t = Link(corpus.transport(), latency=0.02, answer=flaky)
+    status = build(home, client=corpus.client(t), only="download", sources=["FAKEB"], clock=clock)
+    assert status.state == "done" and _max_attempts(home) == 0
+    assert counts and counts[0][0] == 4 and "network errors" in counts[0][1]
+
+
+def test_pause_during_a_concurrency_change_is_prompt_and_resumable(tmp_path, full, monkeypatch):
+    # govinfo asks to slow down while 4 long downloads are in flight: the count drops to 3, so
+    # nothing is handed out until one ends; a pause then does not wait for them
+    from crecsearch import adaptive
+    home = tmp_path / "h"
+    configure(home, download_workers=4)
+    real = adaptive.Concurrency._change
+    paused = []
+
+    def change(self, new, reason):
+        real(self, new, reason)
+        (home / "PAUSE").write_text("")
+        paused.append(time.monotonic())
+    monkeypatch.setattr(adaptive.Concurrency, "_change", change)
+    release = threading.Event()
+
+    def answer(n, url):
+        if n == 1:
+            return Response(429, {"Retry-After": "0"}, b"")
+        release.wait(20)  # a long download
+        return None
+    inner = corpus.transport()
+    t = Link(inner, latency=0.0, answer=answer)
+    t.size = 0
+    try:
+        status = build(home, transport=t)
+        ended = time.monotonic()
+    finally:
+        release.set()
+    assert status.state == "paused" and paused and ended - paused[0] < 2
+    assert _max_attempts(home) == 0 and not list(home.rglob("*.tmp"))
+    status = build(home)
+    assert status.state == "done" and stages(home) == {"indexed": N_UNITS}
+    assert snapshot(home) == full[1]

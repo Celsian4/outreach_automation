@@ -265,3 +265,110 @@ def test_rate_limit_holds_across_threads(monkeypatch):
     assert len(stamps) == 16
     stamps.sort()
     assert all(stamps[i + 4] - stamps[i] >= 0.3 - 0.01 for i in range(len(stamps) - 4)), stamps
+
+
+# ---- traffic, for adaptive download concurrency ------------------------------------------------
+def test_traffic_counts_bytes_received_and_network_errors():
+    calls = [0]
+
+    def t(url, params, headers=None):
+        calls[0] += 1
+        if calls[0] in (1, 2):
+            raise ConnectionError("reset")
+        if calls[0] == 3:
+            return Response(500, {}, b"oops")
+        return Response(200, {}, b"0123456789")
+    g = GovInfo("k", transport=t, sleep=lambda s: None)
+    assert g.traffic() == (0, 0)
+    assert g.content("https://api.govinfo.gov/content/x.htm") == b"0123456789"
+    # every answer's bytes count (the 500's too); network errors (status 0) are counted apart
+    assert g.traffic() == (14, 2)
+
+
+def test_traffic_counter_is_thread_safe():
+    import threading
+    g = GovInfo("k", transport=lambda url, params, headers=None: Response(200, {}, b"x" * 7),
+                rate_share=1.0)
+    g._windows = [(1.0, 10 ** 9, g._windows[0][2])]  # no rate-limit waits in this test
+
+    def work():
+        for _ in range(200):
+            g.content("https://api.govinfo.gov/content/x.htm")
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert g.traffic() == (8 * 200 * 7, 0)
+
+
+@pytest.mark.parametrize("reply, slow", [
+    (Response(429, {}, b""), True),
+    (Response(429, {"Retry-After": "2"}, b""), True),
+    (Response(503, {"Retry-After": "2"}, b""), True),
+    (Response(503, {}, b""), False),
+    (Response(500, {"Retry-After": "2"}, b""), False),
+    (Response(502, {}, b""), False),
+])
+def test_slow_down_replies_are_reported_with_the_requesting_threads_label(reply, slow):
+    t = FakeTransport({"/packages/X/summary": [reply, ok({"a": 1})]})
+    g = GovInfo("k", transport=t, sleep=lambda s: None)
+    g.label(5)
+    assert g.summary("X") == {"a": 1}
+    assert g.take_slowdowns() == ([5] if slow else [])
+    assert g.take_slowdowns() == []  # taken once
+
+
+def test_slow_down_label_is_per_thread():
+    import threading
+    t = FakeTransport({"/packages/X/summary": [Response(429, {}, b""), ok({}),
+                                               Response(429, {}, b""), ok({})]})
+    g = GovInfo("k", transport=t, sleep=lambda s: None)
+    g.label(7)
+    other = threading.Thread(target=lambda: g.summary("X"))  # no label on that thread
+    other.start()
+    other.join()
+    g.summary("X")
+    assert sorted(g.take_slowdowns(), key=str) == [7, None]
+
+
+def test_httpx_transport_counts_bytes_as_they_arrive(monkeypatch):
+    import httpx
+
+    from crecsearch import govinfo
+    seen = []
+
+    class Streamed:
+        status_code = 200
+        headers = {"content-type": "text/html"}
+
+        def iter_bytes(self):
+            for chunk in (b"abc", b"defg", b"h"):
+                seen.append(("chunk", len(chunk)))
+                yield chunk
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(httpx, "stream", lambda *a, **k: Streamed())
+    counted = []
+    r = govinfo._httpx_transport("https://api.govinfo.gov/content/x.htm", {}, {},
+                                 on_bytes=lambda n: (counted.append(n), seen.append(("count", n))))
+    assert r.body == b"abcdefgh" and r.status == 200
+    assert counted == [3, 4, 1]
+    assert seen == [("chunk", 3), ("count", 3), ("chunk", 4), ("count", 4), ("chunk", 1), ("count", 1)]
+
+
+def test_default_transport_bytes_reach_the_traffic_counter(monkeypatch):
+    from crecsearch import govinfo
+
+    def fake(url, params, headers=None, *, on_bytes=None):
+        on_bytes(5)
+        on_bytes(6)
+        return Response(200, {}, b"x" * 11)
+    monkeypatch.setattr(govinfo, "_httpx_transport", fake)
+    g = GovInfo("k")
+    g.content("https://api.govinfo.gov/content/x.htm")
+    assert g.traffic() == (11, 0)  # counted as they arrived, not twice

@@ -1,13 +1,19 @@
 """Resumable staged indexer: list, download, then parse, split, embed and store, newest year first.
 
 Two loops: a download thread (lists each source's units a year at a time, then fetches them,
-`download_workers` at once on fetch threads that only make requests, and records each one
+several at once on fetch threads that only make requests, and records each one
 itself: the raw summary and body stored gzipped under `home/raw/<source>/<package>/` when
 `keep_raw`, or handed over in a bounded in-memory queue otherwise) and the embed loop in the
 calling thread (the only code that touches the Index). Only those two threads write progress.db
 (serialised by its lock); fetch threads write nothing, so a stop never leaves a unit half
 recorded: a fetch not yet recorded leaves its unit "listed", downloaded again next run. Either
 loop can run alone (`only="download"` / `only="embed"`).
+
+Downloads at once: `download_workers` with `download_adaptive` 0; with it on (the default)
+the count starts there and adapts to govinfo's throughput between hand-outs (see adaptive:
+one more while it pays, half on network errors, and a ceiling below the count at which govinfo
+asked to slow down, kept in progress.db until `download_max` is set again). A change never
+cancels a download in flight.
 
 Saved progress: every `batch_passages` passages or `batch_seconds` seconds the embed loop
 flushes vector shards and only then marks the batch's units indexed in `progress.db`. A kill
@@ -59,6 +65,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
+from crecsearch.adaptive import Concurrency
 from crecsearch.config import Config
 from crecsearch.embed import quantize
 from crecsearch.govinfo import GovInfoError, Stopped
@@ -179,6 +186,7 @@ class _Item:
     year: int
     raw: RawUnit | None = None   # None: read the kept raw files
     seq: int = 0                 # its number when handed to a fetch thread (from 1)
+    conc: int = 0                # the downloads at once allowed when it was handed out
 
     @property
     def key(self) -> tuple[str, str]:
@@ -201,10 +209,19 @@ class _Fetchers:
         self.jobs: queue.Queue = queue.Queue()
         self.results: queue.Queue = queue.Queue()
         self.closed = threading.Event()
-        self.threads = [threading.Thread(target=self._work, name=f"{FETCH_NAME}-{i}", daemon=True)
-                        for i in range(n)]
-        for t in self.threads:
+        self.threads: list[threading.Thread] = []
+        self.ensure(n)
+
+    def ensure(self, n: int) -> list[threading.Thread]:
+        """Have at least `n` threads (more downloads at once allowed); returns those started.
+        Threads are never ended early: with fewer allowed, fewer are handed out and the rest
+        wait idle."""
+        new = [threading.Thread(target=self._work, name=f"{FETCH_NAME}-{i}", daemon=True)
+               for i in range(len(self.threads), n)]
+        for t in new:
             t.start()
+        self.threads += new
+        return new
 
     def _work(self) -> None:
         while not self.closed.is_set():
@@ -277,6 +294,7 @@ class _Run:
         self.held_mark = 0
         self.thread: threading.Thread | None = None
         self.download_workers = cfg.int("download_workers")
+        self.conc: Concurrency | None = None  # downloads at once (made by the download thread)
         self.fetch_threads: list[threading.Thread] = []
         self._new_pass()
         self.last_status = clock()
@@ -521,13 +539,18 @@ class _Run:
         return False
 
     def _outage_wait(self, seconds: float) -> None:
-        """Wait `seconds` (real time), returning early when the run stops."""
+        """Wait `seconds` (real time), returning early when the run stops. The throughput
+        interval starts afresh after it (an outage says nothing about how many at once pay)."""
         end = time.monotonic() + seconds
-        while not self._halted():
-            left = end - time.monotonic()
-            if left <= 0:
-                return
-            time.sleep(min(left, WAIT))
+        try:
+            while not self._halted():
+                left = end - time.monotonic()
+                if left <= 0:
+                    return
+                time.sleep(min(left, WAIT))
+        finally:
+            if self.conc is not None:
+                self.conc.begin()
 
     def _uncovered_bound(self, name: str, year: int) -> bool:
         """True for a bound source in a year a daily source also covers that the bound edition
@@ -630,12 +653,48 @@ class _Run:
     def _fetch(self, item: _Item) -> RawUnit:
         """Fetch a unit (on a fetch thread: requests only)."""
         raw_paths(self.home, item.ref)  # (an id unusable as a file name fails the unit)
+        label = getattr(self.client, "label", None)
+        if callable(label):
+            label(item.conc)  # a slow-down reply to these requests names the count they ran at
         return self.srcs[item.source].fetch(self.client, item.ref)
+
+    # downloads at once (see adaptive): judged between hand-outs on the download thread
+    def _concurrency(self) -> Concurrency:
+        if self.conc is None:
+            cfg = self.cfg
+            traffic = getattr(self.client, "traffic", None)
+            self.conc = Concurrency(
+                start=self.download_workers, low=cfg.int("download_min"),
+                high=cfg.int("download_max"), adaptive=cfg.int("download_adaptive") == 1,
+                check_seconds=cfg.int("download_check_seconds"),
+                gain_pct=cfg.int("download_gain_pct"),
+                error_threshold=cfg.int("download_error_threshold"),
+                hold_checks=cfg.int("download_hold_checks"),
+                ceiling=self.progress.download_ceiling(),
+                traffic=traffic if callable(traffic) else (lambda: (0, 0)), clock=self.clock,
+                on_update=self._concurrency_changed)
+            self._concurrency_changed(self.conc)
+        return self.conc
+
+    def _concurrency_changed(self, conc: Concurrency) -> None:
+        """Record the count, ceiling and MB/s for status; keep a new ceiling for later runs."""
+        if conc.ceiling is not None and conc.ceiling != self.progress.download_ceiling():
+            self.progress.set_download_ceiling(conc.ceiling)
+        self.progress.set_downloads(conc.state())
+
+    def _adapt(self, conc: Concurrency, *, starved: bool) -> None:
+        take = getattr(self.client, "take_slowdowns", None)
+        for at in take() if callable(take) else ():
+            if at is not None:  # (a listing's or probe's: no downloads ran with it)
+                conc.slowdown(at)
+        conc.tick(starved=starved)
 
     def _download_year(self, names: list[str], year: int) -> None:
         if not names:
             return
-        fetchers = _Fetchers(self.download_workers, self._fetch)
+        conc = self._concurrency()
+        conc.begin()  # (the time since the last year's downloads was spent listing)
+        fetchers = _Fetchers(conc.count, self._fetch)
         self.fetch_threads = [t for t in self.fetch_threads if t.is_alive()] + fetchers.threads
         try:
             while True:  # passes until every unit of the year is downloaded or failed for good
@@ -645,11 +704,16 @@ class _Run:
                 todo = deque(rows)
                 busy = 0  # units handed to the fetch threads, not yet recorded
                 while todo or busy:
+                    # a new count applies from the next hand-out; downloads in flight go on
+                    self._adapt(conc, starved=not todo)
+                    limit = conc.count
+                    self.fetch_threads += fetchers.ensure(limit)
                     # (none handed out while a failure is being settled: that runs here)
-                    while todo and busy < self.download_workers and not self._halted():
+                    while todo and busy < limit and not self._halted():
                         source, unit_id, package_id, y = todo.popleft()
                         self.handed += 1
-                        fetchers.jobs.put(_Item(source, unit_id, package_id, y, seq=self.handed))
+                        fetchers.jobs.put(_Item(source, unit_id, package_id, y, seq=self.handed,
+                                                conc=limit))
                         busy += 1
                     if self._halted():
                         self._keep_finished(fetchers)

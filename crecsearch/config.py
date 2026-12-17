@@ -25,7 +25,14 @@ DEFAULTS: dict[str, str] = {
     "batch_passages": "1000",
     "batch_seconds": "60",
     "rate_share_pct": "80",
-    "download_workers": "4",  # units downloaded at once (one connection each)
+    "download_workers": "4",  # units downloaded at once (one connection each); adaptive: the start
+    "download_adaptive": "1",  # 1: adapt the downloads at once to govinfo's speed; 0: download_workers
+    "download_min": "2",  # adaptive: never fewer at once (except under a slow-down ceiling)
+    "download_max": "16",  # adaptive: never more at once (setting it clears a slow-down ceiling)
+    "download_check_seconds": "120",  # adaptive: seconds between throughput checks
+    "download_gain_pct": "10",  # adaptive: a step up stays only if MB/s rose more than this
+    "download_error_threshold": "2",  # adaptive: more network errors than this in a check halve
+    "download_hold_checks": "5",  # adaptive: checks held after a step back or a cut before probing
     "cpu_cores": "0",
     "keep_raw": "1",
 }
@@ -44,6 +51,9 @@ _RANGES = {
     "rate_share_pct": (1, 100), "cpu_cores": (0, 256), "keep_raw": (0, 1), "embed_batch": (1, 256),
     "embed_clear_every": (1, 10000), "embed_oom_retries": (1, 100), "embed_oom_wait": (0, 600),
     "keep_daily_where_bound": (0, 1), "download_workers": (1, 16),
+    "download_adaptive": (0, 1), "download_min": (1, 16), "download_max": (1, 32),
+    "download_check_seconds": (10, 3600), "download_gain_pct": (0, 100),
+    "download_error_threshold": (0, 1000), "download_hold_checks": (1, 1000),
 }
 _EMBED_DTYPES = ("auto", "float32", "float16")
 _DIMS = (128, 256, 512, 768)
@@ -128,6 +138,11 @@ class Config:
             vals[name] = number
             if not vals["passage_min_words"] <= vals["passage_words"] <= vals["passage_max_words"]:
                 raise ValueError("passage_min_words <= passage_words <= passage_max_words is required")
+        if name in ("download_min", "download_max"):
+            vals = {k: self.int(k) for k in ("download_min", "download_max")}
+            vals[name] = number
+            if vals["download_min"] > vals["download_max"]:
+                raise ValueError("download_min <= download_max is required")
         return str(number)
 
     @property
