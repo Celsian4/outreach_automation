@@ -19,16 +19,16 @@ from .merge import (
     section_markers_left,
     suspicious_markers,
 )
+from .fonts import FontError, apply_font, parse_font
 from .model import RESERVED, Batch, Problem, RecipientEdit, Row, RowPlan, TemplateInfo
 from .overrides import OverrideError, apply_list, split_list
-from .workbook import _resolve
 
 _ILLEGAL_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 MAX_FILE_NAME = 120
 
 _RESERVED_DISPLAY = {"to": "To", "cc": "CC", "bcc": "BCC", "subject": "Subject",
-                     "template": "Template", "attachments": "Attachments"}
+                     "template": "Template", "attachments": "Attachments", "font": "Font"}
 
 
 def _template_fields(info: TemplateInfo) -> dict[str, str]:
@@ -154,6 +154,13 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
             errors.append(f"{_RESERVED_DISPLAY[key]}: {exc}.")
             return list(standard)
 
+    try:
+        row_font = parse_font(cell("font"))
+    except FontError as exc:
+        errors.append(f"Font: {exc}.")
+        row_font = None
+    font = batch.settings.font if row_font is None else row_font
+
     to = list_override("to", info.to, allow_none=False)
     if not to and not errors:
         errors.append("To is empty: give this row a To address (the template has none).")
@@ -162,7 +169,7 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
 
     attachments = []
     for text in list_override("attachments", [str(p) for p in batch.attachments], allow_none=True):
-        path = _resolve(folder, text)
+        path = batch.resolve(folder, text)
         if path not in attachments:
             attachments.append(path)
     for path in attachments:
@@ -221,6 +228,7 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
     if left:
         return None, [Problem("error", f"Leftover marker {', '.join(left)} after merging.", row.number)]
 
+    html = apply_font(html, font)  # after every check: only markup changes, never text
     file_name, warning = make_file_name(pattern, values, taken)
     if not file_name:
         file_name, warning = make_file_name(f"Row {row.number}", {}, taken)

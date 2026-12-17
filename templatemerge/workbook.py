@@ -14,13 +14,14 @@ from __future__ import annotations
 import re
 import zipfile
 from datetime import date, datetime, time
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 import openpyxl
 from openpyxl.utils import get_column_letter
 
-from .model import Batch, Row, Settings, normalise_name
+from .fonts import FontError, parse_font
+from .model import Batch, Resolver, Row, Settings, normalise_name, resolve_path
 
 
 class WorkbookError(ValueError):
@@ -34,18 +35,21 @@ _SETTING_NAMES = {
     "filename": "File name",
     "templateattachments": "Template attachments",
     "blankfields": "Blank fields",
+    "font": "Font",
 }
 
 _STARTER_SETTINGS = [
     ("Template", r"Templates\Standard.oft", "The base email (.oft or .msg)"),
     ("Output folder", "Output", "Each build goes into a new dated subfolder here"),
-    ("Output format", "oft", "oft or msg"),
+    ("Output format", "same as template", "same as template (default: each email is saved as .oft or .msg like its template), oft or msg"),
     ("File name", "{To}", "Pattern for each email's file name; fields allowed"),
     ("Template attachments", "keep", "keep (default) adds the template's own attachments to every email; drop removes them"),
     ("Blank fields", "skip row", "skip row (default) doesn't build a row with an empty field; allow fills it with nothing"),
+    ("Font", "same as template", "same as template (default) keeps the template's fonts; or one font for the whole email, "
+                                 "such as Calibri, Arial or Times New Roman (a row's Font column overrides it)"),
 ]
 
-_STARTER_HEADERS = ["To", "CC", "BCC", "Subject", "Attachments", "Template", "FirstName"]
+_STARTER_HEADERS = ["To", "CC", "BCC", "Subject", "Attachments", "Template", "Font", "FirstName"]
 
 
 # --------------------------------------------------------------------------
@@ -145,12 +149,7 @@ def cell_text(cell: Any) -> str:
 # Reading
 # --------------------------------------------------------------------------
 
-def _resolve(folder: Path, text: str) -> Path:
-    path = Path(text)
-    if path.is_absolute() or PureWindowsPath(text).is_absolute():
-        return path
-    # Accept Windows-style separators on any platform (tests run on Linux).
-    return folder.joinpath(*PureWindowsPath(text).parts)
+_resolve = resolve_path  # old name
 
 
 def _sheet(wb: Any, name: str) -> Any:
@@ -165,12 +164,12 @@ def _choice(raw: dict[str, str], key: str, allowed: tuple[str, ...], default: st
     if not text:
         return default
     if text not in allowed:
-        options = " or ".join(allowed)
+        options = ", ".join(allowed[:-1]) + " or " + allowed[-1] if len(allowed) > 2 else " or ".join(allowed)
         raise WorkbookError(f'Setting "{_SETTING_NAMES[key]}" must be {options}, not "{raw[key]}".')
     return text
 
 
-def _read_settings(ws: Any, folder: Path) -> Settings:
+def _read_settings(ws: Any, folder: Path, resolve: Resolver) -> Settings:
     raw: dict[str, str] = {}
     for row in ws.iter_rows(min_row=2):
         if not row:
@@ -188,17 +187,22 @@ def _read_settings(ws: Any, folder: Path) -> Settings:
     for key in ("template", "outputfolder"):
         if not raw.get(key):
             raise WorkbookError(f'Setting "{_SETTING_NAMES[key]}" is missing on the Settings tab.')
+    try:
+        font = parse_font(raw.get("font", "")) or ""
+    except FontError as exc:
+        raise WorkbookError(f'Setting "Font": {exc}.') from None
     return Settings(
-        template=_resolve(folder, raw["template"]),
-        output_folder=_resolve(folder, raw["outputfolder"]),
-        output_format=_choice(raw, "outputformat", ("oft", "msg"), "oft"),  # type: ignore[arg-type]
+        template=resolve(folder, raw["template"]),
+        output_folder=resolve_path(folder, raw["outputfolder"]),  # a folder, not a file to find
+        output_format=_choice(raw, "outputformat", ("same as template", "oft", "msg"), "same as template"),  # type: ignore[arg-type]
         file_name=raw.get("filename") or "{To}",
         template_attachments=_choice(raw, "templateattachments", ("keep", "drop"), "keep"),  # type: ignore[arg-type]
         blank_fields=_choice(raw, "blankfields", ("skip row", "allow"), "skip row"),  # type: ignore[arg-type]
+        font=font,
     )
 
 
-def _read_attachments(ws: Any, folder: Path) -> list[Path]:
+def _read_attachments(ws: Any, folder: Path, resolve: Resolver) -> list[Path]:
     header = [normalise_name(cell_text(c)) for c in next(ws.iter_rows(min_row=1, max_row=1), [])]
     if "file" not in header:
         raise WorkbookError('The Attachments tab needs a "File" header in row 1.')
@@ -210,7 +214,7 @@ def _read_attachments(ws: Any, folder: Path) -> list[Path]:
                 raise WorkbookError(f"The Attachments tab shows the Excel error {cell_text(row[col])}.")
             text = cell_text(row[col])
             if text:
-                files.append(_resolve(folder, text))
+                files.append(resolve(folder, text))
     return files
 
 
@@ -251,8 +255,12 @@ def _read_recipients(ws: Any) -> tuple[list[str], list[Row]]:
     return headers, result
 
 
-def read_workbook(path: Path) -> Batch:
-    """Read the whole workbook into a ``Batch``. Raises ``WorkbookError``."""
+def read_workbook(path: Path, resolve: Resolver = resolve_path) -> Batch:
+    """Read the whole workbook into a ``Batch``. Raises ``WorkbookError``.
+
+    ``resolve`` maps every file path written in the workbook to a file (see ``Resolver``); the
+    Output folder is a folder and always resolves against the workbook folder (``resolve_path``).
+    """
     path = Path(path)
     if not path.exists():
         raise WorkbookError(f"Can't find the workbook {path}.")
@@ -261,11 +269,11 @@ def read_workbook(path: Path) -> Batch:
     except (zipfile.BadZipFile, OSError, KeyError, ValueError) as exc:
         raise WorkbookError(f"Can't open {path.name} as an Excel workbook (.xlsx): {exc}") from exc
     folder = path.parent
-    settings = _read_settings(_sheet(wb, "Settings"), folder)
-    attachments = _read_attachments(_sheet(wb, "Attachments"), folder)
+    settings = _read_settings(_sheet(wb, "Settings"), folder, resolve)
+    attachments = _read_attachments(_sheet(wb, "Attachments"), folder, resolve)
     headers, rows = _read_recipients(_sheet(wb, "Recipients"))
     saved_at = datetime.fromtimestamp(path.stat().st_mtime)
-    return Batch(path, saved_at, settings, attachments, headers, rows)
+    return Batch(path, saved_at, settings, attachments, headers, rows, resolve)
 
 
 # --------------------------------------------------------------------------

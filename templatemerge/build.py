@@ -14,15 +14,16 @@ email into a new dated folder, plus ``report.txt``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Callable, Literal, Protocol
 
+from .fonts import FontError, parse_font
 from .merge import find_sections
-from .model import Batch, Problem, RowPlan, TemplateInfo
+from .model import Batch, Problem, Resolver, RowPlan, TemplateInfo, resolve_path
 from .rowplan import plan_row, template_problems, unused_columns
-from .workbook import WorkbookError, _resolve, read_workbook
+from .workbook import WorkbookError, read_workbook
 
 
 class OutlookAdapter(Protocol):
@@ -87,10 +88,11 @@ class _Prepared:
 
 def _row_template(batch: Batch, values: dict[str, str]) -> Path:
     text = values.get("template", "").strip()
-    return _resolve(batch.workbook.parent, text) if text else batch.settings.template
+    return batch.resolve(batch.workbook.parent, text) if text else batch.settings.template
 
 
-def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "build"]) -> _Prepared:
+def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "build"],
+             resolve: Resolver = resolve_path, font: str | None = None) -> _Prepared:
     workbook = Path(workbook)
     saved_at = datetime.fromtimestamp(workbook.stat().st_mtime) if workbook.exists() else None
     report = Report(workbook, saved_at, mode)
@@ -101,10 +103,18 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
         report.stopped = True
 
     try:
-        batch = read_workbook(workbook)
+        batch = read_workbook(workbook, resolve)
     except WorkbookError as exc:
         stop(str(exc))
         return prepared
+    if font is not None:  # the caller's choice (e.g. the website's batch page) beats the Settings tab
+        try:
+            chosen = parse_font(font)
+        except FontError as exc:
+            stop(f"Font: {exc}.")
+            return prepared
+        if chosen is not None:
+            batch = replace(batch, settings=replace(batch.settings, font=chosen))
     prepared.batch = batch
     report.rows_total = len(batch.rows)
 
@@ -165,9 +175,13 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
     return prepared
 
 
-def run_check(workbook: Path, adapter: OutlookAdapter) -> Report:
-    """Check everything without writing any files."""
-    return _prepare(workbook, adapter, "check").report
+def run_check(workbook: Path, adapter: OutlookAdapter, *, resolve: Resolver = resolve_path,
+              font: str | None = None) -> Report:
+    """Check everything without writing any files.
+
+    ``font`` (None: use the workbook's Font setting) replaces that setting for the batch.
+    """
+    return _prepare(workbook, adapter, "check", resolve, font).report
 
 
 def _new_folder(output_folder: Path, now: datetime) -> Path:
@@ -180,31 +194,52 @@ def _new_folder(output_folder: Path, now: datetime) -> Path:
     return folder
 
 
-def run_build(workbook: Path, adapter: OutlookAdapter, now: datetime | None = None) -> Report:
-    """Check, then write every buildable email into a new dated folder."""
-    prepared = _prepare(workbook, adapter, "build")
+def _format_for(setting: str, template: Path) -> str:
+    """The file format for one email: forced by the setting, else its template's own."""
+    if setting != "same as template":
+        return setting
+    return "msg" if template.suffix.lower() == ".msg" else "oft"
+
+
+def run_build(workbook: Path, adapter: OutlookAdapter, now: datetime | None = None, *,
+              resolve: Resolver = resolve_path, out_root: Path | None = None,
+              progress: Callable[[int, int], None] | None = None, font: str | None = None) -> Report:
+    """Check, then write every buildable email into a new dated folder.
+
+    ``out_root`` replaces the workbook's Output folder; ``progress(done, total)`` is
+    called with ``(0, total)`` first and again after each email, built or failed;
+    ``font`` is as for ``run_check``.
+    """
+    prepared = _prepare(workbook, adapter, "build", resolve, font)
     report, batch = prepared.report, prepared.batch
     if report.stopped or batch is None or not prepared.plans:
         return report
 
     settings = batch.settings
-    fmt = settings.output_format
     drop = settings.template_attachments == "drop"
-    folder = _new_folder(settings.output_folder, now or datetime.now())
+    folder = _new_folder(out_root if out_root is not None else settings.output_folder, now or datetime.now())
     report.folder = folder
 
     removed: dict[Path, list[str]] = {}
-    for plan in prepared.plans:
+    total = len(prepared.plans)
+    if progress:
+        progress(0, total)
+    for done, plan in enumerate(prepared.plans, start=1):
+        fmt = _format_for(settings.output_format, plan.template)
         out_path = folder / f"{plan.file_name}.{fmt}"
         try:
             names = adapter.build(plan, out_path, fmt, drop or plan.drop_template_attachments)
         except Exception as exc:  # noqa: BLE001 - one bad email shouldn't stop the rest
             report.problems.append(Problem("error", f"Couldn't save {out_path.name}: {exc}", plan.row))
+            if progress:
+                progress(done, total)
             continue
         report.built.append(out_path)
         if drop:  # rows that replace their attachments asked for this; no warning needed
             bucket = removed.setdefault(plan.template, [])
             bucket.extend(n for n in names if n not in bucket)
+        if progress:
+            progress(done, total)
 
     for template, names in removed.items():
         if names:

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}TemplateMerge{% endblock %}</title>
+<link rel="stylesheet" href="/static/site.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">TemplateMerge</a>
+  {% if user %}
+  <nav>
+    <a href="/">Batches</a>
+    <a href="/settings">Settings</a>
+    <a href="/starter.xlsx">Starter workbook</a>
+    <span class="who">{{ user }}</span>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="link">Sign out</button>
+    </form>
+  </nav>
+  {% endif %}
+</header>
+<main>
+{% block content %}
+  <p class="message error">{{ error }}</p>
+  <p><a href="/">Back to your batches</a></p>
+{% endblock %}
+</main>
+{% block scripts %}{% endblock %}
+</body>
+</html>
