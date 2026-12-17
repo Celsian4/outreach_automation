@@ -46,6 +46,13 @@ RECORD_LIKE = 0.75      # a word this similar to RECORD (difflib ratio) is the h
 CONGRESS_LIKE = 0.8     # letters this similar to CONGRESSIONAL, with a RECORD-like word: a header
 MONTH_LIKE = 0.75       # a word this similar to a month's name is the header's date (`ITANUARY`)
 MISREAD_SHARE = 0.5     # lone misread headers overridden: at most this share of their run's agreeing ones
+CONFUSABLE_RUN = 2      # at most this many consecutive OCR-confusable misreads are overridden together
+CONFUSABLE_SUPPORT = 3  # ... and only where at least this many agreeing headers support the offset
+PLATE_SHIFT = 2         # a reading this close to the implied page is a plausible skip/plate, never a misread
+# digit pairs OCR confuses in the bound Record's running headers (letters for completeness: a
+# reading is digits only today); a header reading that differs from the page its run implies
+# only by these, digit for digit, is a misread
+_CONFUSABLE = {frozenset(p) for p in ("71", "1l", "1I", "08", "09", "06", "0O", "56", "5S", "38", "2Z")}
 _C0 = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")  # C0 controls except \t \n \f
 _MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER",
            "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -250,6 +257,53 @@ def _override_misreads(runs: list[_Run]) -> list[_Run]:
     return out
 
 
+def _confusable(reading: int, implied: int) -> bool:
+    """`reading` is `implied` misread: the same digit count, every differing digit an
+    OCR-confusable pair (7697 read `1691`), and not within PLATE_SHIFT (121 for 120 could be a
+    page truly skipped)."""
+    a, b = str(reading), str(implied)
+    if len(a) != len(b) or a == b or abs(reading - implied) <= PLATE_SHIFT:
+        return False
+    return all(x == y or frozenset((x, y)) in _CONFUSABLE for x, y in zip(a, b))
+
+
+def _override_confusable(runs: list[_Run]) -> list[_Run]:
+    """At most CONFUSABLE_RUN consecutive clear readings (one or two runs, none holding
+    overridden misreads) whose readings are each `_confusable` with the page implied by the
+    run beside them are misreads: at a unit's edge (the one run beside them with at least
+    CONFUSABLE_SUPPORT agreeing headers) or between two runs of one offset (together at least
+    CONFUSABLE_SUPPORT). Joined into that run, the readings kept as overridden."""
+    changed = True
+    while changed:
+        changed = False
+        for j in range(len(runs)):
+            for k in range(1, CONFUSABLE_RUN + 1):
+                xs = runs[j:j + k]
+                if len(xs) < k:
+                    break
+                if any(x.misread for x in xs) or sum(len(x.pages) for x in xs) > CONFUSABLE_RUN:
+                    continue
+                before = runs[j - 1] if j > 0 else None
+                after = runs[j + k] if j + k < len(runs) else None
+                sides = [r for r in (before, after) if r is not None]
+                if not sides or len({r.offset for r in sides}) > 1:
+                    continue  # alone, or between runs that disagree
+                if sum(len(r.pages) for r in sides) < CONFUSABLE_SUPPORT:
+                    continue
+                off = sides[0].offset
+                mis = [(i, i + x.offset) for x in xs for i in x.pages]
+                if not all(_confusable(n, i + off) for i, n in mis):
+                    continue
+                merged = _Run(off, [i for r in sides for i in r.pages],
+                              (before.misread if before else []) + mis + (after.misread if after else []))
+                runs = runs[:j - (before is not None)] + [merged] + runs[j + k + (after is not None):]
+                changed = True
+                break
+            if changed:
+                break
+    return runs
+
+
 def _fits(run: _Run, i: int, candidates: list[int]) -> bool:
     return any(n - i == run.offset for n in candidates)
 
@@ -259,7 +313,9 @@ def page_map(text: str, year: int | None = None) -> PageMap:
     readable header (a sided number) agrees with it; otherwise piecewise, from the clear
     headers alone, re-anchoring where they move. A lone clear header between clear headers
     that agree with each other is a misread and overridden by their offset (noted), while at
-    most MISREAD_SHARE of the run's agreeing headers are; a header with two sided numbers
+    most MISREAD_SHARE of the run's agreeing headers are; up to CONFUSABLE_RUN consecutive
+    headers that differ from the offset beside them only by OCR-confusable digits are misreads
+    too, at a unit's edge as well (`_override_confusable`); a header with two sided numbers
     (ambiguous) is one of them if one fits the run around it, else read as no number. Then
     each run of agreeing clear headers needs two of them, a printed page skipped is a jump
     with no page between, and unnumbered inserts (plates) are as many header-less pages
@@ -275,7 +331,8 @@ def page_map(text: str, year: int | None = None) -> PageMap:
         return PageMap([str(i + offset) for i in range(len(pages))])
     if not any(sided):
         return PageMap(none, "no printed page number could be read from the running headers")
-    runs = _override_misreads(_runs([(i, c[0]) for i, c in enumerate(sided) if len(c) == 1]))
+    runs = _override_confusable(
+        _override_misreads(_runs([(i, c[0]) for i, c in enumerate(sided) if len(c) == 1])))
     notes = []
     for i, c in enumerate(sided):
         if len(c) < 2:
@@ -299,8 +356,9 @@ def page_map(text: str, year: int | None = None) -> PageMap:
                                  f"{', '.join(str(i + 1) for i, _ in run.misread)} disagree with the "
                                  f"pages around them, too many to take for misreads")
         for i, n in run.misread:
+            why = "OCR-confusable digits, a misread" if _confusable(n, i + run.offset) else "a misread"
             notes.append(f"PDF page {i + 1}'s running header reads {n}, but the pages around it "
-                         f"read as page {i + run.offset}; cited as {i + run.offset} (a misread)")
+                         f"read as page {i + run.offset}; cited as {i + run.offset} ({why})")
     out = [runs[0].offset + i for i in range(runs[0].pages[-1] + 1)]
     for prev, nxt in zip(runs, runs[1:]):
         off, new = prev.offset, nxt.offset

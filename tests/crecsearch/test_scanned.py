@@ -1388,3 +1388,68 @@ def test_ambiguous_header_read_by_the_run_around_it():
     # between runs that disagree (5 fits before, 4 after): which page it is can't be told
     text = _pages_text(header(3), header(4), "4 CONGRESSIONAL RECORD. 5", header(5), header(6))
     assert ocr.page_map(text).reason and "ambiguous" in ocr.page_map(text).reason
+
+
+# ---- OCR-confusable misreads at a unit's edges (Search Final: confusable digits) -------------
+def test_confusable_misread_on_the_last_page_is_overridden():
+    # the real 1940 case: 7697 scanned as `1691` on the last numbered page (one neighbour only)
+    m = ocr.page_map(_pages_text(header(7694), header(7695), header(7696), header(1691)))
+    assert m.reason is None and m.numbers == ["7694", "7695", "7696", "7697"]
+    assert any("PDF page 4" in n and "1691" in n and "7697" in n for n in m.notes)
+
+
+def test_confusable_misread_on_the_first_page_is_overridden():
+    m = ocr.page_map(_pages_text(header(1691), header(7698), header(7699), header(7700)))
+    assert m.reason is None and m.numbers == ["7697", "7698", "7699", "7700"]
+    assert any("PDF page 1" in n and "1691" in n for n in m.notes)
+
+
+def test_confusable_misread_at_an_edge_is_logged_as_a_warning(caplog):
+    caplog.set_level("WARNING", logger="crecsearch.sources.crecb_scanned")
+    raw = raw73()
+    pages = [header(3) + _OPENING, header(4) + "\nfourth words.", header(5) + "\nfifth words.",
+             header(0) + "\nsixth words."]  # 6 read as 0 (confusable), the last page
+    one = RawUnit(raw.ref, raw.summary, "\f".join(pages).encode())
+    unit, _ = split(one)
+    assert unit.pages == ("3", "6")
+    assert any(G73 in m and "reads 0" in m and "cited as 6" in m for m in _messages(caplog))
+
+
+@pytest.mark.parametrize("pages", [
+    [header(117), header(118), header(119), header(121)],     # a true skip at the edge: 120 gone?
+    [header(122), header(123), header(124), header(126)],     # 5/6 confusable, but one page off
+    [header(7694), header(7695), header(7696), header(4697)],  # 7/4 is not a confusable pair
+    [header(7695), header(7696), header(1691)],                # only two headers agree
+    [header(7694), header(7695), header(7696), header(1691), header(1092)],  # three at the edge
+    [header(7694), header(7695), header(7696), header(769)],   # a digit lost: not the same count
+])
+def test_edge_disagreement_not_a_confusable_misread_still_refuses(pages):
+    m = ocr.page_map(_pages_text(*pages))
+    assert m.reason and m.numbers == [None] * len(pages)
+
+
+def test_two_consecutive_confusable_misreads_mid_section_are_overridden():
+    # one offset between them (1693, 1694 for 7693, 7694)
+    pages = [header(n) for n in (7690, 7691, 7692, 1693, 1694, 7695, 7696)]
+    m = ocr.page_map(_pages_text(*pages))
+    assert m.reason is None and m.numbers == [str(n) for n in range(7690, 7697)]
+    assert len([n for n in m.notes if "misread" in n]) == 2
+    # different offsets (1698 for 7693, 1094 for 7694)
+    pages = [header(n) for n in (7690, 7691, 7692, 1698, 1094, 7695, 7696)]
+    m = ocr.page_map(_pages_text(*pages))
+    assert m.reason is None and m.numbers == [str(n) for n in range(7690, 7697)]
+
+
+def test_two_consecutive_misreads_not_confusable_still_refuse():
+    pages = [header(n) for n in (7690, 7691, 7692, 4693, 4694, 7695, 7696)]
+    assert ocr.page_map(_pages_text(*pages)).reason
+    # three consecutive confusable misreads are too many
+    pages = [header(n) for n in (7690, 7691, 7692, 1693, 1694, 1695, 7696, 7697, 7698, 7699)]
+    assert ocr.page_map(_pages_text(*pages)).reason
+
+
+def test_confusable_digits_table():
+    c = ocr._confusable
+    assert c(1691, 7697) and c(120, 128) and c(1094, 7694) and c(353, 858)
+    assert not c(121, 120) and not c(126, 125)  # a plausible skip, even where digits are confusable
+    assert not c(4697, 7697) and not c(769, 7697) and not c(7697, 7697)
