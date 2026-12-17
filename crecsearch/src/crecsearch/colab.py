@@ -40,11 +40,15 @@ RAW_DIR = "raw"
 PARITY_MIN = 0.99    # lowest cosine any re-embedded passage may have to its stored vector
 PARITY_MEAN = 0.995  # and the mean
 # Settings the notebook changes for the GPU; the Mac's values go back with the index.
-GPU_SETTINGS = ("embed_batch", "embed_clear_every", "embed_dtype", "prepare_processes")
+GPU_SETTINGS = ("embed_batch", "embed_clear_every", "embed_dtype", "prepare_processes", "embed_tokens")
 MAX_PREPARE = 8  # processes preparing units ahead of the GPU (cores less two, at most this)
 # embed_batch by GPU (passages per model call; config allows 1-256). embed_clear_every 256:
 # one model call per indexer group (EMBED_GROUP), since CUDA doesn't keep memory as MPS does.
 GPU_BATCH = {"A100": 128, "H100": 128, "L4": 64, "T4": 32}
+# tokens per model call: batches made by length (embed_tokens), at most GPU_BATCH passages; an
+# L4 ran fastest at about 32 passages of ~500 tokens (2026-12-17)
+GPU_TOKENS = {"A100": 49152, "H100": 49152, "L4": 16384, "T4": 8192}
+DEFAULT_TOKENS = 8192
 DEFAULT_BATCH = 32
 CLEAR_EVERY = 256
 # Pins the notebook would install from crecsearch's pyproject.toml; these come from Colab instead.
@@ -211,9 +215,10 @@ def gpu_settings(gpu_name: str, cpus: int | None = None) -> dict[str, str]:
     on a machine with `cpus` cores (default: this one's): the units are read and split in
     cores-less-two processes (at most MAX_PREPARE) while the GPU embeds."""
     batch = next((b for key, b in GPU_BATCH.items() if key in gpu_name.upper()), DEFAULT_BATCH)
+    tokens = next((t for key, t in GPU_TOKENS.items() if key in gpu_name.upper()), DEFAULT_TOKENS)
     cpus = cpus if cpus is not None else (os.cpu_count() or 2)
     return {"embed_batch": str(batch), "embed_clear_every": str(CLEAR_EVERY), "embed_dtype": "auto",
-            "prepare_processes": str(max(1, min(MAX_PREPARE, cpus - 2)))}
+            "prepare_processes": str(max(1, min(MAX_PREPARE, cpus - 2))), "embed_tokens": str(tokens)}
 
 
 def read_settings(path: Path) -> dict[str, str]:

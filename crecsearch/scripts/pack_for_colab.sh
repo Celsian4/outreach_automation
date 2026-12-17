@@ -146,7 +146,7 @@ mv -f "$DEST/CRECSearch.tar.tmp" "$DEST/CRECSearch.tar"
 
 # ---- 6. Mac settings, checksums ----------------------------------------------------------------
 CONFIG="$("${CS[@]}" config --home "$HOME_DIR")" || die "crecsearch config failed."
-for name in embed_batch embed_clear_every embed_dtype prepare_processes; do
+for name in embed_batch embed_clear_every embed_dtype prepare_processes embed_tokens; do
   printf '%s\n' "$CONFIG" | awk -v n="$name" '$1 == n && $2 == "=" {print n "=" $3}'
 done > "$DEST/mac-settings.txt.tmp"
 mv -f "$DEST/mac-settings.txt.tmp" "$DEST/mac-settings.txt"

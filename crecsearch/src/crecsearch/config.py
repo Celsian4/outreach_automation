@@ -20,6 +20,7 @@ DEFAULTS: dict[str, str] = {
     "embed_dtype": "auto",  # auto: float16 on mps/cuda, float32 on cpu (vectors practically equal)
     "embed_batch": "8",  # passages per model call
     "embed_clear_every": "100",  # passages between GPU cache clears (mps/cuda): memory stays flat
+    "embed_tokens": "0",  # tokens per model call (batches made by length); 0: embed_batch passages per call
     "embed_oom_retries": "3",  # out-of-memory errors in a row (cache cleared, waited) before pausing
     "embed_oom_wait": "10",  # seconds to wait after the first out-of-memory error (doubles each time)
     "batch_passages": "1000",
@@ -51,7 +52,7 @@ _RANGES = {
     "passage_words": (50, 2000), "passage_min_words": (50, 2000), "passage_max_words": (50, 2000),
     "overlap_paragraphs": (0, 5), "batch_passages": (1, 100000), "batch_seconds": (1, 3600),
     "rate_share_pct": (1, 100), "cpu_cores": (0, 256), "keep_raw": (0, 1), "embed_batch": (1, 256),
-    "embed_clear_every": (1, 10000), "embed_oom_retries": (1, 100), "embed_oom_wait": (0, 600),
+    "embed_clear_every": (1, 10000), "embed_tokens": (0, 1000000), "embed_oom_retries": (1, 100), "embed_oom_wait": (0, 600),
     "keep_daily_where_bound": (0, 1), "download_workers": (1, 16),
     "download_adaptive": (0, 1), "download_min": (1, 16), "download_max": (1, 32),
     "download_check_seconds": (10, 3600), "download_gain_pct": (0, 100),

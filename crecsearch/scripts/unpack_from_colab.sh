@@ -86,7 +86,7 @@ echo "The Colab copy is now $HOME_DIR"
 # ---- 5. this Mac's settings back -------------------------------------------------------------------
 if [ -f "$SRC/mac-settings.txt" ]; then
   while IFS='=' read -r name value; do
-    case "$name" in embed_batch|embed_clear_every|embed_dtype|prepare_processes) ;; *) continue ;; esac
+    case "$name" in embed_batch|embed_clear_every|embed_dtype|prepare_processes|embed_tokens) ;; *) continue ;; esac
     case "$value" in ""|*[!A-Za-z0-9._-]*) continue ;; esac
     "${CS[@]}" config set "$name" "$value" --home "$HOME_DIR"
   done < "$SRC/mac-settings.txt"

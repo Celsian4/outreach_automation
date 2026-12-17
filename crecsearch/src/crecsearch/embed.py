@@ -90,6 +90,20 @@ def quantize(v: np.ndarray) -> np.ndarray:
     return np.clip(np.round(np.asarray(v, dtype=np.float32) * 127), -127, 127).astype(np.int8)
 
 
+def token_batches(lengths: list[int], budget: int, cap: int) -> list[list[int]]:
+    """Indexes of texts grouped into batches by a token budget: longest first, each batch as
+    many as fit `budget` at its longest text's length (padding makes every text in a batch that
+    long), at most `cap`, at least one. Long OCR outliers end up in small batches together
+    instead of padding a whole batch of short passages to their length."""
+    order = sorted(range(len(lengths)), key=lambda i: -lengths[i])
+    out, i = [], 0
+    while i < len(order):
+        n = max(1, min(cap, budget // max(1, lengths[order[i]])))
+        out.append(order[i:i + n])
+        i += n
+    return out
+
+
 class Embedder:
     """A sentence-transformers model giving L2-normalised float32 vectors cut to `dims`.
 
@@ -99,7 +113,9 @@ class Embedder:
     (a Hugging Face commit hash; None or empty: the latest) pins the model's files. `dtype`
     ("auto": float16 on mps/cuda, float32 on cpu; or "float32" / "float16") and `batch` (passages
     per model call when embedding documents) are the index-build settings embed_dtype and
-    embed_batch. On mps and cuda `documents` encodes `clear_every` passages at a time (setting
+    embed_batch. With `tokens` above 0 (setting embed_tokens) document batches are made by
+    that token budget instead (`token_batches`, at most `batch` passages each). On mps and
+    cuda `documents` encodes `clear_every` passages at a time (setting
     embed_clear_every) and empties the GPU cache after each group: sentence-transformers on MPS
     otherwise keeps memory from every batch and runs out; the vectors are the same.
     """
@@ -107,7 +123,8 @@ class Embedder:
     def __init__(self, model_id: str, dims: int, device: str | None = None,
                  revision: str | None = None, dtype: str = DEFAULTS["embed_dtype"],
                  batch: int = int(DEFAULTS["embed_batch"]),
-                 clear_every: int = int(DEFAULTS["embed_clear_every"])):
+                 clear_every: int = int(DEFAULTS["embed_clear_every"]),
+                 tokens: int = int(DEFAULTS["embed_tokens"])):
         revision = revision or None
         try:
             from sentence_transformers import SentenceTransformer
@@ -120,6 +137,7 @@ class Embedder:
         self.dims = dims
         options, self.prompts = _MODELS.get(model_id, ({}, {}))
         self.batch = batch
+        self.tokens = max(0, int(tokens))
         self.clear_every = max(1, int(clear_every))
         self.device = (device or _default_device()).split(":")[0]
         kwargs = dict(options)
@@ -129,9 +147,9 @@ class Embedder:
             kwargs["revision"] = revision
         self.model = SentenceTransformer(model_id, device=device, truncate_dim=dims, **kwargs)
 
-    def _encode(self, texts: list[str], kind: str) -> np.ndarray:
+    def _encode(self, texts: list[str], kind: str, batch: int | None = None) -> np.ndarray:
         prompt = self.prompts.get(kind)
-        extra = {"batch_size": self.batch} if kind == "document" else {}
+        extra = {"batch_size": batch or self.batch} if kind == "document" else {}
         method = getattr(self.model, f"encode_{kind}", None)
         if callable(method):
             if prompt:
@@ -139,10 +157,37 @@ class Embedder:
             return method(texts, convert_to_numpy=True, **extra)
         return self.model.encode(texts, prompt_name=prompt or kind, convert_to_numpy=True, **extra)
 
+    def _lengths(self, texts: list[str]) -> list[int]:
+        """Tokens per text, by the model's tokenizer (characters / 4 without one)."""
+        tok = getattr(self.model, "tokenizer", None)
+        longest = getattr(self.model, "max_seq_length", None) or 10 ** 9  # (the model truncates)
+        try:
+            ids = tok(texts, add_special_tokens=True)["input_ids"]
+            return [max(1, min(len(x), longest)) for x in ids]
+        except Exception:  # none, or a processor that wants other arguments: estimate
+            return [max(1, min(len(t) // 4, longest)) for t in texts]
+
+    def _budgeted(self, texts: list[str]) -> np.ndarray:
+        out: list[np.ndarray | None] = [None] * len(texts)
+        since_clear = 0
+        for batch in token_batches(self._lengths(texts), self.tokens, self.batch):
+            vecs = np.asarray(self._encode([texts[i] for i in batch], "document", batch=len(batch)))
+            for i, v in zip(batch, vecs):
+                out[i] = v
+            since_clear += len(batch)
+            if since_clear >= self.clear_every:
+                self.clear_cache()
+                since_clear = 0
+        if since_clear:
+            self.clear_cache()
+        return _normalise(np.stack(out), self.dims)
+
     def documents(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dims), dtype=np.float32)
         texts = list(texts)
+        if self.tokens > 0:
+            return self._budgeted(texts)
         if self.device not in ("mps", "cuda"):
             return _normalise(self._encode(texts, "document"), self.dims)
         parts = []

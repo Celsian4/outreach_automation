@@ -371,3 +371,49 @@ def test_cli_embedder_passes_embed_clear_every(monkeypatch):
     e.device = "mps"
     e.documents(["a", "b", "c"])
     assert _doc_sizes() == [2, 1]
+
+
+# ---- batches by a token budget (embed_tokens) ----------------------------------------------------
+def test_token_batches_put_long_texts_in_small_batches():
+    lengths = [500, 2000, 480, 510, 1900, 30, 520, 490]
+    batches = embed.token_batches(lengths, budget=2000, cap=3)
+    assert sorted(i for b in batches for i in b) == list(range(len(lengths)))  # each once
+    for b in batches:
+        assert len(b) <= 3 and max(lengths[i] for i in b) * len(b) <= 2000 or len(b) == 1
+    assert [1] in batches and [4] in batches  # the outliers alone
+    # a text longer than the whole budget still gets a batch of its own
+    assert embed.token_batches([5000, 10], budget=1000, cap=8) == [[0], [1]]
+
+
+class _TokModel(_TextModel):
+    class tokenizer:  # (a fake tokenizer: one token per character)
+        def __call__(self, texts, **kw):
+            return {"input_ids": [list(t) for t in texts]}
+    tokenizer = tokenizer()
+
+
+def test_documents_with_a_token_budget_keep_the_order_and_the_vectors(monkeypatch):
+    _fake_st(monkeypatch, _TokModel)
+    _fake_torch(monkeypatch)
+    texts = ["a" * 10, "b" * 200, "c" * 12, "d" * 11, "e" * 190, "f" * 9]
+    plain = Embedder("m", 8, device="cpu").documents(texts)
+    _Model.instances.clear()
+    budgeted = Embedder("m", 8, device="cuda", batch=4, tokens=220, clear_every=1000).documents(texts)
+    assert np.array_equal(budgeted, plain)  # same vectors, same order
+    sizes = sorted(_doc_sizes())
+    assert sizes == [1, 1, 4]  # the two long ones alone, the four short together
+    for c in _Model.instances[0].calls:
+        if c[0] == "encode_document":
+            assert c[2]["batch_size"] == len(c[1])
+
+
+def test_cli_embedder_passes_embed_tokens(monkeypatch):
+    from crecsearch import cli
+    from crecsearch.config import Config
+    import sqlite3
+    _fake_st(monkeypatch, _TextModel)
+    _fake_torch(monkeypatch)
+    cfg = Config(sqlite3.connect(":memory:"))
+    assert cfg.int("embed_tokens") == 0  # off: fixed batches of embed_batch, as before
+    cfg.set("embed_tokens", "16384")
+    assert cli._make_embedder(cfg).tokens == 16384
