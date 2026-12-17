@@ -81,6 +81,9 @@ Options, if you want less than everything (all optional):
   again. It then runs as usual; a pause keeps the fresh attempts for the next run. It takes
   `--source`, `--from` and `--to` to retry only those.
 
+The embedding is the slow stage on a Mac (about 10 passages a second). Once the downloads
+are done it can be moved to a rented Google GPU instead: see *9. Embedding on Colab (A100)*.
+
 ### Pause and resume
 
 * `crecsearch pause` (in another Terminal window) asks the run to stop after its current
@@ -165,6 +168,10 @@ You can't sync while an index run is going: pause it first.
 * **"Search model not installed"** on the website or in the nightly update's log: see
   *Search model* below.
 * **The website says "The Record index isn't on this server yet."** Run `crecsearch sync`.
+* **"This index was packed to be worked on elsewhere"**: the index was packed for Colab
+  (section 9) and is locked until the Colab copy comes back with
+  `scripts/unpack_from_colab.sh`. If you gave up on the Colab copy, delete the `MOVED` file
+  in `~/CRECSearch` to work on the Mac's copy again.
 
 ## 8. Search model (on the server)
 
@@ -207,3 +214,57 @@ nightly update's log) says **"Search model not installed"**. Usual causes and fi
 * **A wrong `MODEL_ID` or `MODEL_REVISION`.** Fix it in `crecsearch/config.py` (or the
   index's `model_revision`) and the `Dockerfile`, then `update.sh`.
 * **No network during the build.** Run `update.sh` again later.
+
+## 9. Embedding on Colab (A100)
+
+**When.** After the downloads have finished (`crecsearch status` shows `listed 0` on every
+line) and many passages are still waiting to be embedded (`downloaded` counts). The scanned
+1873-1940 volumes are about 3.3 million passages: roughly four days at the Mac's ~10
+passages/s, a few hours on a Colab A100. Colab only embeds; it never downloads (and needs no
+govinfo key).
+
+**One copy at a time.** From packing until the copy comes back, only the Colab copy may be
+worked on. Packing marks the Mac's index as moved (a `MOVED` file): `crecsearch index`,
+`update`, `sync` and `sources remove` refuse to change it, and `crecsearch status` shows a
+`Moved:` line. Unpacking moves that copy aside as a backup.
+
+**Steps.**
+
+1. On the Mac: `crecsearch pause`, wait for "Paused", then
+
+   ```
+   scripts/pack_for_colab.sh "$HOME/Library/CloudStorage/GoogleDrive-<you>/My Drive/CRECSearch-colab"
+   ```
+
+   (any folder works, e.g. `~/Desktop/CRECSearch-colab`, then upload its four files to one
+   Drive folder in the browser). It refuses while a run is going, warns and needs `--force` if
+   downloads aren't finished, and writes `crecsearch-code.tar.gz` (the committed code: the
+   repository is private, so Colab gets it from Drive, not GitHub), `CRECSearch.tar` (the
+   whole index folder; never the govinfo key, which lives in `~/.config`), `SHA256SUMS` and
+   `mac-settings.txt`. Wait until Drive has uploaded them.
+2. In Colab: *File > Upload notebook* and pick `notebooks/crecsearch_colab_embed.ipynb`;
+   *Runtime > Change runtime type > A100 GPU*; put the Drive folder in `DRIVE_FOLDER` in the
+   first cell; run the cells in order. They check the GPU, check and unpack the files to the
+   machine's own disk, install the pinned software (keeping Colab's PyTorch), set
+   `embed_batch` for the GPU (128 A100, 64 L4, 32 T4; no rebuild needed), check that the GPU
+   gives the same numbers as the Mac on ~200 passages the Mac already embedded (lowest cosine
+   at least 0.99), time a 10-minute chunk and estimate the finish and cost, then embed in
+   30-minute chunks, saving a copy to Drive after each. If Colab disconnects, run all cells
+   again: it resumes from the newest copy on Drive. The last cell checks the index opens and
+   searches, and writes `CRECSearch-final.tar` and its `.sha256` to Drive.
+3. On the Mac, once Drive has the final files:
+
+   ```
+   scripts/unpack_from_colab.sh "$HOME/Library/CloudStorage/GoogleDrive-<you>/My Drive/CRECSearch-colab"
+   ```
+
+   It checks the SHA-256, moves `~/CRECSearch` aside to `~/CRECSearch.before-colab-<date>`
+   (never deletes it), unpacks the Colab copy, puts the Mac's `embed_batch` and
+   `embed_clear_every` back and shows `crecsearch status`. When search works, delete the
+   backup and the Drive files.
+
+**Costs.** An A100 uses about 5.4 Colab compute units an hour (about $0.54 an hour at $0.10 a unit;
+set your own rate in the notebook's first cell). The notebook's timing step prints the
+estimate for your run; checkpoints add a few minutes per chunk. Drive needs room for about
+more than twice the index (the packed copy, two checkpoints without the raw files, and the final copy);
+the 15 GB free Drive may not be enough.

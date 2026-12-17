@@ -34,6 +34,9 @@ from crecsearch.sources import DEFAULT_REGISTRY, Registry
 __all__ = ["main", "Deps"]
 
 RUNNING_NAME = "RUNNING"
+# Written by scripts/pack_for_colab.sh when the index is packed to be embedded elsewhere (Colab):
+# while it exists no run may change this copy (only one copy may be worked on at a time).
+MOVED_NAME = "MOVED"
 CAFFEINATED = "CRECSEARCH_CAFFEINATED"
 DEFAULT_HOME = "~/CRECSearch"
 RELIST_BACK_DAYS = 7
@@ -135,6 +138,24 @@ def _running_pid(home: Path) -> int | None:
     return pid if _alive(pid) else None
 
 
+def _moved_note(home: Path) -> str | None:
+    """The text of home/MOVED (why and when the index was packed to go elsewhere), if any."""
+    try:
+        return (home / MOVED_NAME).read_text().strip() or "(no details)"
+    except OSError:
+        return None
+
+
+def _refuse_moved(home: Path) -> None:
+    note = _moved_note(home)
+    if note is not None:
+        raise CliError(
+            f"This index was packed to be worked on elsewhere: {note}\n"
+            f"Only one copy may be worked on at a time. Bring the copy back with "
+            f"scripts/unpack_from_colab.sh; if that copy is abandoned, delete {home / MOVED_NAME} "
+            f"to work on this one again.")
+
+
 class _Running:
     """`home/RUNNING` holds the pid of the index run in progress (sync refuses while it lives)."""
 
@@ -143,6 +164,7 @@ class _Running:
         self.path = home / RUNNING_NAME
 
     def __enter__(self):
+        _refuse_moved(self.home)
         self.home.mkdir(parents=True, exist_ok=True)
         pid = _running_pid(self.home)
         if pid is not None and pid != os.getpid():
@@ -215,9 +237,10 @@ def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, o
         relist_years=(), retry_failed=False) -> Status:
     """Run the indexer with the real client and embedder for the settings stored at `home`."""
     cfg = _config(home)
-    key = _key(deps)
+    client = None  # embedding alone never asks govinfo, so it needs no key (e.g. on Colab)
+    if only != "embed":
+        client = deps.make_client(_key(deps), cfg.int("rate_share_pct") / 100)
     _show_download_changes()
-    client = deps.make_client(key, cfg.int("rate_share_pct") / 100)
     embedder = deps.make_embedder(cfg) if only != "download" else None
     return indexer.run(home, client, embedder, sources=sources, start=start, end=end,
                        stop=threading.Event(), on_status=_print_status_line, only=only,
@@ -266,7 +289,9 @@ def cmd_index(args, deps: Deps, argv: Sequence[str]) -> int:
                 or args.retry_failed):
             raise CliError("--rebuild takes no --source, --from, --to, --only or --retry-failed.", 2)
     _check_sources(args.source or [], deps)
-    _key(deps)  # fail before restarting under caffeinate or loading a model
+    if args.only != "embed" or args.rebuild:
+        _key(deps)  # fail before restarting under caffeinate or loading a model
+    _refuse_moved(home)
     _under_caffeinate(argv, deps)
     if args.rebuild:
         return _rebuild(home, deps)
@@ -315,6 +340,7 @@ def cmd_update(args, deps: Deps, argv: Sequence[str]) -> int:
     home = _home(args, deps)
     if not _has_index(home):
         raise CliError(f"No Record index at {home}; run crecsearch sync from the Mac first.")
+    _refuse_moved(home)
     today = deps.today()
     last = _last_indexed(home)
     start = date(today.year - 1, 1, 1)
@@ -468,6 +494,9 @@ def cmd_status(args, deps: Deps, argv) -> int:
     pid = _running_pid(home)
     print(f"Index: {target}")
     print(f"Run: {'running (pid %d)' % pid if pid else 'not running'}")
+    moved = _moved_note(home)
+    if moved is not None:
+        print(f"Moved: {moved}")
     for key, c in status.counts.items():
         print(f"{key}: listed {c['listed']}, downloaded {c['downloaded']}, "
               f"indexed {c['indexed']}, failed {c['failed']}")
