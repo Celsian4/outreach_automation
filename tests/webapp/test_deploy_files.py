@@ -730,3 +730,53 @@ def test_docs_use_one_ssh_login_placeholder():
     logins = set(re.findall(r"\b(\w+)@203\.0\.113\.10", guide + web))
     assert logins == {"ubuntu"}, logins
     assert "sudoers" in guide and "ubuntu ALL=(root)" in web
+
+
+def _dockerignore_excludes(path: str) -> bool:
+    """Whether .dockerignore keeps ``path`` (relative to the build context) out of the build.
+
+    Docker's rules, as far as this file uses them: patterns are read in order, the last one that
+    matches decides, ``!`` re-includes, and a pattern matching a folder covers what is inside it.
+    """
+    import fnmatch
+    excluded = False
+    for raw in _text(ROOT / ".dockerignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negate = line.startswith("!")
+        pattern = line.lstrip("!").rstrip("/")
+        parts = path.split("/")
+        prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+        if any(fnmatch.fnmatchcase(p, pattern) for p in prefixes):
+            excluded = not negate
+    return excluded
+
+
+def _dockerfile_copy_sources() -> list[str]:
+    sources = []
+    for line in _text(ROOT / "Dockerfile").splitlines():
+        words = line.split()
+        if not words or words[0] not in ("COPY", "ADD"):
+            continue
+        args = [w for w in words[1:] if not w.startswith("--")]
+        sources += args[:-1]
+    return sources
+
+
+def test_dockerignore_lets_in_everything_the_dockerfile_copies():
+    # Each COPY source must reach the build context, or `docker build` stops at that line.
+    sources = _dockerfile_copy_sources()
+    assert sources
+    left_out = [s for s in sources if _dockerignore_excludes(s.rstrip("/"))]
+    assert not left_out, f".dockerignore keeps these out of the build: {left_out}"
+    for folder in [s for s in sources if (ROOT / s).is_dir()]:
+        for f in (ROOT / folder).rglob("*.py"):
+            rel = f.relative_to(ROOT).as_posix()
+            if "__pycache__" not in rel:
+                assert not _dockerignore_excludes(rel), rel
+
+
+def test_dockerignore_keeps_secrets_and_data_out():
+    for path in (".env", "deploy/.env", ".git/config", "tests/fixtures/x.html", ".venv/bin/python"):
+        assert _dockerignore_excludes(path), path

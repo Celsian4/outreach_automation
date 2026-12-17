@@ -2,9 +2,12 @@
 *
 !Dockerfile
 !deploy/requirements.lock
+!deploy/requirements-search.txt
+!deploy/fetch-model.py
 !pyproject.toml
 !README.md
 !templatemerge/
 !webapp/
+!crecsearch/
 **/__pycache__
 **/*.pyc
