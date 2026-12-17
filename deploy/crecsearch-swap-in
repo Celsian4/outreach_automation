@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Installed by deploy/setup.sh as /usr/local/bin/crecsearch-swap-in. "crecsearch sync" on the
+# Mac runs it over ssh (with sudo) to swap a copied index in:
+#
+#   crecsearch-swap-in --incoming /opt/templatemerge/data/record/incoming-NNN \
+#                      --current /opt/templatemerge/data/record/current
+#
+# It runs "crecsearch swap-in" inside the indexer container, so the paths on the host are
+# translated to the container's. --incoming must be an existing incoming-* folder directly in
+# the record folder, --current exactly the record folder's "current"; each given once.
+# A copy holding a symbolic link is refused. After the swap the previous index is deleted.
+# It holds the host lock that the nightly update (crecsearch-update.service) also holds, so a
+# swap never lands in the middle of an update. Only after a successful swap is the new index
+# given to the container's user: if the swap fails, the copy stays owned by the ssh user, so a
+# retried "crecsearch sync" can rsync into it again.
+
+BASE=/opt/templatemerge
+RECORD="$BASE/data/record"
+LOCK=/run/crecsearch.lock
+APP_UID=10001
+
+[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+usage() { echo "Usage: crecsearch-swap-in --incoming $RECORD/incoming-NNN --current $RECORD/current" >&2; exit 2; }
+
+incoming= current=
+while [[ $# -gt 0 ]]; do
+    [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; usage; }
+    flag=$1 path=$2
+    shift 2
+    [[ $path != *..* ]] || { echo "Not allowed: $path" >&2; exit 2; }
+    case $flag in
+        --incoming)
+            [[ -z $incoming ]] || { echo "--incoming given twice" >&2; exit 2; }
+            name=${path#"$RECORD"/}
+            [[ $path == "$RECORD"/incoming-* && $name != */* && -d $path && ! -L $path ]] \
+                || { echo "No such copy: $path" >&2; exit 2; }
+            incoming=$path
+            ;;
+        --current)
+            [[ -z $current ]] || { echo "--current given twice" >&2; exit 2; }
+            [[ $path == "$RECORD/current" ]] || { echo "--current must be $RECORD/current" >&2; exit 2; }
+            current=$path
+            ;;
+        *) usage ;;
+    esac
+done
+[[ -n $incoming && -n $current ]] || usage
+
+exec 9>"$LOCK"
+if ! flock -n 9; then
+    echo "The nightly Record update is running on the server, so the copy wasn't swapped in." >&2
+    echo "Run crecsearch sync again after it finishes (it only repeats the switch)." >&2
+    exit 75
+fi
+# a copied index holds no links: one planted in the copy is never swapped in or chowned
+if [[ -n $(find "$incoming" -type l -print -quit) ]]; then
+    echo "The copy in $incoming contains a symbolic link; it wasn't swapped in." >&2
+    exit 2
+fi
+# --drop-old: the previous index is deleted right after the swap (no rollback copy; the Mac
+# holds the index, and a sync restores it), so the server never holds three copies
+"$BASE/compose.sh" run --rm --no-deps -T indexer python -m crecsearch swap-in \
+    --incoming "/data/record/${incoming#"$RECORD"/}" --current /data/record/current --drop-old
+# rsync ran as the ssh user; the indexer container's user must own the index it updates. Only
+# the owner changes: the files keep the record folder's group (group writable), so the next
+# sync's rsync may hard-link the unchanged ones. -h -P: never follow a link.
+[[ -d $current && ! -L $current ]] || { echo "$current is not a folder; not changing its owner." >&2; exit 1; }
+chown -R -h -P "$APP_UID" "$current"

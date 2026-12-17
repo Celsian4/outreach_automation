@@ -1,0 +1,18 @@
+{
+  "era": "CREC-2025",
+  "extractors": {
+    "CREC-2025-09-10-pt1-PgS6512-3": "direct"
+  },
+  "granules": [
+    "CREC-2025-09-10-pt1-PgS6512-3"
+  ],
+  "link_keys": {
+    "CREC-2025-09-10-pt1-PgS6512-3": "txtLink"
+  },
+  "ok": true,
+  "package": "CREC-2025-09-10",
+  "pdf_pages": {},
+  "pdf_saved": {},
+  "recorded": "2026-12-15",
+  "warnings": []
+}

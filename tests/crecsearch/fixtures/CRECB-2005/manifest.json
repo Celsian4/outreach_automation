@@ -1,0 +1,18 @@
+{
+  "era": "CRECB-2005",
+  "extractors": {
+    "CRECB-2005-pt3-Pg2899-7": "direct"
+  },
+  "granules": [
+    "CRECB-2005-pt3-Pg2899-7"
+  ],
+  "link_keys": {
+    "CRECB-2005-pt3-Pg2899-7": "txtLink"
+  },
+  "ok": true,
+  "package": "CRECB-2005-pt3",
+  "pdf_pages": {},
+  "pdf_saved": {},
+  "recorded": "2026-12-15",
+  "warnings": []
+}

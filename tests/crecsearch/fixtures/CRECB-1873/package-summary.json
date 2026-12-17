@@ -1,0 +1,45 @@
+{
+  "agency": " ",
+  "branch": "legislative",
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "GPO",
+  "collectionName": "Additional Government Publications",
+  "congress": "43",
+  "dateIssued": "1873-03-26",
+  "detailsLink": "https://www.govinfo.gov/app/details/GPO-CRECB-1873-pt1-v1",
+  "docClass": "CRECB",
+  "documentNumber": "1",
+  "documentType": "CRECB",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/premis",
+    "zipLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/zip"
+  },
+  "federalPublicationName": "Congressional Record (Bound Edition)",
+  "fields": [
+    {
+      "name": "volume",
+      "value": "1"
+    },
+    {
+      "name": "partNumber",
+      "value": "1"
+    },
+    {
+      "name": "sessionYear",
+      "value": "1873"
+    }
+  ],
+  "governmentAuthor1": "Congress",
+  "granulesLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T08:29:01Z",
+  "otherIdentifier": {
+    "ils-system-id": "000632028"
+  },
+  "packageId": "GPO-CRECB-1873-pt1-v1",
+  "publisher": "U.S. Government Publishing Office",
+  "session": "0",
+  "suDocClassNumber": "X 1.1:",
+  "title": "Volume 1, Part 1 (March 4, 1873 to March 26, 1873)"
+}

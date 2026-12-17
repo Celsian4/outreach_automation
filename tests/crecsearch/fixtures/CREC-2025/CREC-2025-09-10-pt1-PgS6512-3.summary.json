@@ -1,0 +1,400 @@
+{
+  "bookNumber": "1",
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "CREC",
+  "collectionName": "Congressional Record",
+  "committees": [
+    {
+      "authorityId": "ssju00",
+      "chamber": "S",
+      "committeeName": "Committee on the Judiciary",
+      "type": "S"
+    },
+    {
+      "authorityId": "hsju00",
+      "chamber": "H",
+      "committeeName": "Committee on the Judiciary",
+      "type": "S"
+    },
+    {
+      "authorityId": "sssb00",
+      "chamber": "S",
+      "committeeName": "Committee on Small Business and Entrepreneurship",
+      "type": "S"
+    },
+    {
+      "authorityId": "ssas00",
+      "chamber": "S",
+      "committeeName": "Committee on Armed Services",
+      "type": "S"
+    }
+  ],
+  "dateIssued": "2025-09-10",
+  "detailsLink": "https://www.govinfo.gov/app/details/CREC-2025-09-10/CREC-2025-09-10-pt1-PgS6512-3",
+  "docClass": "CREC",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6512-3/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6512-3/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/premis",
+    "txtLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6512-3/htm",
+    "zipLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/zip"
+  },
+  "granuleClass": "SENATE",
+  "granuleDate": "2025-09-10",
+  "granuleId": "CREC-2025-09-10-pt1-PgS6512-3",
+  "granulesLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T01:04:13Z",
+  "members": [
+    {
+      "bioGuideId": "T000250",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Thune, John",
+      "name": [
+        {
+          "authority-fnf": "John Thune",
+          "authority-lnf": "Thune, John",
+          "authority-other": "John R. Thune",
+          "parsed": "Mr. THUNE"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "SD"
+    },
+    {
+      "bioGuideId": "S000148",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Schumer, Charles E.",
+      "name": [
+        {
+          "authority-fnf": "Charles E. Schumer",
+          "authority-lnf": "Schumer, Charles E.",
+          "authority-other": "Charles Schumer",
+          "parsed": "Mr. SCHUMER"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "NY"
+    },
+    {
+      "bioGuideId": "B001261",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Barrasso, John",
+      "name": [
+        {
+          "authority-fnf": "John Barrasso",
+          "authority-lnf": "Barrasso, John",
+          "parsed": "Mr. BARRASSO"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "WY"
+    },
+    {
+      "bioGuideId": "S001194",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Schatz, Brian",
+      "name": [
+        {
+          "authority-fnf": "Brian Schatz",
+          "authority-lnf": "Schatz, Brian",
+          "parsed": "Mr. SCHATZ"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "HI"
+    },
+    {
+      "bioGuideId": "D000563",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Durbin, Richard J.",
+      "name": [
+        {
+          "authority-fnf": "Richard J. Durbin",
+          "authority-lnf": "Durbin, Richard J.",
+          "authority-other": "Richard Durbin",
+          "parsed": "Mr. DURBIN"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "IL"
+    },
+    {
+      "bioGuideId": "C001056",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Cornyn, John",
+      "name": [
+        {
+          "authority-fnf": "John Cornyn",
+          "authority-lnf": "Cornyn, John",
+          "parsed": "Mr. CORNYN"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "TX"
+    },
+    {
+      "bioGuideId": "G000386",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Grassley, Chuck",
+      "name": [
+        {
+          "authority-fnf": "Chuck Grassley",
+          "authority-lnf": "Grassley, Chuck",
+          "authority-other": "Chuck E. Grassley",
+          "parsed": "Mr. GRASSLEY"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "IA"
+    },
+    {
+      "bioGuideId": "W000800",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Welch, Peter",
+      "name": [
+        {
+          "authority-fnf": "Peter Welch",
+          "authority-lnf": "Welch, Peter",
+          "parsed": "Mr. WELCH"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "VT"
+    },
+    {
+      "bioGuideId": "C001114",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Curtis, John R.",
+      "name": [
+        {
+          "authority-fnf": "John R. Curtis",
+          "authority-lnf": "Curtis, John R.",
+          "authority-other": "John Curtis",
+          "parsed": "Mr. CURTIS"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "UT"
+    },
+    {
+      "bioGuideId": "E000295",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Ernst, Joni",
+      "name": [
+        {
+          "authority-fnf": "Joni Ernst",
+          "authority-lnf": "Ernst, Joni",
+          "parsed": "Ms. ERNST"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "IA"
+    },
+    {
+      "bioGuideId": "M000133",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Markey, Edward J.",
+      "name": [
+        {
+          "authority-fnf": "Edward J. Markey",
+          "authority-lnf": "Markey, Edward J.",
+          "authority-other": "Edward Markey",
+          "parsed": "Mr. MARKEY"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "MA"
+    },
+    {
+      "bioGuideId": "G000574",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Gallego, Ruben",
+      "name": [
+        {
+          "authority-fnf": "Ruben Gallego",
+          "authority-lnf": "Gallego, Ruben",
+          "parsed": "Mr. GALLEGO"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "AZ"
+    },
+    {
+      "bioGuideId": "T000278",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Tuberville, Tommy",
+      "name": [
+        {
+          "authority-fnf": "Tommy Tuberville",
+          "authority-lnf": "Tuberville, Tommy",
+          "parsed": "Mr. TUBERVILLE"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "AL"
+    },
+    {
+      "bioGuideId": "C001075",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Cassidy, Bill",
+      "name": [
+        {
+          "authority-fnf": "Bill Cassidy",
+          "authority-lnf": "Cassidy, Bill",
+          "parsed": "Mr. CASSIDY"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "LA"
+    },
+    {
+      "bioGuideId": "P000145",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Padilla, Alex",
+      "name": [
+        {
+          "authority-fnf": "Alex Padilla",
+          "authority-lnf": "Padilla, Alex",
+          "parsed": "Mr. PADILLA"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "CA"
+    },
+    {
+      "bioGuideId": "M001169",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Murphy, Christopher",
+      "name": [
+        {
+          "authority-fnf": "Christopher Murphy",
+          "authority-lnf": "Murphy, Christopher",
+          "authority-other": "Christopher S. Murphy",
+          "parsed": "Mr. MURPHY"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "CT"
+    },
+    {
+      "bioGuideId": "M001176",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Merkley, Jeff",
+      "name": [
+        {
+          "authority-fnf": "Jeff Merkley",
+          "authority-lnf": "Merkley, Jeff",
+          "parsed": "Mr. MERKLEY"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "OR"
+    },
+    {
+      "bioGuideId": "B001243",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Blackburn, Marsha",
+      "name": [
+        {
+          "authority-fnf": "Marsha Blackburn",
+          "authority-lnf": "Blackburn, Marsha",
+          "parsed": "Mrs. BLACKBURN"
+        }
+      ],
+      "party": "R",
+      "role": "SPEAKING",
+      "state": "TN"
+    },
+    {
+      "bioGuideId": "G000555",
+      "chamber": "S",
+      "congress": "119",
+      "memberName": "Gillibrand, Kirsten E.",
+      "name": [
+        {
+          "authority-fnf": "Kirsten E. Gillibrand",
+          "authority-lnf": "Gillibrand, Kirsten E.",
+          "authority-other": "Kirsten Gillibrand",
+          "parsed": "Mrs. GILLIBRAND"
+        }
+      ],
+      "party": "D",
+      "role": "SPEAKING",
+      "state": "NY"
+    }
+  ],
+  "packageId": "CREC-2025-09-10",
+  "packageLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/summary",
+  "pagePrefix": "S",
+  "references": [
+    {
+      "collectionCode": "BILLS",
+      "collectionName": "Congressional Bills",
+      "contents": [
+        {
+          "congress": "119",
+          "number": "382",
+          "type": "SRES"
+        },
+        {
+          "congress": "119",
+          "number": "382",
+          "type": "SRES"
+        },
+        {
+          "congress": "119",
+          "number": "853",
+          "type": "S"
+        },
+        {
+          "congress": "119",
+          "number": "1573",
+          "type": "S"
+        },
+        {
+          "congress": "119",
+          "number": "2296",
+          "type": "S"
+        }
+      ]
+    }
+  ],
+  "relatedLink": "https://api.govinfo.gov/related/CREC-2025-09-10-pt1-PgS6512-3",
+  "subGranuleClass": "SLEGISLATIVE",
+  "title": "LEGISLATIVE SESSION"
+}

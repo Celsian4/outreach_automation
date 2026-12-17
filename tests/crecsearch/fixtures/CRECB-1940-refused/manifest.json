@@ -1,0 +1,63 @@
+{
+  "package": "GPO-CRECB-1940-pt1-v86",
+  "recorded": "2026-12-16",
+  "code": "166d82f",
+  "units": [
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-12-1",
+      "status": "refused",
+      "case": "year read as page",
+      "error": "ValueError: GPO-CRECB-1940-pt1-v86-12-1: PDF page 3's running header reads 1940, which the other pages' headers don't confirm; not indexed rather than cited with a page that may be wrong",
+      "pdf_pages": 4
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-25-1",
+      "status": "refused",
+      "case": "year read as page, on PDF page 1",
+      "error": "ValueError: GPO-CRECB-1940-pt1-v86-25-1: PDF page 1's running header reads 1940, which the other pages' headers don't confirm; not indexed rather than cited with a page that may be wrong",
+      "pdf_pages": 31
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-18-2",
+      "status": "refused",
+      "case": "day of month read as page",
+      "error": "ValueError: GPO-CRECB-1940-pt1-v86-18-2: PDF page 14's running header reads 29, which the other pages' headers don't confirm; not indexed rather than cited with a page that may be wrong",
+      "pdf_pages": 32
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-20-1",
+      "status": "refused",
+      "case": "other unconfirmed number (887)",
+      "error": "ValueError: GPO-CRECB-1940-pt1-v86-20-1: PDF page 22's running header reads 887, which the other pages' headers don't confirm; not indexed rather than cited with a page that may be wrong",
+      "pdf_pages": 62
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-17-2",
+      "status": "refused",
+      "case": "ambiguous header",
+      "error": "ValueError: GPO-CRECB-1940-pt1-v86-17-2: PDF page 28's running header is ambiguous ([25, 714]); not indexed rather than cited with a page that may be wrong",
+      "pdf_pages": 29
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-18-1",
+      "status": "refused",
+      "case": "ambiguous header",
+      "error": "ValueError: GPO-CRECB-1940-pt1-v86-18-1: PDF page 6's running header is ambiguous ([29, 720]); not indexed rather than cited with a page that may be wrong",
+      "pdf_pages": 23
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-17-1",
+      "status": "indexed",
+      "case": "indexed",
+      "error": null,
+      "pdf_pages": 27
+    },
+    {
+      "granule": "GPO-CRECB-1940-pt1-v86-2-2",
+      "status": "indexed",
+      "case": "indexed",
+      "error": null,
+      "pdf_pages": 13
+    }
+  ]
+}

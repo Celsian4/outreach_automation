@@ -1,0 +1,45 @@
+{
+  "agency": " ",
+  "branch": "legislative",
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "GPO",
+  "collectionName": "Additional Government Publications",
+  "congress": "74",
+  "dateIssued": "1935-03-28",
+  "detailsLink": "https://www.govinfo.gov/app/details/GPO-CRECB-1935-pt4-v79",
+  "docClass": "CRECB",
+  "documentNumber": "4",
+  "documentType": "CRECB",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/premis",
+    "zipLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/zip"
+  },
+  "federalPublicationName": "Congressional Record (Bound Edition)",
+  "fields": [
+    {
+      "name": "volume",
+      "value": "79"
+    },
+    {
+      "name": "partNumber",
+      "value": "4"
+    },
+    {
+      "name": "sessionYear",
+      "value": "1935"
+    }
+  ],
+  "governmentAuthor1": "Congress",
+  "granulesLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T08:49:34Z",
+  "otherIdentifier": {
+    "ils-system-id": "000632028"
+  },
+  "packageId": "GPO-CRECB-1935-pt4-v79",
+  "publisher": "U.S. Government Publishing Office",
+  "session": "1",
+  "suDocClassNumber": "X 1.1:",
+  "title": "Volume 79, Part 4 (March 13, 1935 to March 28, 1935)"
+}

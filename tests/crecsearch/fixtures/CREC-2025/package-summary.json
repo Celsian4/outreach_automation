@@ -1,0 +1,38 @@
+{
+  "bookCount": "1",
+  "branch": "legislative",
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "CREC",
+  "collectionName": "Congressional Record",
+  "congress": "119",
+  "dateIssued": "2025-09-10",
+  "detailsLink": "https://www.govinfo.gov/app/details/CREC-2025-09-10",
+  "docClass": "CREC",
+  "documentType": "CREC",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/mods",
+    "pdfDailyDigestLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/pdf/dailydigest",
+    "pdfExtensionsLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/pdf/extensions",
+    "pdfHouseLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/pdf/house",
+    "pdfLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/pdf",
+    "pdfSenateLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/pdf/senate",
+    "premisLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/premis",
+    "zipLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/zip"
+  },
+  "governmentAuthor1": "Congress",
+  "granulesLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules?offsetMark=*&pageSize=100",
+  "issue": "148",
+  "lastModified": "2026-12-02T01:04:13Z",
+  "otherIdentifier": {
+    "ils-system-id": "000568013",
+    "migrated-doc-id": "CR10SE25",
+    "stock-number": "752-002-00000-2"
+  },
+  "packageId": "CREC-2025-09-10",
+  "pages": "139",
+  "publisher": "U.S. Government Publishing Office",
+  "session": "1",
+  "suDocClassNumber": "X 1.1/A:, X/A.",
+  "title": "Congressional Record Volume 171, Issue 148, (September 10, 2025)",
+  "volume": "171"
+}

@@ -1,0 +1,13 @@
+# Installed by deploy/install-search-timer.sh into /etc/systemd/system/, with the time below
+# replaced by the site's "update_hour" setting, in the site's time zone (TEMPLATEMERGE_TZ in
+# the server's .env), as they were when setup.sh or update.sh last ran. (Changing either later
+# means running update.sh again.)
+[Unit]
+Description=Nightly Record search index update
+
+[Timer]
+OnCalendar=*-*-* 03:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

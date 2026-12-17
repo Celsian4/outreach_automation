@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Record search - TemplateMerge{% endblock %}
+{% block content %}
+<h1>Record search</h1>
+{% if cov and cov.first %}
+<p class="muted coverage">Indexed: {{ cov.first }}-{{ cov.last }}{% if cov.sources %} ({{ cov.sources|join(", ") }}){% endif %}.
+  {% if cov.missing %}Not searchable yet: {{ cov.missing|join(", ") }}{% if cov.more %} and {{ cov.more }} more{% endif %}.{% endif %}
+  <a href="/settings">Settings</a></p>
+{% endif %}
+<form method="get" action="/record/results" class="card stack record-form">
+  <label>What is the topic? Describe it in plain words.
+    <textarea name="q" rows="3" maxlength="2000" required>{{ form.q }}</textarea>
+  </label>
+  <div class="row">
+    <label>Years <input name="from" inputmode="numeric" size="5" maxlength="4" value="{{ form['from'] }}"></label>
+    <label>to <input name="to" inputmode="numeric" size="5" maxlength="4" value="{{ form.to }}"></label>
+    <label>Chamber
+      <select name="chamber">
+        <option value="">All</option>
+        {% for key, label in (chambers or {}).items() %}
+        <option value="{{ key }}"{% if form.chamber == key %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% if cov and cov.sources %}
+    <label>Source
+      <select name="source">
+        <option value="">All</option>
+        {% for name in cov.sources %}
+        <option value="{{ name }}"{% if form.source == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <button type="submit">Search</button>
+  </div>
+</form>
+{% if problem %}
+<p class="message error">{{ problem }}</p>
+{% endif %}
+{% if result is not none %}
+  {% if slow_note %}<p class="muted">{{ slow_note }}</p>{% endif %}
+  {% if not debates %}
+  <p class="muted">Nothing matched. Try other words or wider years.</p>
+  {% else %}
+  <div class="row">
+    <button type="button" id="copy-citations">Copy citations</button>
+    <a href="/record/export.xlsx?{{ request.url.query }}">Export</a>
+    <span class="muted">{{ debates|length }} debate{{ "" if debates|length == 1 else "s" }}</span>
+  </div>
+  {% for hit in debates %}
+  <section class="card result" id="result-{{ loop.index }}">
+    <h2>{{ loop.index }}. {{ hit.debate.heading }}</h2>
+    <p class="muted">{{ helpers.chamber(hit.debate.chamber) }}, {{ helpers.date(hit.debate.date) }}
+      ({{ helpers.congress(hit.unit.congress, hit.unit.session) }}) - {{ hit.debate.source }}</p>
+    <p>Debate focus: <strong>{{ helpers.focus(hit.matched, hit.total) }}</strong>
+      ({{ hit.matched }} of {{ hit.total }} passages match)
+      {% if hit.unit.scanned or (hit.passages|selectattr("passage.scanned")|list) %}
+      <span class="scanned">Scanned text: check the PDF before quoting.</span>{% endif %}</p>
+    {% for ph in hit.passages %}
+    <blockquote>&hellip;{{ helpers.marked(ph.passage.text, ph.highlight) }}&hellip;</blockquote>
+    <p>{{ ph.passage.citation }}
+      <a href="{{ ph.passage.pdf_url }}" rel="noopener noreferrer">PDF page</a>
+      <a href="{{ hit.unit.details_url }}" rel="noopener noreferrer">govinfo</a></p>
+    {% endfor %}
+    <p><a href="/record/debate/{{ helpers.quote(hit.debate.debate_id) }}?q={{ helpers.quote(q) }}">Show all passages of this debate</a></p>
+  </section>
+  {% endfor %}
+  <pre id="citations" class="report">{% for c in citations %}{{ c }}
+{% endfor %}</pre>
+  {% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/record.js"></script>{% endblock %}

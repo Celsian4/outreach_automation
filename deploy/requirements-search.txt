@@ -1,0 +1,12 @@
+# Record search extras for the website image (the Dockerfile installs CPU-only torch from
+# https://download.pytorch.org/whl/cpu first, then this, then the app's ".[search]").
+# Pinned, with the same pins in pyproject.toml's "search" extra, so the Mac's document vectors
+# and the server's query vectors come from the same library code (the model's own files are
+# pinned by the index's model_revision setting). sentence-transformers 6.3.0 needs
+# transformers >=5,<6; 5.27.1 was the latest when pinned. torch stays unpinned (CPU wheel).
+# Loading google/embeddinggemma-2 fails without pillow and torchvision (seen on the Mac with
+# these versions).
+sentence-transformers==6.3.0
+transformers==5.27.1
+pillow==13.0.0
+torchvision==0.29.2

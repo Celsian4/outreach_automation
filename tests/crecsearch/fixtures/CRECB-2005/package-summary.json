@@ -1,0 +1,31 @@
+{
+  "branch": "legislative",
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "CRECB",
+  "collectionName": "Congressional Record (Bound Edition)",
+  "congress": "109",
+  "dateIssued": "2005-03-10",
+  "detailsLink": "https://www.govinfo.gov/app/details/CRECB-2005-pt3",
+  "docClass": "CRECB",
+  "documentType": "CRECB",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/premis",
+    "zipLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/zip"
+  },
+  "governmentAuthor1": "Congress",
+  "granulesLink": "https://api.govinfo.gov/packages/CRECB-2005-pt3/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T00:41:43Z",
+  "otherIdentifier": {
+    "ils-system-id": "000632028",
+    "migrated-doc-id": "br28fe05"
+  },
+  "packageId": "CRECB-2005-pt3",
+  "pages": "1524",
+  "publisher": "U.S. Government Publishing Office",
+  "session": "1",
+  "suDocClassNumber": "X 1.1:",
+  "title": "Congressional Record (Bound Edition), Volume 151 (2005), Part 3",
+  "volume": "151"
+}

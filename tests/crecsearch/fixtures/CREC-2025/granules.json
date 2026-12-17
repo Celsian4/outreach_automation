@@ -1,0 +1,1565 @@
+{
+  "granules": [
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH-FrontMatter",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH-FrontMatter/summary",
+      "title": "CONGRESSIONAL RECORD"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4167",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4167/summary",
+      "title": "House of Representatives"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4167-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4167-2/summary",
+      "title": "DESIGNATION OF SPEAKER PRO TEMPORE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4167-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4167-3/summary",
+      "title": "MORNING-HOUR DEBATE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4167-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4167-4/summary",
+      "title": "HONORING MALIK TODD MURRAY"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4167-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4167-5/summary",
+      "title": "CONGRATULATING MISS OHIO OLIVIA FOSSON AND MISS OHIO'S TEEN ALLISON PAYTON"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4168",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4168/summary",
+      "title": "CELEBRATING EXTRAORDINARY CAREER OF HERBERT BELLAMY, JR."
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4168-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4168-2/summary",
+      "title": "CELEBRATING MAVERICK INNOVATION GATEWAY GRAND OPENING"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4168-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4168-3/summary",
+      "title": "TAXING EXCESSIVE CEO PAY"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4169",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4169/summary",
+      "title": "HONORING BETTY ANN MATTHIES"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4169-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4169-2/summary",
+      "title": "MARKING SOLEMN EIGHTH ANNIVERSARY OF HURRICANES IRMA AND MARIA"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4170",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4170/summary",
+      "title": "COMMEMORATING THE LIFE AND LEGACY OF IRENE PEREZ PLOKE SGAMBELLURI"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4170-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4170-2/summary",
+      "title": "REMEMBERING 9/11"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4171",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4171/summary",
+      "title": "CELEBRATING 90 YEARS OF KREIDER FARMS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4171-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4171-2/summary",
+      "title": "MILLIONAIRES' TAX BREAKS IN BIG, UGLY BILL"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4171-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4171-3/summary",
+      "title": "SCOTUS' IMMIGRATION RAIDS ACTION"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4172",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4172/summary",
+      "title": "JEFFREY EPSTEIN'S ABUSE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4172-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4172-2/summary",
+      "title": "HONORING KELLY PIERCE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4173",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4173/summary",
+      "title": "HONORING BISHOP CALVIN WOODS, SR."
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4173-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4173-2/summary",
+      "title": "DATA COLLECTED BY DOGE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4173-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4173-3/summary",
+      "title": "FISCAL YEAR 2026 NDAA"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174/summary",
+      "title": "RECESS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-2/summary",
+      "title": "AFTER RECESS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-3/summary",
+      "title": "PRAYER"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-4/summary",
+      "title": "THE JOURNAL"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-5/summary",
+      "title": "PLEDGE OF ALLEGIANCE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-6/summary",
+      "title": "ANNOUNCEMENT BY THE SPEAKER PRO TEMPORE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-7",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-7/summary",
+      "title": "CELEBRATING ARLINGTON, TEXAS, CHAMBER OF COMMERCE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4174-8",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4174-8/summary",
+      "title": "NATIONAL GUARD IN PORTLAND"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4175",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4175/summary",
+      "title": "HONORING THE WINNER OF THE CLASH OF HIGHWAY 29, THE LAGRANGE COLLEGE PANTHERS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4175-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4175-2/summary",
+      "title": "HONORING MY PARENTS, CHRIS AND JACK MORRISON"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4175-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4175-3/summary",
+      "title": "TRUMP IS PROTECTING FAMILIES"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4175-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4175-4/summary",
+      "title": "RESTORE LIFESAVING FOOD AID FOR CHILDREN"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4175-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4175-5/summary",
+      "title": "RECOGNIZING MARY GRAY HARDY"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4176",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4176/summary",
+      "title": "WARNING TO SCARLETT WILSON"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4176-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4176-2/summary",
+      "title": "RECOGNIZING THE LIFE OF HUGH NIE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4176-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4176-3/summary",
+      "title": "RECOGNIZING AMERICORPS SENIORS FOSTER GRANDPARENT PROGRAM"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4176-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4176-4/summary",
+      "title": "HONORING SARAH KATZ"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4176-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4176-5/summary",
+      "title": "HONORING SENATOR FRED HARRIS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4176-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4176-6/summary",
+      "title": "STREAMLINING PROCUREMENT FOR EFFECTIVE EXECUTION AND DELIVERY AND NATIONAL DEFENSE AUTHORIZATION ACT FOR FISCAL YEAR 2026"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4213",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4213/summary",
+      "title": "RECESS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4213-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4213-2/summary",
+      "title": "AFTER RECESS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4213-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4213-3/summary",
+      "title": "STREAMLINING PROCUREMENT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4214",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4214/summary",
+      "title": "ANNOUNCEMENT BY THE SPEAKER"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4214-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4214-2/summary",
+      "title": "COMMUNICATION FROM THE CLERK OF THE HOUSE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4214-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4214-3/summary",
+      "title": "SWEARING IN OF THE HONORABLE JAMES WALKINSHAW, OF VIRGINIA, AS A MEMBER OF THE HOUSE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4215",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4215/summary",
+      "title": "WELCOMING THE HONORABLE JAMES WALKINSHAW TO THE HOUSE OF REPRESENTATIVES"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4215-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4215-2/summary",
+      "title": "ANNOUNCEMENT BY THE SPEAKER"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4215-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4215-3/summary",
+      "title": "STREAMLINING PROCUREMENT FOR EFFECTIVE EXECUTION AND DELIVERY AND NATIONAL DEFENSE AUTHORIZATION ACT FOR FISCAL YEAR 2026"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4224",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4224/summary",
+      "title": "Announcement by the Acting Chair"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4228",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4228/summary",
+      "title": "AUTHORIZING THE CLERK TO MAKE CORRECTIONS IN ENGROSSMENT OF H.R. 3838, STREAMLINING PROCUREMENT FOR EFFECTIVE EXECUTION AND DELIVERY AND NATIONAL DEFENSE AUTHORIZATION ACT FOR FISCAL YEAR 2026"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4228-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4228-2/summary",
+      "title": "HOUR OF MEETING ON TOMORROW"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4228-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4228-3/summary",
+      "title": "REMOVAL OF NAME OF MEMBER AS COSPONSOR OF H.R. 5239"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4228-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4228-4/summary",
+      "title": "REMOVAL OF NAME OF MEMBER AS COSPONSOR OF H.J. RES. 111"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4228-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4228-5/summary",
+      "title": "MOTION TO GO TO CONFERENCE ON H.R. 3944, MILITARY CONSTRUCTION, VETERANS AFFAIRS, AND RELATED AGENCIES APPROPRIATIONS ACT, 2026"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4228-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4228-6/summary",
+      "title": "Motion to Instruct Offered by Ms. DeLauro"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4230",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4230/summary",
+      "title": "CALLING FOR SUBSTANTIVE ACTION ON SHOOTINGS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4230-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4230-2/summary",
+      "title": "HONORING THE LIFE AND LEGACY OF CAPTAIN DANNIE NELSON WILSON, JR."
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4231",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4231/summary",
+      "title": "HONORING MICHAEL FRIEDMAN"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4231-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4231-2/summary",
+      "title": "GUN VIOLENCE IN SCHOOLS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4231-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4231-3/summary",
+      "title": "WELCOMING HIS ALL-HOLINESS ECUMENICAL PATRIARCH BARTHOLOMEW"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4231-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4231-4/summary",
+      "title": "HONORING SOPHIA L. REID"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4233",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4233/summary",
+      "title": "HONORING THE LIFE AND LEGACY OF CHARLIE KIRK"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4235",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4235/summary",
+      "title": "ADJOURNMENT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4235-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4235-2/summary",
+      "title": "OATH OF OFFICE MEMBERS, RESIDENT COMMISSIONER, AND DELEGATES"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4235-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4235-3/summary",
+      "title": "EXECUTIVE COMMUNICATIONS, ETC."
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4236",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4236/summary",
+      "title": "REPORTS OF COMMITTEES ON PUBLIC BILLS AND RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4236-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4236-2/summary",
+      "title": "PUBLIC BILLS AND RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4238",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4238/summary",
+      "title": "PRIVATE BILLS AND RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4238-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4238-2/summary",
+      "title": "Constitutional Authority Statement"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4238-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4238-3/summary",
+      "title": "Constitutional Authority Statement for H.R. 5242"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4238-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4238-4/summary",
+      "title": "Constitutional Authority Statement for H.R. 5243"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4238-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4238-5/summary",
+      "title": "Constitutional Authority Statement for H.R. 5244"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239/summary",
+      "title": "Constitutional Authority Statement for H.R. 5245"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-2/summary",
+      "title": "Constitutional Authority Statement for H.R. 5246"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-3/summary",
+      "title": "Constitutional Authority Statement for H.R. 5247"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-4/summary",
+      "title": "Constitutional Authority Statement for H.R. 5248"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-5/summary",
+      "title": "Constitutional Authority Statement for H.R. 5249"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-6/summary",
+      "title": "Constitutional Authority Statement for H.R. 5250"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-7",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-7/summary",
+      "title": "Constitutional Authority Statement for H.R. 5251"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-8",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-8/summary",
+      "title": "Constitutional Authority Statement for H.R. 5252"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-9",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-9/summary",
+      "title": "Constitutional Authority Statement for H.R. 5253"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-10",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-10/summary",
+      "title": "Constitutional Authority Statement for H.R. 5254"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-11",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-11/summary",
+      "title": "Constitutional Authority Statement for H.R. 5255"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-12",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-12/summary",
+      "title": "Constitutional Authority Statement for H.R. 5256"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-13",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-13/summary",
+      "title": "Constitutional Authority Statement for H.R. 5257"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-14",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-14/summary",
+      "title": "Constitutional Authority Statement for H.R. 5258"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-15",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-15/summary",
+      "title": "Constitutional Authority Statement for H.R. 5259"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-16",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-16/summary",
+      "title": "Constitutional Authority Statement for H.R. 5260"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-17",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-17/summary",
+      "title": "Constitutional Authority Statement for H.R. 5261"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-18",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-18/summary",
+      "title": "Constitutional Authority Statement for H.R. 5262"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-19",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-19/summary",
+      "title": "Constitutional Authority Statement for H.R. 5263"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-20",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-20/summary",
+      "title": "Constitutional Authority Statement for H.R. 5264"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-21",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-21/summary",
+      "title": "Constitutional Authority Statement for H.R. 5265"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-22",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-22/summary",
+      "title": "Constitutional Authority Statement for H.R. 5266"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-23",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-23/summary",
+      "title": "Constitutional Authority Statement for H.R. 5267"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-24",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-24/summary",
+      "title": "Constitutional Authority Statement for H.R. 5268"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-25",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-25/summary",
+      "title": "Constitutional Authority Statement for H.R. 5269"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-26",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-26/summary",
+      "title": "Constitutional Authority Statement for H.R. 5270"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-27",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-27/summary",
+      "title": "Constitutional Authority Statement for H.R. 5271"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-28",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-28/summary",
+      "title": "Constitutional Authority Statement for H.R. 5272"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-29",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-29/summary",
+      "title": "Constitutional Authority Statement for H.R. 5273"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-30",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-30/summary",
+      "title": "Constitutional Authority Statement for H.R. 5274"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-31",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-31/summary",
+      "title": "Constitutional Authority Statement for H.R. 5275"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-32",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-32/summary",
+      "title": "Constitutional Authority Statement for H.R. 5276"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-33",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-33/summary",
+      "title": "Constitutional Authority Statement for H.R. 5277"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-34",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-34/summary",
+      "title": "Constitutional Authority Statement for H.R. 5278"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-35",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-35/summary",
+      "title": "Constitutional Authority Statement for H.R. 5279"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-36",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-36/summary",
+      "title": "Constitutional Authority Statement for H.R. 5280"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-37",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-37/summary",
+      "title": "Constitutional Authority Statement for H.R. 5281"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-38",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-38/summary",
+      "title": "Constitutional Authority Statement for H.R. 5282"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-39",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-39/summary",
+      "title": "Constitutional Authority Statement for H.R. 5283"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-40",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-40/summary",
+      "title": "Constitutional Authority Statement for H.R. 5284"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-41",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-41/summary",
+      "title": "Constitutional Authority Statement for H.R. 5285"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4239-42",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4239-42/summary",
+      "title": "Constitutional Authority Statement for H.R. 5286"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240/summary",
+      "title": "Constitutional Authority Statement for H.R. 5287"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-2/summary",
+      "title": "Constitutional Authority Statement for H.R. 5288"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-3/summary",
+      "title": "Constitutional Authority Statement for H.R. 5289"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-4/summary",
+      "title": "Constitutional Authority Statement for H.R. 5290"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-5/summary",
+      "title": "Constitutional Authority Statement for H.R. 5291"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-6/summary",
+      "title": "Constitutional Authority Statement for H.R. 5292"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-7",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-7/summary",
+      "title": "Constitutional Authority Statement for H.R. 5293"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-8",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-8/summary",
+      "title": "Constitutional Authority Statement for H.R. 5294"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-9",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-9/summary",
+      "title": "Constitutional Authority Statement for H.J. Res. 119"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-10",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-10/summary",
+      "title": "ADDITIONAL SPONSORS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-11",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-11/summary",
+      "title": "DELETIONS OF SPONSORS FROM PUBLIC BILLS AND RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "HOUSE",
+      "granuleId": "CREC-2025-09-10-pt1-PgH4240-12",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgH4240-12/summary",
+      "title": "PETITIONS, ETC."
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS-FrontMatter-12",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS-FrontMatter-12/summary",
+      "title": "CONGRESSIONAL RECORD"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511/summary",
+      "title": "Senate"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511-2/summary",
+      "title": "PRAYER"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511-3/summary",
+      "title": "PLEDGE OF ALLEGIANCE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511-4/summary",
+      "title": "DR. RABBI ARI BERMAN"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511-5/summary",
+      "title": "RESERVATION OF LEADER TIME"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511-6/summary",
+      "title": "RECOGNITION OF THE MAJORITY LEADER"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6511-7",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6511-7/summary",
+      "title": "RULES CHANGE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6512",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6512/summary",
+      "title": "MEASURES PLACED ON THE CALENDAR--S. 2748 AND H.R. 4553"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6512-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6512-2/summary",
+      "title": "CONCLUSION OF MORNING BUSINESS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6512-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6512-3/summary",
+      "title": "LEGISLATIVE SESSION"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6532",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6532/summary",
+      "title": "MORNING BUSINESS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6532-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6532-2/summary",
+      "title": "TRIBUTE TO BARBARA CUBIN"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6533",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6533/summary",
+      "title": "VOTE EXPLANATION"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6533-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6533-2/summary",
+      "title": "TRIBUTE TO MELISSA APPLETON"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6534",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6534/summary",
+      "title": "RECOGNIZING THE 2025 INDUCTEES OF THE ARKANSAS BROADCASTERS HALL OF FAME"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6534-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6534-2/summary",
+      "title": "RECOGNIZING THE 75TH ANNIVERSARY OF MERCY HOSPITAL IN ROGERS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6534-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6534-3/summary",
+      "title": "TRIBUTE TO CORPORAL WILLIAM \"BILLY\" BYRD"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6534-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6534-4/summary",
+      "title": "125TH ANNIVERSARY OF THE CHEYENNE CHAPTER OF THE DAUGHTERS OF THE AMERICAN REVOLUTION"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6535",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6535/summary",
+      "title": "TRIBUTE TO THOMAS B. HAGEN"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6536",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6536/summary",
+      "title": "TRIBUTE TO CHARLIE ZELLE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6536-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6536-2/summary",
+      "title": "MESSAGES FROM THE PRESIDENT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6536-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6536-3/summary",
+      "title": "EXECUTIVE MESSAGES REFERRED"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6536-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6536-4/summary",
+      "title": "MEASURES PLACED ON THE CALENDAR"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6536-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6536-5/summary",
+      "title": "EXECUTIVE AND OTHER COMMUNICATIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6537",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6537/summary",
+      "title": "EXECUTIVE REPORTS OF COMMITTEES"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6537-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6537-2/summary",
+      "title": "INTRODUCTION OF BILLS AND JOINT RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6538",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6538/summary",
+      "title": "SUBMISSION OF CONCURRENT AND SENATE RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6538-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6538-2/summary",
+      "title": "ADDITIONAL COSPONSORS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6539",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6539/summary",
+      "title": "STATEMENTS ON INTRODUCED BILLS AND JOINT RESOLUTIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6539-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6539-2/summary",
+      "title": "Introductory Statement on S. 2759"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6539-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6539-3/summary",
+      "title": "SENATE RESOLUTION 382--EXPRESSING THE SENSE OF THE SENATE THAT ASHLI BABBITT IS DISQUALIFIED FROM ELIGIBILITY FOR MILITARY FUNERAL HONORS UNDER SECTION 985 OF TITLE 10, UNITED STATES CODE"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6540",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6540/summary",
+      "title": "SENATE RESOLUTION 383--COMMEMORATING THE 80TH ANNIVERSARY OF THE CONCLUSION OF WORLD WAR II WITH THE SURRENDER OF IMPERIAL JAPAN AND HONORING VETERANS OF BOTH THE PACIFIC AND EUROPEAN THEATERS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6540-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6540-2/summary",
+      "title": "AMENDMENTS SUBMITTED AND PROPOSED"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6540-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6540-3/summary",
+      "title": "TEXT OF AMENDMENTS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6540-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6540-4/summary",
+      "title": "Text of Senate Amendment 3847"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6541",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6541/summary",
+      "title": "Text of Senate Amendment 3848"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6541-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6541-2/summary",
+      "title": "Text of Senate Amendment 3849"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6541-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6541-3/summary",
+      "title": "Text of Senate Amendment 3850"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6542",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6542/summary",
+      "title": "Text of Senate Amendment 3851"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6542-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6542-2/summary",
+      "title": "Text of Senate Amendment 3852"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6542-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6542-3/summary",
+      "title": "Text of Senate Amendment 3853"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6543",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6543/summary",
+      "title": "Text of Senate Amendment 3854"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6543-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6543-2/summary",
+      "title": "Text of Senate Amendment 3855"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6543-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6543-3/summary",
+      "title": "Text of Senate Amendment 3856"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6543-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6543-4/summary",
+      "title": "Text of Senate Amendment 3857"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6543-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6543-5/summary",
+      "title": "Text of Senate Amendment 3858"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6544",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6544/summary",
+      "title": "Text of Senate Amendment 3859"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6544-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6544-2/summary",
+      "title": "Text of Senate Amendment 3860"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545/summary",
+      "title": "Text of Senate Amendment 3861"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-2/summary",
+      "title": "Text of Senate Amendment 3862"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-3/summary",
+      "title": "Text of Senate Amendment 3863"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-4/summary",
+      "title": "Text of Senate Amendment 3864"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-5/summary",
+      "title": "Text of Senate Amendment 3865"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-6",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-6/summary",
+      "title": "Text of Senate Amendment 3866"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-7",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-7/summary",
+      "title": "Text of Senate Amendment 3867"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-8",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-8/summary",
+      "title": "Text of Senate Amendment 3868"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6545-9",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6545-9/summary",
+      "title": "Text of Senate Amendment 3869"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6546",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6546/summary",
+      "title": "Text of Senate Amendment 3870"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6546-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6546-2/summary",
+      "title": "Text of Senate Amendment 3871"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6546-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6546-3/summary",
+      "title": "Text of Senate Amendment 3872"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6546-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6546-4/summary",
+      "title": "AUTHORITY FOR COMMITTEES TO MEET"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6547",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6547/summary",
+      "title": "HARMFUL ALGAL BLOOM AND HYPOXIA RESEARCH AND CONTROL AMENDMENTS ACT OF 2025"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6549",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6549/summary",
+      "title": "FIRE READY NATION ACT OF 2025"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6555",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6555/summary",
+      "title": "ENHANCING FIRST RESPONSE ACT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6556",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6556/summary",
+      "title": "MODERNIZING ACCESS TO OUR PUBLIC OCEANS ACT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6557",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6557/summary",
+      "title": "COMMEMORATING THE 80TH ANNIVERSARY OF THE CONCLUSION OF WORLD WAR II WITH THE SURRENDER OF IMPERIAL JAPAN AND HONORING VETERANS OF BOTH THE PACIFIC AND EUROPEAN THEATERS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6557-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6557-2/summary",
+      "title": "ORDERS FOR THURSDAY, SEPTEMBER 11, 2025"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6557-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6557-3/summary",
+      "title": "ORDER FOR ADJOURNMENT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6557-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6557-4/summary",
+      "title": "JEFFREY EPSTEIN"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6559",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6559/summary",
+      "title": "ADJOURNMENT UNTIL 10 A.M. TOMORROW"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6559-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6559-2/summary",
+      "title": "NOMINATIONS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "SENATE",
+      "granuleId": "CREC-2025-09-10-pt1-PgS6559-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgS6559-3/summary",
+      "title": "WITHDRAWAL"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE833-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE833-2/summary",
+      "title": "RECOGNIZING THE 2025 NATIONAL BLUE RIBBON SCHOOLS OF SOUTH DAKOTA"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE833-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE833-3/summary",
+      "title": "HONORING THE CAREER AND SERVICE OF MR. DEXTER BRIM"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE833-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE833-4/summary",
+      "title": "RECOGNIZING LARRY NEWMAN'S 40 YEARS OF SERVICE WITH THE YARDLEY- MAKEFIELD FIRE COMPANY"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE833-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE833-5/summary",
+      "title": "HONORING THE WADAAG COMMONS PROJECT"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE834",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE834/summary",
+      "title": "WELCOMING ECUMENICAL PATRIARCH BARTHOLOMEW TO WASHINGTON, D.C."
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE834-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE834-2/summary",
+      "title": "PERSONAL EXPLANATION"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE834-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE834-3/summary",
+      "title": "HONORING BOB NEWHART"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE834-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE834-4/summary",
+      "title": "HONORING CLAY COUNTY FLAGS FOR HEROES"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE834-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE834-5/summary",
+      "title": "REMEMBERING WILLIAM E. \"BILL\" BALLOU"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE835",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE835/summary",
+      "title": "RECOGNIZING THE 50TH ANNIVERSARY OF AN HISTORIC ATHLETIC ACHIEVEMENT IN THE HISTORY OF THE LOUISIANA HIGH SCHOOL ATHLETIC ASSOCIATION (LHSAA)"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE835-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE835-2/summary",
+      "title": "COMMEMORATING THE REDEDICATION OF THE EBENEZER BAPTIST CHURCH"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE836",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE836/summary",
+      "title": "RECOGNIZING MR. JOHN MODDIE ON HIS 100TH BIRTHDAY AND FOR HIS SERVICE WITH THE 590TH FIELD ARTILLERY"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE836-2",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE836-2/summary",
+      "title": "RECOGNIZING THE WORK OF ROBERT PHILLIPS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE836-3",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE836-3/summary",
+      "title": "RECOGNIZING COLORADO STATE CHAMPIONS, THE GRAND MESA LITTLE LEAGUE SENIOR ALL-STARS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE836-4",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE836-4/summary",
+      "title": "CONGRATULATING THE TOMLINS, THE 2025 OKALOOSA COUNTY FARM FAMILY OF THE YEAR"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE836-5",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE836-5/summary",
+      "title": "CONGRATULATING SOUTH DAKOTA'S AIR NATIONAL GUARD'S 114TH FIGHTER WING"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "EXTENSIONS",
+      "granuleId": "CREC-2025-09-10-pt1-PgE837",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgE837/summary",
+      "title": "SENATE COMMITTEE MEETINGS"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "DAILYDIGEST",
+      "granuleId": "CREC-2025-09-10-pt1-PgD904",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgD904/summary",
+      "title": "Daily Digest/Senate"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "DAILYDIGEST",
+      "granuleId": "CREC-2025-09-10-pt1-PgD905",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgD905/summary",
+      "title": "Daily Digest/Senate Committee Meetings"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "DAILYDIGEST",
+      "granuleId": "CREC-2025-09-10-pt1-PgD906",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgD906/summary",
+      "title": "Daily Digest/House of Representatives"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "DAILYDIGEST",
+      "granuleId": "CREC-2025-09-10-pt1-PgD910",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgD910/summary",
+      "title": "Daily Digest/House Committee Meetings"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "DAILYDIGEST",
+      "granuleId": "CREC-2025-09-10-pt1-PgD912",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgD912/summary",
+      "title": "Daily Digest/COMMITTEE MEETINGS FOR 2025-09-11"
+    },
+    {
+      "dateIssued": "2025-09-10",
+      "granuleClass": "DAILYDIGEST",
+      "granuleId": "CREC-2025-09-10-pt1-PgD913",
+      "granuleLink": "https://api.govinfo.gov/packages/CREC-2025-09-10/granules/CREC-2025-09-10-pt1-PgD913/summary",
+      "title": "Daily Digest/The CONGRESSIONAL RECORD (USPS 087-390)."
+    }
+  ]
+}

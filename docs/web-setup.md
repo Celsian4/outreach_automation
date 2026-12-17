@@ -84,6 +84,62 @@ Open `https://example.com` in the browser. Sign in with your user name, password
 6-digit code from the authenticator app. Then do the checks in `docs/smoke-test.md`
 ("Website: server check" and "Website: Outlook check").
 
+## Record search on the server (optional)
+
+The **Record search** page needs an index built on the Mac (`docs/record-search.md`) and a
+few one-time server steps. `setup.sh` and `update.sh` do most of it: they ask once for your
+api.data.gov key (`GOVINFO_API_KEY`, free from <https://api.data.gov/signup/>; Return skips
+it; it is written only to `/opt/templatemerge/.env`, mode 600), install the nightly update
+timer, and install the swap command described below.
+
+1. **Disk.** The website's image grows by roughly 1-2 GB (CPU-only torch and the embedding
+   model are baked in), and the index takes more: its database file (`record.db`, the text
+   and its keyword index) is most of it, the meaning-search vectors about 2 GB for 1994 on.
+   Check on the server with `df -h /` (the VPS-1 has 40 GB; the `update.sh` run prunes old
+   images; rebuilding the image also needs the old and new one on disk for a moment).
+   Each `crecsearch sync` needs room for one new copy of `record.db` and of the vector files
+   that changed (unchanged vector files are hard-linked from the index in use, not copied),
+   plus 1 GB or 10% to spare. It checks this on the server before copying and stops with
+   "The server has ... free ... but this sync needs about ..." if there isn't room. As soon
+   as the new copy is switched in, the old one is deleted (no second copy is kept: the Mac
+   has the index, and syncing again restores it). To make room: `docker image prune -a`
+   (unused images), or a bigger disk.
+2. **SSH key for `sync`.** The Mac already connects as `ubuntu` with the key from step 1.
+   `crecsearch sync` uses the same login, so nothing more is needed if
+   `ssh ubuntu@203.0.113.10` works without a password prompt. (Otherwise add the Mac's
+   `~/.ssh/id_ed25519.pub` line to `~/.ssh/authorized_keys` on the server.)
+3. **Let that login run the swap command, and only that.** On the server:
+   `sudo visudo -f /etc/sudoers.d/crecsearch` and put exactly one line in the file. It names
+   the login that `crecsearch sync` uses (`ubuntu`, as in `ubuntu@203.0.113.10` here and in
+   `docs/record-search.md`); change `ubuntu` to your login if different:
+
+   ```
+   ubuntu ALL=(root) NOPASSWD: /usr/local/bin/crecsearch-swap-in
+   ```
+
+   `/usr/local/bin/crecsearch-swap-in` is installed by `setup.sh`/`update.sh`. It accepts only
+   folders inside `/opt/templatemerge/data/record` and runs `crecsearch swap-in` inside a
+   one-off indexer container. It gives the login no other root rights.
+4. **First sync** (on the Mac, after `crecsearch index`):
+   `crecsearch sync ubuntu@203.0.113.10:/opt/templatemerge/data/record`
+
+The nightly update runs at the site's **update_hour** setting (default 3 = 03:00) in the
+site's time zone (`TEMPLATEMERGE_TZ` in `/opt/templatemerge/.env`; UTC if that is missing),
+through `crecsearch-update.timer`. Both are read when `setup.sh`/`update.sh` runs, so after
+changing either run `update.sh` again. It does nothing until the first sync.
+Check it: `systemctl list-timers crecsearch-update.timer`, and its last run:
+`journalctl -u crecsearch-update.service -e`. Run it by hand:
+`sudo systemctl start crecsearch-update.service`. It uses one CPU core
+(`CRECSEARCH_CPUS=2` in `/opt/templatemerge/.env` changes that, then run `update.sh`) and up
+to 2 GB of memory. While it runs, `crecsearch sync` from the Mac refuses to swap (it says
+"The nightly Record update is running on the server"); run the sync again afterwards.
+
+If the Record search page says **"Search model not installed"**, the model download failed
+when the image was built (the build printed a `WARNING: the Record search model MODEL_ID=...`
+line); the rest of the site works. A gated model needs `HF_TOKEN=...` in
+`/opt/templatemerge/.env` and another `update.sh`: see "Search model" in
+`docs/record-search.md`.
+
 ## Later
 
 Connect with `ssh ubuntu@203.0.113.10`, then:

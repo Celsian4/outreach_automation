@@ -21,6 +21,15 @@ DEFAULTS = {
     "login_rate_attempts": "10",
     "login_rate_minutes": "10",
     "audit_days": "14",
+    # Record search (search-time; the index-build settings live in the index itself)
+    "search_meaning_pct": "70",
+    "search_candidates": "500",
+    "search_results": "25",
+    "search_focus_pct": "50",
+    "search_match_threshold_pct": "60",
+    "search_year_from": "1873",
+    "search_slow_ms": "3000",
+    "update_hour": "3",
 }
 
 _SCHEMA = """

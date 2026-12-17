@@ -34,6 +34,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
+from . import search as record_search
 
 HERE = Path(__file__).parent
 SESSION_COOKIE = "tm_session"
@@ -63,7 +64,18 @@ SETTING_MAX = {
     "max_batch_mb": 1000,
     "max_zip_entries": 10000,
     "audit_days": 365,
+    "search_meaning_pct": 100,
+    "search_candidates": 10000,
+    "search_results": 200,
+    "search_focus_pct": 100,
+    "search_match_threshold_pct": 100,
+    "search_year_from": 2100,
+    "search_slow_ms": 600000,
+    "update_hour": 23,
 }
+# Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, first Record year).
+SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
+               "search_year_from": 1873, "search_slow_ms": 100}
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
 FORM_EXPIRED_MESSAGE = "The form expired. Reload the page and try again."
@@ -79,7 +91,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
-_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$")
+_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$|^/record/export\.xlsx$")
 _UPLOAD_PATH = re.compile(r"^/batches(/[^/]+/files)?$")
 _HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _ERROR_TEXT = {400: "That request couldn't be handled.", 403: FORM_EXPIRED_MESSAGE,
@@ -97,6 +109,15 @@ SETTING_LABELS = {
     "max_zip_entries": "Most entries in one uploaded zip",
     "helo_name": "Sender name (HELO) for the address check (blank = site domain)",
     "audit_days": "Keep the sign-in and account log this many days",
+    "search_meaning_pct": "Record search: percent weight on meaning (the rest is keywords)",
+    "search_candidates": "Record search: passages considered per search",
+    "search_results": "Record search: debates shown per search",
+    "search_focus_pct": "Record search: percent weight on the best passage (the rest is debate focus)",
+    "search_match_threshold_pct": "Record search: a passage matches at this percent of the best score",
+    "search_year_from": "Record search: first year offered in the form",
+    "search_slow_ms": "Record search: note searches slower than this many milliseconds",
+    "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
+                   "(a change takes effect after running update.sh on the server)",
 }
 
 
@@ -396,9 +417,9 @@ def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
             else:
                 values[name] = text.lower()
             continue
-        top = SETTING_MAX[name]
-        if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= top:
-            errors.append(f"{label}: enter a whole number from 1 to {top:,}.")
+        low, top = SETTING_MIN.get(name, 1), SETTING_MAX[name]
+        if not (text.isascii() and text.isdigit()) or not low <= int(text) <= top:
+            errors.append(f"{label}: enter a whole number from {low:,} to {top:,}.")
         else:
             values[name] = str(int(text))
     if not errors and int(values["max_file_mb"]) > int(values["max_batch_mb"]):
@@ -409,11 +430,15 @@ def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
 # --- the application ----------------------------------------------------------------------
 
 def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, clock=datetime.now,
-               trusted_proxies: str | None = None) -> FastAPI:
+               trusted_proxies: str | None = None, record_home: Path | None = None,
+               embedder_factory=None) -> FastAPI:
     """Build the website. Refuses to start without a server secret of at least 16 characters.
 
     ``trusted_proxies``: comma-separated addresses/networks whose X-Forwarded-For is believed
     (default: $TEMPLATEMERGE_TRUSTED_PROXIES, else 127.0.0.1 and ::1).
+    ``record_home``: the Record index folder (default: ``<data_dir>/record/current``).
+    ``embedder_factory(model, dims)``: builds the query embedder, lazily, once (default: the
+    real model; tests pass a fake).
     """
     secret = auth.server_secret(secret)
     if trusted_proxies is None:
@@ -427,6 +452,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     app.add_middleware(_Guard, site=site)
+    record_dir = Path(record_home) if record_home is not None else site.data_dir / "record" / "current"
 
     def render(request: Request, name: str, context: dict | None = None, status_code: int = 200):
         token = getattr(request.state, "token", None)
@@ -457,6 +483,9 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         if request.url.path.endswith("/status"):
             return JSONResponse({"detail": message}, status_code=exc.status_code)
         return render(request, "base.html", {"error": message}, exc.status_code)
+
+    record_search.add_routes(app, site=site, render=render, record_home=record_dir,
+                             embedder_factory=embedder_factory)
 
     # --- sign-in -------------------------------------------------------------------------
 
@@ -747,9 +776,12 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
-                   "number": n != "helo_name", "max": SETTING_MAX.get(n)} for n in db.DEFAULTS]
-        return render(request, "settings.html", {"fields": fields, "errors": list(errors)},
-                      status_code)
+                   "number": n != "helo_name", "max": SETTING_MAX.get(n),
+                   "min": SETTING_MIN.get(n, 1)} for n in db.DEFAULTS]
+        index_settings = record_search.index_settings(record_dir)
+        return render(request, "settings.html",
+                      {"fields": fields, "errors": list(errors), "index_settings": index_settings,
+                       "not_indexed": record_search.NOT_INDEXED}, status_code)
 
     @app.get("/settings")
     def settings_get(request: Request):
