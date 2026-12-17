@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webapp"
+version = "0.1.0"
+description = "The private website: templatemerge batches and Record search behind a sign-in."
+requires-python = ">=3.10"
+# templatemerge and crecsearch are the sibling folders of this repository, not PyPI packages:
+# install them in the same pip command (see requirements-dev.txt and the Dockerfile).
+dependencies = [
+    "fastapi",
+    "jinja2",
+    "uvicorn[standard]",
+    "python-multipart",
+    "argon2-cffi",
+    "pyotp",
+    "templatemerge[files]",
+    "crecsearch",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+webapp = ["templates/*.html", "static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]

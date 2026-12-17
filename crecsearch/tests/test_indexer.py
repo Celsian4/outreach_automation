@@ -17,8 +17,8 @@ from crecsearch.govinfo import GovInfo, Response
 from crecsearch.index import Index
 from crecsearch.indexer import Status, run
 from crecsearch.progress import Progress
-from tests.crecsearch import corpus
-from tests.crecsearch.fakes import FakeEmbedder
+from crecsearch.testing import corpus
+from crecsearch.testing.fakes import FakeEmbedder
 
 SOURCES = ["FAKEA", "FAKEB"]
 N_UNITS = len(corpus.all_units())

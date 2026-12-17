@@ -1,6 +1,7 @@
 """crecsearch.pdfpool: PDF text extraction in spawned worker processes (off the GIL)."""
 from __future__ import annotations
 
+import json
 import multiprocessing
 import os
 import sqlite3
@@ -15,33 +16,30 @@ import pytest
 
 from crecsearch import pdfpool
 from crecsearch.config import Config
-from crecsearch.govinfo import GovInfo, Stopped
+from crecsearch.govinfo import GovInfo, Response, Stopped
 from crecsearch.index import Index
 from crecsearch.indexer import run
 from crecsearch.pdftext import PdfTextError, pdf_text
 from crecsearch.sources import Registry, UnitRef
 from crecsearch.sources.crecb_scanned import ScannedSource
-from tests.crecsearch.fakes import FakeClock, FakeEmbedder, make_pdf
-from tests.crecsearch.test_scanned import (G73, P73, TODAY, ScannedWorld, _client, _fetch_routes,
-                                           header)
+from crecsearch.testing.fakes import FakeClock, FakeEmbedder, make_pdf, ok
+from crecsearch.testing.workers import MARKER, crashing_worker, slow_worker
+from crecsearch.testing.worlds import G73, P73, TODAY, ScannedWorld, _client, header
 
-MARKER = "CRECSEARCH_TEST_PDF_MARKER"
 ROOT = Path(__file__).resolve().parents[2]
+FIX = Path(__file__).parent / "fixtures" / "CRECB-1873"
 
 
-# ---- workers run in the spawned processes (top-level: picklable by reference) --------------
-def slow_worker(data: bytes) -> tuple[int, str]:
-    """Says it started (a file named by the environment), then works for a minute."""
-    Path(os.environ[MARKER]).write_text(str(os.getpid()))
-    time.sleep(60)
-    return os.getpid(), ""
+def _fetch_routes(pdf: bytes) -> dict:
+    """A 1873 scanned granule's summary, PDF and package summary (as test_scanned's)."""
+    def load(name):
+        return json.loads((FIX / name).read_text())
+    return {
+        f"/packages/{P73}/granules/{G73}/summary": ok(load(f"{G73}.summary.json")),
+        f"/packages/{P73}/granules/{G73}/pdf": Response(200, {}, pdf),
+        f"/packages/{P73}/summary": ok(load("package-summary.json")),
+    }
 
-
-def crashing_worker(data: bytes) -> tuple[int, str]:
-    """Dies (as a segfault or the OOM killer would) on b"crash"; else the real worker."""
-    if data == b"crash":
-        os._exit(1)
-    return pdfpool.pdftext.worker_text(data)
 
 
 def _alive(pid: int) -> bool:

@@ -2,7 +2,7 @@ import pytest
 
 from templatemerge.references import file_references
 from templatemerge.workbook import WorkbookError
-from tests.helpers import make_wb
+from templatemerge.testing.helpers import make_wb
 
 
 def test_file_references_lists_every_named_file(tmp_path):

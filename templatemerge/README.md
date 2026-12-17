@@ -24,7 +24,7 @@ Outlook and clicks Send.
 
 ## Install
 
-From this folder, in a Command Prompt:
+From this folder (the `templatemerge` folder), in a Command Prompt:
 
 ```
 python -m pip install .
@@ -192,10 +192,11 @@ Exit codes: `0` all good, `1` errors (see the report), `2` couldn't run at all.
 
 ## Website
 
-The same merge also runs as a private, sign-in-only website (`webapp/`): upload the workbook,
+The same merge also runs as a private, sign-in-only website (the `webapp` folder beside this
+one): upload the workbook,
 templates and attachments, check or build, and download the emails as a zip. It runs on a
 small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, follow
-[docs/web-setup.md](docs/web-setup.md); afterwards run the "Website" checks in
+[docs/web-setup.md](../docs/web-setup.md); afterwards run the "Website" checks in
 [docs/smoke-test.md](docs/smoke-test.md). Accounts are managed on the server with
 `python -m webapp.cli` (`add-user`, `reset-password`, `set-totp`, `remove-user`, `cleanup`).
 
@@ -203,11 +204,16 @@ small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, 
 
 ## For developers
 
+This folder is a standalone package (`src/templatemerge`, tests in `tests/`). From it:
+
 ```
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
-Only `templatemerge/outlook.py` talks to Outlook; everything else is plain
-Python and is tested on any OS against `tests/fakes.py`. The design and the
+(From the repository root, `python -m pip install -r requirements-dev.txt` and
+`python -m pytest` run all three folders' tests.)
+
+Only `src/templatemerge/outlook.py` talks to Outlook; everything else is plain
+Python and is tested on any OS against `templatemerge.testing.fakes`. The design and the
 implementation plan are in `docs/`.

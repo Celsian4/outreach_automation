@@ -34,7 +34,7 @@ NOT_INDEXED = "The Record index isn't on this server yet. Run crecsearch sync fr
 SCANNED_LABEL = "Scanned text: check the PDF before quoting."
 MODEL_UNAVAILABLE = "The search model couldn't be loaded, so searching is unavailable. Try again later."
 MODEL_NOT_INSTALLED = ("Search model not installed on this server, so searching is unavailable. "
-                       "Whoever runs the site: see \"Search model\" in docs/record-search.md.")
+                       "Whoever runs the site: see \"Search model\" in crecsearch/README.md.")
 MODEL_MISMATCH = "The search model doesn't match the index, so searching is unavailable until the index is rebuilt."
 SEARCH_FAILED = "The search hit an unexpected problem and couldn't finish. Try again, or tell whoever runs this site."
 MODEL_RETRY_SECONDS = 60

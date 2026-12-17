@@ -5,8 +5,8 @@ import pytest
 
 from templatemerge.build import Report, run_build, run_check
 from templatemerge.model import Problem, TemplateInfo
-from tests.fakes import FakeOutlook
-from tests.helpers import make_wb
+from templatemerge.testing.fakes import FakeOutlook
+from templatemerge.testing.helpers import make_wb
 
 NOW = datetime(2026, 11, 30, 9, 51)
 HTML = "<p>Hi {FirstName},</p>"

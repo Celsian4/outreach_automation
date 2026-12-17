@@ -9,12 +9,11 @@ import pytest
 
 from crecsearch.embed import quantize
 from crecsearch.index import Index, swap_in
-from tests.crecsearch import factories as f
-from tests.crecsearch.fakes import FakeEmbedder
-from tests.webapp.test_app import (clock, data_dir, SECRET, XLSX, AnyTemplateOutlook, csrf_from, new_client, post,
-                                   signed_in_client)
+from crecsearch.testing import factories as f
+from crecsearch.testing.fakes import FakeEmbedder
 from webapp import db
 from webapp.app import create_app
+from webapp.testing import SECRET, XLSX, AnyTemplateOutlook, new_client, post, signed_in_client
 
 DIMS = 16
 NOT_YET = "The Record index isn't on this server yet. Run crecsearch sync from the Mac."

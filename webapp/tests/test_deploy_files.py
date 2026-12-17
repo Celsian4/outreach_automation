@@ -274,7 +274,7 @@ def test_dockerfile_installs_cpu_torch_then_search_extra_and_bakes_the_model():
     from crecsearch.config import DEFAULTS
     dockerfile = _text(ROOT / "Dockerfile")
     cpu = dockerfile.index("https://download.pytorch.org/whl/cpu")
-    assert cpu < dockerfile.index('".[search]"')
+    assert cpu < dockerfile.index('"./crecsearch[embed]"')
     assert re.search(r"^ARG MODEL_ID=" + re.escape(DEFAULTS["model"]) + "$", dockerfile, re.M)
     assert DEFAULTS["model"] == "google/embeddinggemma-2"
     assert re.search(r"^ARG MODEL_REVISION=" + re.escape(DEFAULTS["model_revision"]) + "$",
@@ -291,8 +291,8 @@ def test_search_requirements_pin_the_embedding_library():
     code = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
     assert [ln.split("==")[0] for ln in code] == ["sentence-transformers", "transformers", "pillow", "torchvision"]
     assert all(re.fullmatch(r"[a-z-]+==[\d.]+", ln) for ln in code), code
-    pyproject = _text(ROOT / "pyproject.toml")
-    for ln in code:  # the Mac's ".[search]" installs the same versions
+    pyproject = _text(ROOT / "crecsearch/pyproject.toml")
+    for ln in code:  # the Mac's "./crecsearch[embed]" installs the same versions
         assert f'"{ln}"' in pyproject, ln
     lock = _text(DEPLOY / "requirements.lock")
     assert re.search(r"^numpy==[\d.]+$", lock, re.M) and re.search(r"^httpx==[\d.]+$", lock, re.M)
@@ -344,7 +344,7 @@ def test_docs_cover_sync_setup_and_the_mac_guide():
     for needle in ("NOPASSWD: /usr/local/bin/crecsearch-swap-in", "df -h", "GOVINFO_API_KEY",
                    "crecsearch sync"):
         assert needle in web, needle
-    guide = _text(ROOT / "docs/record-search.md")
+    guide = _text(ROOT / "crecsearch/README.md")
     for needle in ("crecsearch index", "crecsearch pause", "crecsearch status", "crecsearch sync",
                    "crecsearch sources add", "crecsearch sources remove", "crecsearch config",
                    "GOVINFO_API_KEY", "Another crecsearch process is writing", "is damaged"):
@@ -509,7 +509,7 @@ def test_setup_and_update_build_through_build_image(script):
 
 
 def test_docs_explain_the_model_token_and_the_missing_model_message():
-    guide = _text(ROOT / "docs/record-search.md")
+    guide = _text(ROOT / "crecsearch/README.md")
     for needle in ("HF_TOKEN", "/opt/templatemerge/.env", "Search model not installed",
                    "crecsearch/config.py", "MODEL_ID"):
         assert needle in guide, needle
@@ -712,7 +712,7 @@ def test_scripts_warn_when_sudo_gid_is_unset(script):
 # M1, Ruling G, M8: docs.
 
 def test_mac_guide_shows_both_key_routes_without_echoing_the_key():
-    guide = _text(ROOT / "docs/record-search.md")
+    guide = _text(ROOT / "crecsearch/README.md")
     file_at, export_at = guide.index("~/.config/crecsearch/govinfo_key"), guide.index(
         "export GOVINFO_API_KEY=")
     assert file_at < export_at
@@ -725,7 +725,7 @@ def test_mac_guide_shows_both_key_routes_without_echoing_the_key():
 
 
 def test_docs_use_one_ssh_login_placeholder():
-    guide = _text(ROOT / "docs/record-search.md")
+    guide = _text(ROOT / "crecsearch/README.md")
     web = _text(ROOT / "docs/web-setup.md")
     logins = set(re.findall(r"\b(\w+)@203\.0\.113\.10", guide + web))
     assert logins == {"ubuntu"}, logins
@@ -768,15 +768,22 @@ def test_dockerignore_lets_in_everything_the_dockerfile_copies():
     # Each COPY source must reach the build context, or `docker build` stops at that line.
     sources = _dockerfile_copy_sources()
     assert sources
-    left_out = [s for s in sources if _dockerignore_excludes(s.rstrip("/"))]
+    # A folder is let in through the files inside it that a later "!" pattern re-includes
+    # (checked below); a file must get through itself.
+    left_out = [s for s in sources if not (ROOT / s).is_dir() and _dockerignore_excludes(s)]
     assert not left_out, f".dockerignore keeps these out of the build: {left_out}"
     for folder in [s for s in sources if (ROOT / s).is_dir()]:
-        for f in (ROOT / folder).rglob("*.py"):
+        # a package folder: pip needs its pyproject.toml, README.md and every source file
+        needed = [ROOT / folder / "pyproject.toml", *(ROOT / folder / "src").rglob("*")]
+        needed += [ROOT / folder / "README.md"] if (ROOT / folder / "README.md").exists() else []
+        for f in needed:
             rel = f.relative_to(ROOT).as_posix()
-            if "__pycache__" not in rel:
+            if f.is_file() and not any(s in rel for s in ("__pycache__", ".pyc", ".egg-info/")):
                 assert not _dockerignore_excludes(rel), rel
 
 
 def test_dockerignore_keeps_secrets_and_data_out():
-    for path in (".env", "deploy/.env", ".git/config", "tests/fixtures/x.html", ".venv/bin/python"):
+    for path in (".env", "deploy/.env", ".git/config", ".venv/bin/python",
+                 "templatemerge/tests/fixtures/outlook_sample.html", "crecsearch/tests/test_cli.py",
+                 "crecsearch/scripts/crec_census.py", "webapp/tests/test_app.py"):
         assert _dockerignore_excludes(path), path

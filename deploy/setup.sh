@@ -11,7 +11,7 @@ set -euo pipefail
 # secret to /opt/templatemerge/.env (mode 600), starts the site, schedules the hourly cleanup
 # and creates the first account (it asks for a password and prints the authenticator QR code).
 # It also asks once for the api.data.gov key of the Record search, installs the nightly index
-# update and the "crecsearch-swap-in" command that "crecsearch sync" uses (docs/record-search.md).
+# update and the "crecsearch-swap-in" command that "crecsearch sync" uses (crecsearch/README.md).
 
 usage() { echo "Usage: sudo bash deploy/setup.sh DOMAIN ADMIN_USER   (e.g. mail.example.com carter)" >&2; exit 2; }
 [[ $# -eq 2 ]] || usage

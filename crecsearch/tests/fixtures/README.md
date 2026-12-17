@@ -1,6 +1,6 @@
 # govinfo fixtures
 
-Real samples recorded from api.govinfo.gov by `scripts/record_crec_fixtures.py`
+Real samples recorded from api.govinfo.gov by `crecsearch/scripts/record_crec_fixtures.py`
 (run on the Mac, Task 2 step 4). Not recorded yet: the folders below appear once
 the script has been run, and `test_fixtures_present.py` starts running then.
 
@@ -25,6 +25,7 @@ One folder per era, each holding:
 
 Run from the repo root, no install needed (the scripts add the repo root to `sys.path`):
 
+    cd crecsearch
     GOVINFO_API_KEY=... python scripts/record_crec_fixtures.py
     GOVINFO_API_KEY=... python scripts/crec_census.py [--pdf-per-decade 3]
 

@@ -7,7 +7,7 @@ import openpyxl
 
 from templatemerge.workbook import WorkbookError, cell_text, read_workbook, write_starter
 
-from tests.helpers import BASE_SETTINGS, make_wb
+from templatemerge.testing.helpers import BASE_SETTINGS, make_wb
 
 
 class FakeCell:

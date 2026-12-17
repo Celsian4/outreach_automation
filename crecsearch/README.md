@@ -12,13 +12,16 @@ lives unless you say otherwise.
 ## 1. Install
 
 You need Python 3.10 or newer (`python3 --version`). In Terminal, from the project folder
-(type `cd ` and drag the folder into the window, then press Return):
+(type `cd ` and drag the folder into the window, then press Return; the project folder is the
+one that holds the `crecsearch`, `templatemerge` and `webapp` folders):
 
 ```
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[search]"
+pip install -r requirements-dev.txt -e "./crecsearch[embed]"
 ```
+
+(Only the index, without the website and the tests: `pip install -e "./crecsearch[embed]"`.)
 
 This takes a few minutes and downloads the embedding model's software (about 1-2 GB). Every
 time you open a new Terminal window later, run `cd` to the project folder and
@@ -178,7 +181,7 @@ You can't sync while an index run is going: pause it first.
 The server's website image carries the embedding model, downloaded once when the image is
 built (`setup.sh`/`update.sh`); nothing downloads it later. It must be the same model the
 index was built with: the `MODEL_ID` line in the `Dockerfile` must equal `DEFAULTS["model"]` in
-`crecsearch/config.py` (and the index's `model` setting, `crecsearch config` on the Mac).
+`crecsearch/src/crecsearch/config.py` (and the index's `model` setting, `crecsearch config` on the Mac).
 
 The model is Google's **EmbeddingGemma 2** (`google/embeddinggemma-2`, model card:
 <https://ai.google.dev/gemma/docs/embeddinggemma/model_card_2>), loaded text-only (its 270M
@@ -211,7 +214,7 @@ nightly update's log) says **"Search model not installed"**. Usual causes and fi
   Then run `sudo bash /opt/templatemerge/src/deploy/update.sh`. The token is optional, read
   only by `setup.sh`/`update.sh`, and handed to the build as a BuildKit secret: it is never a
   build argument, never stored in the image, and never printed.
-* **A wrong `MODEL_ID` or `MODEL_REVISION`.** Fix it in `crecsearch/config.py` (or the
+* **A wrong `MODEL_ID` or `MODEL_REVISION`.** Fix it in `crecsearch/src/crecsearch/config.py` (or the
   index's `model_revision`) and the `Dockerfile`, then `update.sh`.
 * **No network during the build.** Run `update.sh` again later.
 

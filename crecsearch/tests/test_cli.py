@@ -14,8 +14,8 @@ from crecsearch import cli
 from crecsearch.index import Index
 from crecsearch.progress import Progress
 from crecsearch.sources import DEFAULT_REGISTRY
-from tests.crecsearch import corpus
-from tests.crecsearch.fakes import FakeEmbedder
+from crecsearch.testing import corpus
+from crecsearch.testing.fakes import FakeEmbedder
 
 TODAY = date(2021, 12, 31)
 

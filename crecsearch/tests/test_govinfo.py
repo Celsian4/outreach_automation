@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from crecsearch.govinfo import RETRY_AFTER_MAX, GovInfo, GovInfoError, Response, Stopped
-from tests.crecsearch.fakes import FakeClock, FakeTransport, ok, page
+from crecsearch.testing.fakes import FakeClock, FakeTransport, ok, page
 
 
 def test_published_follows_offsetmark_pages():

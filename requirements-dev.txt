@@ -1,0 +1,7 @@
+# Everything needed to run all three test suites, as editable installs:
+#   python -m pip install -r requirements-dev.txt
+# Add the embedding model for real index builds and searches (the Mac):
+#   python -m pip install -r requirements-dev.txt -e "./crecsearch[embed]"
+-e ./templatemerge[dev]
+-e ./crecsearch[dev]
+-e ./webapp[dev]

@@ -17,14 +17,14 @@ class ModelNotInstalled(RuntimeError):
     """The embedding model (or its library) isn't on this machine, and nothing may download it.
 
     On the server the model is baked into the image at build time; if that download failed
-    the image is built without it (see deploy/fetch-model.py and docs/record-search.md).
+    the image is built without it (see deploy/fetch-model.py and crecsearch/README.md).
     """
 
     def __init__(self, model_id: str):
         super().__init__(
             f"Search model not installed: {model_id}. On the server, rebuild the image with "
             "update.sh after fixing the model download (see \"Search model\" in "
-            "docs/record-search.md); on the Mac, run pip install -e \".[search]\".")
+            "crecsearch/README.md); on the Mac, run pip install -e \"./crecsearch[embed]\".")
         self.model_id = model_id
 
 

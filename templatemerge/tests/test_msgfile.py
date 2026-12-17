@@ -6,7 +6,7 @@ import pytest
 from templatemerge import msgfile
 from templatemerge.model import RowPlan
 from templatemerge.msgfile import OFT_CLSID, FileAdapter, TemplateFileError
-from tests.msgfactory import make_template
+from templatemerge.testing.msgfactory import make_template
 
 
 def test_reads_subject_html_recipients(tmp_path):
@@ -265,7 +265,7 @@ def test_html_only_in_encapsulated_rtf_is_html(tmp_path):
 
 def test_text_only_template_stops_the_batch(tmp_path):
     from templatemerge.build import run_check
-    from tests.helpers import make_wb
+    from templatemerge.testing.helpers import make_wb
 
     make_template(tmp_path / "t.oft", subject="s", text_body="Hello")
     report = run_check(make_wb(tmp_path), FileAdapter())

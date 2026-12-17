@@ -6,7 +6,7 @@ import socket
 import pytest
 
 from crecsearch import pdftext
-from tests.crecsearch.fakes import make_pdf
+from crecsearch.testing.fakes import make_pdf
 
 
 def test_pages_joined_with_form_feed():
@@ -46,12 +46,13 @@ def test_no_network(monkeypatch):
     assert "hello" in pdftext.pdf_text(make_pdf(["hello"]))
 
 
-def test_pypdf_declared_for_search_dev_and_image():
+def test_pypdf_declared_for_crecsearch_and_image():
     import re
     tomllib = pytest.importorskip("tomllib")  # Python 3.11+
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[2]
-    extras = tomllib.loads((root / "pyproject.toml").read_text())["project"]["optional-dependencies"]
-    assert "pypdf" in extras["search"] and "pypdf" in extras["dev"]
+    here = Path(__file__).resolve().parents[1]  # the crecsearch folder
+    root = here.parent
+    deps = tomllib.loads((here / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert "pypdf" in deps
     assert re.search(r"^pypdf==[\d.]+$", (root / "deploy" / "requirements.lock").read_text(), re.M)

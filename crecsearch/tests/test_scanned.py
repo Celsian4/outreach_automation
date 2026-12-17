@@ -19,13 +19,13 @@ from crecsearch.indexer import edition_of, run
 from crecsearch.pdftext import pdf_text
 from crecsearch.sources import DIGITAL_BOUND_FROM, SCANNED_FROM, RawUnit, Registry, UnitRef, get
 from crecsearch.sources.crecb_scanned import ScannedSource
-from tests.crecsearch.fakes import FakeClock, FakeEmbedder, FakeTransport, make_pdf, ok, page
+from crecsearch.testing.fakes import FakeClock, FakeEmbedder, make_pdf, ok
+from crecsearch.testing.worlds import G73, P73, TODAY, ScannedWorld, _client, _g, _published, header
 
 FIX = Path(__file__).parent / "fixtures"
-P73, G73 = "GPO-CRECB-1873-pt1-v1", "GPO-CRECB-1873-pt1-v1-2-1"
+
 P35, G35 = "GPO-CRECB-1935-pt4-v79", "GPO-CRECB-1935-pt4-v79-6-2"
 PDF73 = f"https://www.govinfo.gov/content/pkg/{P73}/pdf/{G73}.pdf"
-TODAY = date(2026, 12, 15)
 CITE = re.compile(r"^1 Cong\. Rec\. (\d+)(?:-(\d+))? \(1873\)$")
 
 
@@ -71,10 +71,6 @@ def split(raw: RawUnit, **settings):
     return unit, src.split(unit, raw, cfg(**settings))
 
 
-def header(n: int, year: int = 1873, month: str = "MARCH 6,") -> str:
-    """A running header as the bound Record prints it: the year left of odd pages, the date
-    right of even ones."""
-    return f"{year}. CONGRESSIONAL RECORD. {n}" if n % 2 else f"{n} CONGRESSIONAL RECORD. {month}"
 
 
 def joined_words(debates) -> Counter:
@@ -666,19 +662,10 @@ def test_clean_keeps_every_line_of_the_trimmed_raw_text(era, granule, chamber, d
 
 
 # ---- listing and fetching ------------------------------------------------------------------
-def _client(routes: dict) -> tuple[GovInfo, FakeTransport]:
-    t = FakeTransport(routes)
-    clock = FakeClock()
-    return GovInfo("k", transport=t, clock=clock, sleep=clock.sleep), t
 
 
-def _g(gid: str, title: str) -> dict:
-    return {"granuleId": gid, "granuleClass": "CONTENT", "title": title, "dateIssued": "1873-03-26"}
 
 
-def _published(*entries) -> Response:
-    return ok({"packages": [dict(packageId=p, dateIssued=d, **({"title": t} if t else {}))
-                            for p, d, t in entries], "nextPage": None})
 
 
 def test_list_units_skips_day_level_granules_with_chamber_granules():
@@ -794,59 +781,6 @@ def test_make_pdf_lines_round_trip():
 
 
 # ---- through the indexer -------------------------------------------------------------------
-class ScannedWorld:
-    """Scanned parts (one chamber granule per day, two PDF pages each) and daily issues."""
-
-    def __init__(self) -> None:
-        self.routes: dict = {}
-        self.parts: list[tuple[str, date]] = []
-        self.daily: dict[int, list[str]] = {}
-        self.page = 1
-
-    def part(self, vol: int, n: int, days: list[date], *, volume_in_id: bool = True,
-             package_summary: dict | None = None) -> list[str]:
-        """A part's routes; from 1941 on govinfo's ids carry no volume (`volume_in_id=False`:
-        `GPO-CRECB-1945-pt8`); `package_summary` replaces the part's summary."""
-        year = days[0].year
-        pkg = f"GPO-CRECB-{year}-pt{n}" + (f"-v{vol}" if volume_in_id else "")
-        granules, gids = [], []
-        for k, day in enumerate(days, 1):
-            title = f"Senate: {day:%B} {day.day}, {day.year}"
-            gid = f"{pkg}-{k}-1"
-            granules += [_g(f"{pkg}-{k}", f"{day:%B} {day.day}, {day.year}"), _g(gid, title)]
-            first, self.page = self.page, self.page + 2
-            label = f"{day:%B} {day.day},".upper()
-            pages = [header(first, year, label) + f"\nSENATE\n{day:%A, %B} {day.day}, {day.year}".upper()
-                     + f"\nPAYMENT OF PENSIONS\nMr. SMITH. Scanned words of {day}, the pension bill.",
-                     header(first + 1, year, label) + "\nThe Senate adjourned."]
-            url = f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/pdf"
-            self.routes[f"/packages/{pkg}/granules/{gid}/summary"] = ok({
-                "granuleId": gid, "packageId": pkg, "title": title, "granuleClass": "CONTENT",
-                "fields": {"name": "CRECBgranuleClass", "value": "SENATE"},
-                "dateIssued": days[-1].isoformat(), "download": {"pdfLink": url, "zipLink": "x"}})
-            self.routes[f"/packages/{pkg}/granules/{gid}/pdf"] = Response(200, {}, make_pdf(pages))
-            gids.append(gid)
-        self.routes[f"/packages/{pkg}/granules"] = ok({"granules": granules, "nextPage": None})
-        self.routes[f"/packages/{pkg}/summary"] = ok(
-            package_summary if package_summary is not None else
-            {"congress": "104", "session": "1", "fields": [{"name": "volume", "value": str(vol)}]})
-        self.parts.append((pkg, days[-1]))
-        return gids
-
-    def daily_issue(self, day: date) -> None:
-        from tests.crecsearch.test_articles import World
-        w = World()
-        w.daily_issue(day)
-        self.routes.update(w.routes)
-        self.daily.setdefault(day.year, []).extend(w.daily[day.year])
-
-    def transport(self, years) -> FakeTransport:
-        routes = dict(self.routes)
-        for y in years:
-            routes[f"/published/{y - 1}-01-01/{y + 1}-12-31?collection=CRECB"] = _published(
-                *[(p, d.isoformat(), None) for p, d in self.parts if y - 1 <= d.year <= y + 1])
-            routes[f"/published/{y}-01-01/{y}-12-31?collection=CREC"] = page(self.daily.get(y, []))
-        return FakeTransport(routes)
 
 
 def _run(home, world: ScannedWorld, years, sources):

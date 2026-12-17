@@ -4,63 +4,20 @@ import re
 import threading
 import time
 import zipfile
-from datetime import datetime, timedelta, timezone
 
 import openpyxl
 from pathlib import Path
 import pyotp
 import pytest
-from fastapi.testclient import TestClient
 
-from templatemerge.model import TemplateInfo
-from tests.helpers import make_wb
+from templatemerge.testing.helpers import make_wb
 from webapp import auth, batches, db
 from webapp.app import create_app
+from webapp.testing import (PW, SECRET, XLSX, AnyTemplateOutlook, csrf_from, login, new_client, post,
+                            signed_in_client, token)
 
-SECRET = "test-secret-" + "x" * 32
-PW = "correct horse battery"
-XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 TEMPLATE_BYTES = b"TEMPLATE-CONTENT-never-served-7f3a"
 LOGO_BYTES = b"LOGO-CONTENT-never-served-91bc"
-
-
-class Clock:
-    def __init__(self):
-        self.now = datetime(2026, 12, 3, 9, 0, 0, tzinfo=timezone.utc)
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, **kw):
-        self.now += timedelta(**kw)
-
-
-class AnyTemplateOutlook:
-    """FakeOutlook-like adapter that reads any uploaded template that exists."""
-
-    def read_template(self, path):
-        if not path.is_file():
-            raise RuntimeError("The file couldn't be opened")
-        return TemplateInfo(path, "Hello {FirstName}", "<p>Hi {FirstName},</p>", True)
-
-    def build(self, plan, out_path, fmt, drop_template_attachments):
-        out_path.write_text(f"To: {'; '.join(plan.to)}\n\n{plan.html}", encoding="utf-8")
-        return []
-
-
-@pytest.fixture
-def clock():
-    return Clock()
-
-
-@pytest.fixture
-def data_dir(tmp_path):
-    d = tmp_path / "data"
-    conn = db.connect(db.db_path(d))
-    auth.add_user(conn, "ann", PW, totp=False)
-    auth.add_user(conn, "bob", PW, totp=False)
-    conn.close()
-    return d
 
 
 @pytest.fixture
@@ -68,41 +25,14 @@ def app(data_dir, clock):
     return create_app(data_dir, secret=SECRET, adapter_factory=AnyTemplateOutlook, clock=clock)
 
 
-def new_client(app, client=("testclient", 50000)):
-    return TestClient(app, base_url="https://testserver", follow_redirects=False, client=client)
-
-
 @pytest.fixture
 def client(app):
     return new_client(app)
 
 
-def csrf_from(html):
-    m = re.search(r'name="csrf" value="([^"]+)"', html)
-    assert m, html
-    return m.group(1)
-
-
-def login(c, username="ann", password=PW, code=""):
-    page = c.get("/login")
-    return c.post("/login", data={"username": username, "password": password, "code": code,
-                                  "csrf": csrf_from(page.text)})
-
-
-def signed_in_client(app, username="ann", **kw):
-    c = new_client(app, **kw)
-    r = login(c, username)
-    assert r.status_code == 303 and r.headers["location"] == "/", r.text
-    return c
-
-
 @pytest.fixture
 def signed_in(app):
     return signed_in_client(app)
-
-
-def token(c):
-    return csrf_from(c.get("/").text)
 
 
 def wb_bytes(tmp_path, *, name="Merge.xlsx", template="t.oft", files=("logo.png",), rows=None):
@@ -139,10 +69,6 @@ def wait(c, batch_id):
             return r.json()
         time.sleep(0.01)
     raise AssertionError("run did not finish")
-
-
-def post(c, path, **data):
-    return c.post(path, data={"csrf": token(c), **data})
 
 
 def ready_batch(c, tmp_path, **kw):
@@ -940,7 +866,7 @@ def test_remove_on_batch_deleted_while_waiting_for_lock_is_404(signed_in, tmp_pa
 def test_progress_script_stops_on_missing_batch():
     # Static check (the JS isn't run in tests): a 404/401 from the status URL ends polling
     # and goes to the batches page instead of polling forever.
-    js = (Path(__file__).resolve().parents[2] / "webapp" / "static" / "progress.js").read_text()
+    js = (Path(__file__).resolve().parents[1] / "src" / "webapp" / "static" / "progress.js").read_text()
     assert re.search(r"r\.status === 404 \|\| r\.status === 401", js)
     assert 'window.location.assign("/")' in js
 

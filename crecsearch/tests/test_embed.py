@@ -11,7 +11,7 @@ import pytest
 
 from crecsearch import embed
 from crecsearch.embed import Embedder, quantize
-from tests.crecsearch.fakes import FakeEmbedder
+from crecsearch.testing.fakes import FakeEmbedder
 
 
 def test_quantize_round_trip_cosine_close():

@@ -2,7 +2,7 @@
 
 Run these on the PC with classic Outlook. Each step says what you should see.
 
-1. **Install:** in this folder, `python -m pip install -e ".[dev]"`.
+1. **Install:** in the `templatemerge` folder, `python -m pip install -e ".[dev]"`.
 2. **Make a test template** in classic Outlook: a body like the one below, your
    signature with its logo, a colleague picked from the address book in CC,
    a non-default font (e.g. Arial 10) for the whole body, and a link whose

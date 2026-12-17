@@ -14,31 +14,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Reading and writing .oft/.msg files without Outlook (the website's FileAdapter).
 files = ["extract-msg>=0.58", "msgforge>=1.0"]
-web = [
-    "fastapi",
-    "jinja2",
-    "uvicorn[standard]",
-    "python-multipart",
-    "argon2-cffi",
-    "pyotp",
-    "templatemerge[files]",
-]
-search = ["httpx", "numpy", "pypdf", "sentence-transformers==6.3.0", "transformers==5.27.1",
-          "pillow==13.0.0", "torchvision==0.29.2",
-          "templatemerge[web]"]
-dev = ["pytest", "httpx", "numpy", "pypdf", "templatemerge[web]"]
+dev = ["pytest", "templatemerge[files]"]
 
 [project.scripts]
 templatemerge = "templatemerge.cli:main"
-crecsearch = "crecsearch.cli:main"
 
-[tool.setuptools]
-packages = ["templatemerge", "webapp", "crecsearch", "crecsearch.sources"]
-
-[tool.setuptools.package-data]
-webapp = ["templates/*.html", "static/*"]
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+addopts = ["--import-mode=importlib"]

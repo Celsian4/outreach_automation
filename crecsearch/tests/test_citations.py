@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from crecsearch.citations import cite
-from tests.crecsearch.factories import unit
+from crecsearch.testing.factories import unit
 
 
 def bound(vol: int, year: int):

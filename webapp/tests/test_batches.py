@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from templatemerge.workbook import read_workbook
-from tests.helpers import BASE_SETTINGS, make_wb
+from templatemerge.testing.helpers import BASE_SETTINGS, make_wb
 from webapp.batches import (
     BatchStore,
     NotFound,

@@ -10,7 +10,7 @@ import pytest
 from crecsearch import index as index_mod
 from crecsearch.config import DEFAULTS, Config
 from crecsearch.index import Index, IndexFilters, IndexMissing, ReadOnlyIndex, swap_in
-from tests.crecsearch import factories as f
+from crecsearch.testing import factories as f
 
 ALL = IndexFilters()
 

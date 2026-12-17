@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
               f"downloaded ({_reason(exc, token)}), so the image is built without it and Record "
               "search will say \"Search model not installed\". MODEL_ID must equal "
               "DEFAULTS[\"model\"] in crecsearch/config.py; a gated model needs HF_TOKEN=... in "
-              "/opt/templatemerge/.env, then run update.sh (docs/record-search.md, \"Search "
+              "/opt/templatemerge/.env, then run update.sh (crecsearch/README.md, \"Search "
               "model\").", file=sys.stderr)
     return 0
 

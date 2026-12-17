@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from crecsearch.govinfo import GovInfo
-from tests.crecsearch.fakes import FakeTransport, ok, page
+from crecsearch.testing.fakes import FakeTransport, ok, page
 
-SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
 def _load(name):
@@ -133,14 +133,14 @@ def test_budget_cap():
 
 # -- end to end with a fake transport ----------------------------------
 def _gov(routes):
-    from tests.crecsearch.fakes import FakeClock
+    from crecsearch.testing.fakes import FakeClock
 
     clock = FakeClock()  # sleeping advances the clock, so the rate limiter terminates
     return GovInfo("k", transport=FakeTransport(routes), clock=clock, sleep=clock.sleep)
 
 
 def test_record_era_writes_files(tmp_path):
-    from tests.crecsearch.fakes import Response
+    from crecsearch.testing.fakes import Response
 
     pkg = "CRECB-1873-pt1"
     gran = ok({"granules": [{"granuleId": "G1", "granuleClass": "SENATE", "title": "t"}], "nextPage": None})
@@ -160,7 +160,7 @@ def test_record_era_writes_files(tmp_path):
 
 
 def test_census_decade_extrapolates():
-    from tests.crecsearch.fakes import Response
+    from crecsearch.testing.fakes import Response
 
     pkgs = [f"P{i}" for i in range(100)]
     routes = {"/published/1990-01-01/1999-12-31": page(pkgs, key="packages")}
@@ -177,7 +177,7 @@ def test_census_decade_extrapolates():
 
 # -- review fixes: loud failures ----------------------------------------
 def _resp(body: bytes):
-    from tests.crecsearch.fakes import Response
+    from crecsearch.testing.fakes import Response
 
     return Response(200, {}, body)
 
@@ -575,7 +575,7 @@ import io  # noqa: E402
 import json  # noqa: E402
 import zipfile  # noqa: E402
 
-from tests.crecsearch.fakes import make_pdf  # noqa: E402
+from crecsearch.testing.fakes import make_pdf  # noqa: E402
 
 OLD_PKG = "GPO-CRECB-1873-pt1-v1"
 OLD_SENATE = ["GPO-CRECB-1873-pt1-v1-1-1", "GPO-CRECB-1873-pt1-v1-2-1"]

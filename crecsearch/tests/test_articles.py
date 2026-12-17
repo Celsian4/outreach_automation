@@ -17,7 +17,8 @@ from crecsearch.indexer import run
 from crecsearch.sources import (DAILY_FROM, DIGITAL_BOUND_FROM, DEFAULT_REGISTRY, RawUnit, Registry,
                                 UnitRef, get)
 from crecsearch.sources.govinfo_articles import ArticleSource
-from tests.crecsearch.fakes import FakeClock, FakeEmbedder, FakeTransport, ok, page
+from crecsearch.testing.fakes import FakeClock, FakeEmbedder, FakeTransport, ok, page
+from crecsearch.testing.worlds import TODAY, World
 
 FIX = Path(__file__).parent / "fixtures"
 CREC_PKG, CREC_G = "CREC-2025-09-10", "CREC-2025-09-10-pt1-PgS6512-3"
@@ -431,7 +432,6 @@ def test_bound_debate_dated_outside_its_volume_is_refused():
 
 
 # ---- bound edition first: late parts, coverage, the swap ------------------------------------
-TODAY = date(2026, 12, 15)
 
 
 def _sources() -> Registry:
@@ -443,71 +443,8 @@ def _sources() -> Registry:
     return reg
 
 
-def _htm(header: str, title: str, text: str) -> bytes:
-    return (f"<html><head><title>{title}</title></head><body><pre>\n{header}\n\n\n"
-            f"                         {title}\n\n  {text}\n</pre></body></html>").encode()
 
 
-class World:
-    """A synthetic govinfo with daily issues and bound parts, served through FakeTransport."""
-
-    def __init__(self) -> None:
-        self.routes: dict = {}
-        self.daily: dict[int, list[str]] = {}
-        self.bound: list[tuple[str, date]] = []  # (package, dateIssued)
-
-    def _article(self, pkg: str, gid: str, cls: str, summary: dict, html: bytes) -> dict:
-        url = f"https://api.govinfo.gov/packages/{pkg}/granules/{gid}/htm"
-        self.routes[f"/packages/{pkg}/granules/{gid}/summary"] = ok(
-            dict(summary, granuleId=gid, packageId=pkg, granuleClass=cls,
-                 download={"htmLink": url}))
-        self.routes[f"/packages/{pkg}/granules/{gid}/htm"] = Response(200, {}, html)
-        return {"granuleId": gid, "granuleClass": cls}
-
-    def daily_issue(self, day: date) -> str:
-        pkg, vol = f"CREC-{day.isoformat()}", day.year - 1854
-        gid = f"{pkg}-pt1-PgS{day.timetuple().tm_yday}"
-        self.daily.setdefault(day.year, []).append(pkg)
-        header = (f"[Congressional Record Volume {vol}, Number 1 ({day:%A, %B} {day.day}, {day.year})]"
-                  f"\n[Senate]\n[Page S{day.timetuple().tm_yday}]\n[From the U.S. Government "
-                  f"Publishing Office, www.gpo.gov]")
-        g = self._article(pkg, gid, "SENATE",
-                          {"title": f"DAILY {day}", "dateIssued": day.isoformat()},
-                          _htm(header, f"DAILY {day}", f"Mr. SMITH. Daily words of {day}."))
-        self.routes[f"/packages/{pkg}/granules"] = ok({"granules": [g], "nextPage": None})
-        self.routes[f"/packages/{pkg}/summary"] = ok({"volume": str(vol)})
-        return gid
-
-    def bound_part(self, vol_year: int, part: int, days: list[date], issued: date | None = None) -> list[str]:
-        """Part `part` of the volume for `vol_year`: one ISSUE granule and one article per day."""
-        pkg, vol = f"CRECB-{vol_year}-pt{part}", vol_year - 1854
-        granules, gids = [], []
-        for i, day in enumerate(days):
-            granules.append({"granuleId": f"{pkg}-issue-{day.isoformat()}", "granuleClass": "ISSUE",
-                             "dateIssued": day.isoformat()})
-            page_no = 1000 * part + i
-            gid = f"{pkg}-Pg{page_no}-1"
-            header = (f"[Congressional Record (Bound Edition), Volume {vol} ({vol_year}), Part {part}]"
-                      f"\n[Senate]\n[Page {page_no}]\n[From the U.S. Government Publishing Office, "
-                      f"www.gpo.gov]")
-            granules.append(self._article(
-                pkg, gid, "SENATE", {"title": f"BOUND {day}", "granuleDate": day.isoformat(),
-                                     "dateIssued": (issued or days[-1]).isoformat()},
-                _htm(header, f"BOUND {day}", f"Mr. SMITH. Bound words of {day}.")))
-            gids.append(gid)
-        self.routes[f"/packages/{pkg}/granules"] = ok({"granules": granules, "nextPage": None})
-        self.routes[f"/packages/{pkg}/summary"] = ok({"volume": str(vol)})
-        self.bound.append((pkg, issued or days[-1]))
-        return gids
-
-    def transport(self, years) -> FakeTransport:
-        routes = dict(self.routes)
-        for y in years:
-            routes[f"/published/{y}-01-01/{y}-12-31?collection=CREC"] = page(self.daily.get(y, []))
-            routes[f"/published/{y}-01-01/{TODAY}?collection=CREC"] = page(self.daily.get(y, []))
-            routes[f"/published/{y}-01-01/{TODAY}?collection=CRECB"] = page(
-                [p for p, d in self.bound if d >= date(y, 1, 1)])
-        return FakeTransport(routes)
 
 
 def _index(home, world: World, years, *, sources=("CREC", "CRECB-digital"), keep: str | None = None,

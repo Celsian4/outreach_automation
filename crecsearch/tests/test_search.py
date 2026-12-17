@@ -9,8 +9,8 @@ from crecsearch import search as search_mod
 from crecsearch.embed import quantize
 from crecsearch.index import Index
 from crecsearch.search import Filters, SearchResult, SearchSettings, search
-from tests.crecsearch import factories as f
-from tests.crecsearch.fakes import FakeEmbedder
+from crecsearch.testing import factories as f
+from crecsearch.testing.fakes import FakeEmbedder
 
 DIMS = 64
 ALL = Filters(None, None, None, None)

@@ -8,7 +8,7 @@ import pytest
 
 from crecsearch.adaptive import Concurrency
 from crecsearch.govinfo import GovInfo, Response
-from tests.crecsearch.fakes import FakeClock
+from crecsearch.testing.fakes import FakeClock
 
 URL = "https://api.govinfo.gov/content/x.htm"
 CHECK = 120.0

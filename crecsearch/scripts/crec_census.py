@@ -27,9 +27,9 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-# `python scripts/x.py` puts only scripts/ on sys.path; add the repo root so `crecsearch` imports
+# `python scripts/x.py` puts only scripts/ on sys.path; add crecsearch/src so `crecsearch` imports
 # without installing the package.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from crecsearch.govinfo import GovInfo, GovInfoError  # noqa: E402
 from crecsearch.pdftext import PdfTextError, pdf_text  # noqa: E402

@@ -13,7 +13,7 @@ from typing import Iterator
 from crecsearch.govinfo import BASE, GovInfo, Response
 from crecsearch.model import Debate, Passage, Unit
 from crecsearch.sources import RawUnit, Registry, UnitRef
-from tests.crecsearch.fakes import FakeClock, FakeTransport, ok, page
+from crecsearch.testing.fakes import FakeClock, FakeTransport, ok, page
 
 YEARS = {"FAKEA": (2019, 2020, 2021), "FAKEB": (2020, 2021)}
 PACKAGES = {"FAKEA": 2, "FAKEB": 1}

@@ -6,8 +6,8 @@ import pytest
 from templatemerge.cli import main
 from templatemerge.model import TemplateInfo
 from templatemerge.outlook import OutlookNotAvailable
-from tests.fakes import FakeOutlook
-from tests.helpers import make_wb
+from templatemerge.testing.fakes import FakeOutlook
+from templatemerge.testing.helpers import make_wb
 
 
 @pytest.fixture

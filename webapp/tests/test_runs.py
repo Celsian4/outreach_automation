@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from templatemerge.model import TemplateInfo
-from tests.fakes import FakeOutlook
-from tests.helpers import make_wb
+from templatemerge.testing.fakes import FakeOutlook
+from templatemerge.testing.helpers import make_wb
 from webapp.runs import AlreadyRunning, RunManager
 
 HTML = "<p>Hi {FirstName},</p>"
@@ -241,7 +241,7 @@ def test_unreadable_template_message_does_not_mention_outlook(batch):
 
 
 def test_linked_attachment_template_reported_on_site(batch):
-    from tests.msgfactory import make_template
+    from templatemerge.testing.msgfactory import make_template
 
     make_template(batch / "files" / "t.oft", html="<p>Hi {FirstName}</p>",
                   attachments=[("Doc.pdf", b"%PDF")], linked=4)
@@ -253,7 +253,7 @@ def test_linked_attachment_template_reported_on_site(batch):
 
 
 def test_text_only_template_refused_on_site(batch):
-    from tests.msgfactory import make_template
+    from templatemerge.testing.msgfactory import make_template
 
     make_template(batch / "files" / "t.oft", subject="Hi", text_body="Hello {FirstName}")
     wb = make_wb(batch, settings={"Template": "t.oft", "Output folder": "Out", "Output format": "oft"},
@@ -272,7 +272,7 @@ def test_output_folder_is_not_matched_against_uploads(batch):
 
 def test_end_to_end_with_real_file_adapter(batch):
     from templatemerge.msgfile import FileAdapter
-    from tests.msgfactory import make_template
+    from templatemerge.testing.msgfactory import make_template
 
     folder = batch / "files" / "Templates"
     folder.mkdir()

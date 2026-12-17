@@ -2,7 +2,7 @@
 
 Usage (from the repo root, no install needed):
 
-    GOVINFO_API_KEY=... python scripts/record_crec_fixtures.py [--out tests/crecsearch/fixtures]
+    GOVINFO_API_KEY=... python scripts/record_crec_fixtures.py [--out tests/fixtures]
 
 The key is read from $GOVINFO_API_KEY, else the first line of
 ~/.config/crecsearch/govinfo_key. It is never written anywhere.
@@ -31,9 +31,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-# `python scripts/x.py` puts only scripts/ on sys.path; add the repo root so `crecsearch` imports
+# `python scripts/x.py` puts only scripts/ on sys.path; add crecsearch/src so `crecsearch` imports
 # without installing the package.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from crecsearch.govinfo import KEY_FILE, NO_KEY, GovInfo, GovInfoError  # noqa: E402
 from crecsearch.govinfo import load_key as _load_key  # noqa: E402
@@ -433,7 +433,7 @@ def _record_main(gov: GovInfo, era: str, out: Path, pkg: str, pkg_summary: dict,
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, default=Path("tests/crecsearch/fixtures"))
+    ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "tests" / "fixtures")
     ap.add_argument("--candidates", type=int, default=CANDIDATES,
                     help="granules of the wanted class to fetch; the largest body is kept")
     ap.add_argument("--zip", action="store_true",
