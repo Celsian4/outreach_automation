@@ -509,3 +509,7 @@ def test_notebook_uses_the_bar_only_as_a_script():
 def test_mac_settings_carry_prepare_processes():
     assert "prepare_processes" in PACK.read_text().split("for name in ", 1)[1].split(";", 1)[0]
     assert "prepare_processes)" in UNPACK.read_text()
+def test_notebook_converts_to_a_py_script():
+    # `jupyter nbconvert --to script` names the file by language_info.file_extension (.txt without)
+    info = _notebook()["metadata"]["language_info"]
+    assert info["name"] == "python" and info["file_extension"] == ".py"
