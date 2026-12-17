@@ -484,3 +484,7 @@ def test_notebook_also_runs_as_a_script_from_the_colab_cli():
     assert "drive.flush_and_unmount()" in code
     flush = code.index("drive.flush_and_unmount()")
     assert "try:" in code[flush - 40:flush] and "os.sync()" in code[flush:flush + 200]
+def test_notebook_converts_to_a_py_script():
+    # `jupyter nbconvert --to script` names the file by language_info.file_extension (.txt without)
+    info = _notebook()["metadata"]["language_info"]
+    assert info["name"] == "python" and info["file_extension"] == ".py"
