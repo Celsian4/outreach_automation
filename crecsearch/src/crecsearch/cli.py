@@ -34,7 +34,7 @@ from crecsearch.sources import DEFAULT_REGISTRY, Registry
 __all__ = ["main", "Deps"]
 
 RUNNING_NAME = "RUNNING"
-# Written by scripts/pack_for_colab.sh when the index is packed to be embedded elsewhere (Colab):
+# Written by crecsearch/scripts/pack_for_colab.sh when the index is packed to be embedded elsewhere (Colab):
 # while it exists no run may change this copy (only one copy may be worked on at a time).
 MOVED_NAME = "MOVED"
 CAFFEINATED = "CRECSEARCH_CAFFEINATED"
@@ -152,7 +152,7 @@ def _refuse_moved(home: Path) -> None:
         raise CliError(
             f"This index was packed to be worked on elsewhere: {note}\n"
             f"Only one copy may be worked on at a time. Bring the copy back with "
-            f"scripts/unpack_from_colab.sh; if that copy is abandoned, delete {home / MOVED_NAME} "
+            f"crecsearch/scripts/unpack_from_colab.sh; if that copy is abandoned, delete {home / MOVED_NAME} "
             f"to work on this one again.")
 
 

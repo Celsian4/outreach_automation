@@ -1352,10 +1352,9 @@ def test_confusable_misread_at_an_edge_is_logged_as_a_warning(caplog):
 @pytest.mark.parametrize("pages", [
     [header(117), header(118), header(119), header(121)],     # a true skip at the edge: 120 gone?
     [header(122), header(123), header(124), header(126)],     # 5/6 confusable, but one page off
-    [header(7694), header(7695), header(7696), header(4697)],  # 7/4 is not a confusable pair
     [header(7695), header(7696), header(1691)],                # only two headers agree
-    [header(7694), header(7695), header(7696), header(1691), header(1092)],  # three at the edge
-    [header(7694), header(7695), header(7696), header(769)],   # a digit lost: not the same count
+    [header(7694), header(7695), header(7696), header(1691), header(1092)],  # two misreads, 3 agree
+    [header(7694), header(7695), header(7696), header(7750)],  # 54 pages on: not a digit misread
 ])
 def test_edge_disagreement_not_a_confusable_misread_still_refuses(pages):
     m = ocr.page_map(_pages_text(*pages))
@@ -1374,12 +1373,26 @@ def test_two_consecutive_confusable_misreads_mid_section_are_overridden():
     assert m.reason is None and m.numbers == [str(n) for n in range(7690, 7697)]
 
 
-def test_two_consecutive_misreads_not_confusable_still_refuse():
-    pages = [header(n) for n in (7690, 7691, 7692, 4693, 4694, 7695, 7696)]
-    assert ocr.page_map(_pages_text(*pages)).reason
-    # three consecutive confusable misreads are too many
-    pages = [header(n) for n in (7690, 7691, 7692, 1693, 1694, 1695, 7696, 7697, 7698, 7699)]
-    assert ocr.page_map(_pages_text(*pages)).reason
+@pytest.mark.parametrize("pages,numbers", [
+    ((7694, 7695, 7696, 4697), range(7694, 7698)),  # leading digit read as another (1940: 1336)
+    ((7694, 7695, 7696, 769), range(7694, 7698)),   # last digit lost (1937: 383 for 3837)
+    ((7690, 7691, 7692, 4693, 4694, 7695, 7696), range(7690, 7697)),  # two, not confusable
+    ((7690, 7691, 7692, 1693, 1694, 1695, 7696, 7697, 7698, 7699), range(7690, 7700)),  # three
+])
+def test_digit_misreads_with_enough_support_are_overridden(pages, numbers):
+    # (Search Final: digit misreads, from the 42 sections refused in the 1933-1940 Mac build)
+    m = ocr.page_map(_pages_text(*[header(n) for n in pages]))
+    assert m.reason is None and m.numbers == [str(n) for n in numbers]
+    assert any("misread" in n for n in m.notes)
+
+
+@pytest.mark.parametrize("pages", [
+    (7690, 7691, 1692, 1693, 1694, 7695, 7696),  # three misreads, four agreeing: under two each
+    (7690, 7691, 7692, 7693, 1694, 1695, 1696, 1697, 1698, 1699, 1700, *range(7701, 7716)),
+    # seven consecutive misreads: a stretch longer than MISREAD_WINDOW
+])
+def test_digit_misreads_without_enough_support_still_refuse(pages):
+    assert ocr.page_map(_pages_text(*[header(n) for n in pages])).reason
 
 
 def test_confusable_digits_table():

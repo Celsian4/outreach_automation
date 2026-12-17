@@ -9,7 +9,7 @@
 #
 # Writes there: crecsearch-code.tar.gz (git archive of HEAD), CRECSearch.tar (the index home,
 # raw files included), SHA256SUMS, and mac-settings.txt (this Mac's GPU settings, put back by
-# scripts/unpack_from_colab.sh). Refuses while an index run is going. Warns, and needs --force,
+# crecsearch/scripts/unpack_from_colab.sh). Refuses while an index run is going. Warns, and needs --force,
 # when downloads are not finished. Then marks the index here as moved (a MOVED file), so no
 # crecsearch run changes it until the Colab copy comes back: only one copy is worked on at a time.
 #
@@ -166,7 +166,7 @@ Packed (code at commit $COMMIT) into $DEST:
   SHA256SUMS, mac-settings.txt
 
 The index here ($HOME_DIR) is now marked as moved: crecsearch index, update and sync refuse to
-change it until scripts/unpack_from_colab.sh brings the Colab copy back.
+change it until crecsearch/scripts/unpack_from_colab.sh brings the Colab copy back.
 
 Next:
   1. If DEST is not in your Google Drive folder, upload the four files to one Drive folder
@@ -175,5 +175,5 @@ Next:
      Runtime > Change runtime type > A100 GPU, put the Drive folder's path in DRIVE_FOLDER in
      the first cell, and run the cells in order.
   3. When it finishes, run on this Mac:
-       scripts/unpack_from_colab.sh "<the Drive folder as seen on this Mac>"
+       crecsearch/scripts/unpack_from_colab.sh "<the Drive folder as seen on this Mac>"
 EOF

@@ -47,3 +47,9 @@ PDFs per decade for such granules and marks those rows `pdf-estimated`.
 
 The API key is never written to these files. `scripts/crec_census.py` estimates
 corpus size and is not a fixture source.
+
+`CRECB-1933-1940-refused/refused42.tar.gz`: the 42 bound-Record sections of 1933-1940 that the
+first Mac build (2026-12-17) refused for their page numbers, as the indexer saved them
+(`CRECB-scanned/<package>/<granule>.htm.gz`, gzipped page text, pages split by `\f`) plus
+`refused.tsv` (unit, source, package, refusal reason, attempts). Used by
+`tests/test_refused_1933_1940.py`.

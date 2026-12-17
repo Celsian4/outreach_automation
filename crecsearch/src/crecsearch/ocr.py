@@ -46,8 +46,10 @@ RECORD_LIKE = 0.75      # a word this similar to RECORD (difflib ratio) is the h
 CONGRESS_LIKE = 0.8     # letters this similar to CONGRESSIONAL, with a RECORD-like word: a header
 MONTH_LIKE = 0.75       # a word this similar to a month's name is the header's date (`ITANUARY`)
 MISREAD_SHARE = 0.5     # lone misread headers overridden: at most this share of their run's agreeing ones
-CONFUSABLE_RUN = 2      # at most this many consecutive OCR-confusable misreads are overridden together
-CONFUSABLE_SUPPORT = 3  # ... and only where at least this many agreeing headers support the offset
+MISREAD_WINDOW = 6      # misread headers are overridden together within a stretch of at most this many pages
+CONFUSABLE_SUPPORT = 3  # ... only where at least this many agreeing headers (and two per misread) support the offset
+DIGIT_JUMP = 100        # a reading this far or further from the implied page by a digit lost, added or
+                        # replaced at its front (or its last digit lost) is a misread, never a skip
 PLATE_SHIFT = 2         # a reading this close to the implied page is a plausible skip/plate, never a misread
 # digit pairs OCR confuses in the bound Record's running headers (letters for completeness: a
 # reading is digits only today); a header reading that differs from the page its run implies
@@ -267,34 +269,54 @@ def _confusable(reading: int, implied: int) -> bool:
     return all(x == y or frozenset((x, y)) in _CONFUSABLE for x, y in zip(a, b))
 
 
-def _override_confusable(runs: list[_Run]) -> list[_Run]:
-    """At most CONFUSABLE_RUN consecutive clear readings (one or two runs, none holding
-    overridden misreads) whose readings are each `_confusable` with the page implied by the
-    run beside them are misreads: at a unit's edge (the one run beside them with at least
-    CONFUSABLE_SUPPORT agreeing headers) or between two runs of one offset (together at least
-    CONFUSABLE_SUPPORT). Joined into that run, the readings kept as overridden."""
+def _digit_misread(reading: int, implied: int) -> bool:
+    """`reading` is `implied` misread: `_confusable`, or at least DIGIT_JUMP away by one of the
+    misreads the bound Record's scans show (1933-1940): one or two leading digits lost (`205`
+    for 7205, `50` for 4550), the leading digit read as another (`1336` for 4336), a digit added
+    at either end (`17806` for 7806, `54271` for 5427), or the last digit lost (`383` for 3837);
+    at least two digits are left. A page truly skipped or a plate moves the numbering by a few
+    pages, never like this."""
+    if _confusable(reading, implied):
+        return True
+    a, b = str(reading), str(implied)
+    if a == b or len(a) < 2 or abs(reading - implied) < DIGIT_JUMP:
+        return False
+    return (a in (b[1:], b[2:], b[:-1]) or a[1:] == b or a[:-1] == b
+            or (len(a) == len(b) and a[1:] == b[1:]))
+
+
+def _override_digit_misreads(runs: list[_Run]) -> list[_Run]:
+    """Clear readings that are each `_digit_misread` of the page implied by the runs beside them
+    are misreads, together within a stretch of at most MISREAD_WINDOW pages (one or more runs;
+    a reading inside the stretch that agrees with the offset is kept as agreeing): at a unit's
+    edge (the one run beside the stretch) or between two runs of one offset, when the runs
+    beside it hold at least CONFUSABLE_SUPPORT agreeing headers and two per misread. Joined into
+    that run, the readings kept as overridden. Runs before `_override_misreads`, so its lone
+    misreads are taken from the runs this leaves."""
     changed = True
     while changed:
         changed = False
         for j in range(len(runs)):
-            for k in range(1, CONFUSABLE_RUN + 1):
+            for k in range(1, len(runs) - j + 1):
                 xs = runs[j:j + k]
-                if len(xs) < k:
+                if xs[-1].pages[-1] - xs[0].pages[0] + 1 > MISREAD_WINDOW:
                     break
-                if any(x.misread for x in xs) or sum(len(x.pages) for x in xs) > CONFUSABLE_RUN:
-                    continue
                 before = runs[j - 1] if j > 0 else None
                 after = runs[j + k] if j + k < len(runs) else None
                 sides = [r for r in (before, after) if r is not None]
                 if not sides or len({r.offset for r in sides}) > 1:
                     continue  # alone, or between runs that disagree
-                if sum(len(r.pages) for r in sides) < CONFUSABLE_SUPPORT:
-                    continue
                 off = sides[0].offset
-                mis = [(i, i + x.offset) for x in xs for i in x.pages]
-                if not all(_confusable(n, i + off) for i, n in mis):
+                agree = [i for x in xs if x.offset == off for i in x.pages]
+                mis = [(i, i + x.offset) for x in xs if x.offset != off for i in x.pages]
+                if not mis or any(x.misread for x in xs):
                     continue
-                merged = _Run(off, [i for r in sides for i in r.pages],
+                if sum(len(r.pages) for r in sides) < max(CONFUSABLE_SUPPORT, 2 * len(mis)):
+                    continue
+                if not all(_digit_misread(n, i + off) for i, n in mis):
+                    continue
+                pages = sorted([i for r in sides for i in r.pages] + agree)
+                merged = _Run(off, pages,
                               (before.misread if before else []) + mis + (after.misread if after else []))
                 runs = runs[:j - (before is not None)] + [merged] + runs[j + k + (after is not None):]
                 changed = True
@@ -313,9 +335,10 @@ def page_map(text: str, year: int | None = None) -> PageMap:
     readable header (a sided number) agrees with it; otherwise piecewise, from the clear
     headers alone, re-anchoring where they move. A lone clear header between clear headers
     that agree with each other is a misread and overridden by their offset (noted), while at
-    most MISREAD_SHARE of the run's agreeing headers are; up to CONFUSABLE_RUN consecutive
-    headers that differ from the offset beside them only by OCR-confusable digits are misreads
-    too, at a unit's edge as well (`_override_confusable`); a header with two sided numbers
+    most MISREAD_SHARE of the run's agreeing headers are; headers that differ from the offset
+    beside them by OCR-confusable digits or a digit lost, added or replaced at the front
+    (`_digit_misread`) are misreads too, within a stretch of MISREAD_WINDOW pages and at a
+    unit's edge as well (`_override_digit_misreads`); a header with two sided numbers
     (ambiguous) is one of them if one fits the run around it, else read as no number. Then
     each run of agreeing clear headers needs two of them, a printed page skipped is a jump
     with no page between, and unnumbered inserts (plates) are as many header-less pages
@@ -331,8 +354,8 @@ def page_map(text: str, year: int | None = None) -> PageMap:
         return PageMap([str(i + offset) for i in range(len(pages))])
     if not any(sided):
         return PageMap(none, "no printed page number could be read from the running headers")
-    runs = _override_confusable(
-        _override_misreads(_runs([(i, c[0]) for i, c in enumerate(sided) if len(c) == 1])))
+    runs = _override_misreads(
+        _override_digit_misreads(_runs([(i, c[0]) for i, c in enumerate(sided) if len(c) == 1])))
     notes = []
     for i, c in enumerate(sided):
         if len(c) < 2:
@@ -351,12 +374,18 @@ def page_map(text: str, year: int | None = None) -> PageMap:
             i = run.pages[0]
             return PageMap(none, f"PDF page {i + 1}'s running header reads {i + run.offset}, "
                                  f"which the other pages' headers don't confirm")
-        if len(run.misread) > MISREAD_SHARE * len(run.pages):
+        # (digit misreads can't be the truth in a run of consecutive pages; their own pass
+        # already asked two agreeing headers per misread)
+        loose = [(i, n) for i, n in run.misread if not _digit_misread(n, i + run.offset)]
+        if len(loose) > MISREAD_SHARE * len(run.pages):
             return PageMap(none, f"the running headers of PDF pages "
                                  f"{', '.join(str(i + 1) for i, _ in run.misread)} disagree with the "
                                  f"pages around them, too many to take for misreads")
         for i, n in run.misread:
-            why = "OCR-confusable digits, a misread" if _confusable(n, i + run.offset) else "a misread"
+            implied = i + run.offset
+            why = ("OCR-confusable digits, a misread" if _confusable(n, implied)
+                   else "a digit lost, added or replaced, a misread" if _digit_misread(n, implied)
+                   else "a misread")
             notes.append(f"PDF page {i + 1}'s running header reads {n}, but the pages around it "
                          f"read as page {i + run.offset}; cited as {i + run.offset} ({why})")
     out = [runs[0].offset + i for i in range(runs[0].pages[-1] + 1)]
