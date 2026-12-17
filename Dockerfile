@@ -25,17 +25,18 @@ WORKDIR /srv/templatemerge
 COPY deploy/requirements.lock deploy/requirements-search.txt ./
 RUN pip install torch --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r requirements.lock -r requirements-search.txt
-COPY pyproject.toml README.md ./
+# The three folders (.dockerignore lets in only each one's pyproject.toml, README.md and src/).
 COPY templatemerge ./templatemerge
-COPY webapp ./webapp
 COPY crecsearch ./crecsearch
-# Installs the app with its "search" extra (everything it needs is already there, so pip only
-# adds the app itself).
-RUN pip install ".[search]" \
+COPY webapp ./webapp
+# Installs the three packages, crecsearch with its "embed" extra, in one command so webapp's
+# templatemerge and crecsearch requirements are met by these folders (everything else is
+# already there, so pip only adds the packages themselves).
+RUN pip install "./templatemerge[files]" "./crecsearch[embed]" ./webapp \
  && mkdir -m 700 /data && chown app:app /data
 
 # The embedding model is downloaded now, at build time, so the site and the nightly indexer
-# never fetch it at run time. MODEL_ID must be the index's model (crecsearch/config.py
+# never fetch it at run time. MODEL_ID must be the index's model (crecsearch/src/crecsearch/config.py
 # DEFAULTS["model"]); build with --build-arg MODEL_ID=... if the index uses another.
 # MODEL_REVISION must be the index's model_revision setting (empty: the latest); pin both
 # together (crecsearch config set model_revision HASH on the Mac, and this build argument).

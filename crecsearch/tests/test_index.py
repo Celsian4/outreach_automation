@@ -1,0 +1,760 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import date
+
+import numpy as np
+import pytest
+
+from crecsearch import index as index_mod
+from crecsearch.config import DEFAULTS, Config
+from crecsearch.index import Index, IndexFilters, IndexMissing, ReadOnlyIndex, swap_in
+from crecsearch.testing import factories as f
+
+ALL = IndexFilters()
+
+
+def add(ix: Index, u, *debate_texts, seed: int = 0, dims: int = 8) -> dict[str, np.ndarray]:
+    """Add a unit; returns {passage_id: vector} for checking shards later."""
+    u, dps = f.unit_with(u, *debate_texts)
+    vecs = f.vectors_for(dps, dims=dims, seed=seed)
+    ix.add(u, dps, vecs)
+    pids = [p.passage_id for _, ps in dps for p in ps]
+    return dict(zip(pids, vecs))
+
+
+def shard_map(ix: Index, sources=None, year_from=None, year_to=None) -> dict[str, np.ndarray]:
+    """{passage_id: vector} for every committed shard row; checks rows and ids line up."""
+    out = {}
+    for mat, ids in ix.vectors(sources, year_from, year_to):
+        assert mat.shape[0] == ids.shape[0]
+        by_id = {p_rowid: row for p_rowid, row in zip(ids.tolist(), mat)}
+        for rowid, p in zip(ids.tolist(), ix.passages(ids.tolist())):
+            out[p.passage_id] = np.array(by_id[rowid])
+        assert len(ix.passages(ids.tolist())) == len(ids)  # no vector without its passage
+    return out
+
+
+def same(a: dict, b: dict) -> bool:
+    return a.keys() == b.keys() and all(np.array_equal(a[k], b[k]) for k in a)
+
+
+@pytest.fixture
+def ix(tmp_path):
+    index = Index(tmp_path / "home")
+    yield index
+    index.close()
+
+
+def test_add_then_query_by_fts(ix):
+    add(ix, f.unit("U1"), ["The Fourteenth Amendment and equal protection", "tariff on wool"])
+    add(ix, f.unit("U2"), ["railroads and rates"], seed=1)
+    hits = ix.fts(["amendments"], ALL, 10)  # porter stemming
+    assert len(hits) == 1
+    rowid, score = hits[0]
+    assert isinstance(rowid, int) and isinstance(score, float)
+    [p] = ix.passages([rowid])
+    assert p.passage_id == "U1-d0-p0"
+    assert p.text == "The Fourteenth Amendment and equal protection"
+    both = ix.fts(["tariff", "railroads"], ALL, 10)
+    assert len(both) == 2
+    assert ix.fts([], ALL, 10) == []
+
+
+def test_fts_ranks_better_match_higher(ix):
+    add(ix, f.unit("U1"), ["wool wool wool tariff", "a passage that mentions wool once among many other words here"])
+    hits = ix.fts(["wool"], ALL, 10)
+    texts = [p.text for p in ix.passages([h[0] for h in hits])]
+    assert texts[0] == "wool wool wool tariff"
+    assert hits[0][1] > hits[1][1]
+
+
+def test_fts_filters_years_chambers_sources(ix):
+    add(ix, f.unit("A", day=date(1900, 1, 2), chamber="house", source="CRECB-scanned",
+                   edition="bound"), ["silver coinage"])
+    add(ix, f.unit("B", day=date(1950, 1, 2), chamber="senate", source="CRECB-digital",
+                   edition="bound"), ["silver coinage"], seed=1)
+    add(ix, f.unit("C", day=date(2020, 1, 2), chamber="senate"), ["silver coinage"], seed=2)
+
+    def units(flt):
+        return sorted(p.passage_id[0] for p in ix.passages([r for r, _ in ix.fts(["silver"], flt, 10)]))
+
+    assert units(ALL) == ["A", "B", "C"]
+    assert units(IndexFilters(year_from=1940)) == ["B", "C"]
+    assert units(IndexFilters(year_to=1950)) == ["A", "B"]
+    assert units(IndexFilters(chambers={"senate"})) == ["B", "C"]
+    assert units(IndexFilters(sources={"CRECB-scanned", "CREC"})) == ["A", "C"]
+    assert units(IndexFilters(year_from=1940, chambers={"house"})) == []
+    assert len(ix.fts(["silver"], ALL, 2)) == 2
+
+
+@pytest.mark.parametrize("term", ['"', "*", "AND", "NEAR(x y)", "(", "§ 1983", "42 U.S.C.", "🙂",
+                                  "x" * 5000, 'a"b', "OR", "-", "^", "col:val"])
+def test_fts_odd_terms_are_plain_words(ix, term):
+    add(ix, f.unit("U1"), ["42 U.S.C. § 1983 and NEAR the AND gate"])
+    ix.fts([term], ALL, 10)  # no exception
+    ix.fts([term, "gate", term], ALL, 10)
+
+
+def test_fts_many_terms(ix):
+    add(ix, f.unit("U1"), ["word17 appears"])
+    assert len(ix.fts([f"word{i}" for i in range(3000)], ALL, 10)) == 1
+
+
+def test_passages_and_debate_round_trip(ix):
+    u, dps = f.unit_with(f.unit("U1", scanned=True, pages=None), ["one", "two", "three"], ["four"])
+    ix.add(u, dps, f.vectors_for(dps))
+    d, got_unit, ps = ix.debate("U1-d0")
+    assert d == dps[0][0]
+    assert got_unit == u
+    assert ps == dps[0][1]
+    rowids = [r for r, _ in ix.fts(["four", "two"], ALL, 10)]
+    assert {p.passage_id for p in ix.passages(rowids)} == {"U1-d0-p1", "U1-d1-p0"}
+    # order follows the ids given, unknown ids are skipped
+    got = ix.passages(list(reversed(rowids)) + [99999])
+    assert [p.passage_id for p in got] == [p.passage_id for p in reversed(ix.passages(rowids))]
+    with pytest.raises(KeyError):
+        ix.debate("nope")
+
+
+def test_vectors_only_committed_until_flush(ix):
+    add(ix, f.unit("U1"), ["one", "two"])
+    assert list(ix.vectors(None, None, None)) == []
+    ix.flush_shards()
+    [(mat, ids)] = list(ix.vectors(None, None, None))
+    assert mat.dtype == np.int8 and ids.dtype == np.int64
+    assert mat.shape == (2, 8)
+    assert isinstance(mat, np.memmap)
+
+
+def test_vectors_filtered_by_year_and_source(ix):
+    expect = {}
+    expect.update(add(ix, f.unit("A", day=date(1900, 5, 1), source="CRECB-scanned",
+                                 edition="bound"), ["a1", "a2"], seed=1))
+    expect.update(add(ix, f.unit("B", day=date(1901, 5, 1), source="CRECB-scanned",
+                                 edition="bound"), ["b1"], seed=2))
+    ix.flush_shards()
+    expect.update(add(ix, f.unit("A2", day=date(1900, 6, 1), source="CRECB-scanned",
+                                 edition="bound"), ["a3"], seed=3))  # appended to existing shard
+    expect.update(add(ix, f.unit("C", day=date(2001, 5, 1)), ["c1", "c2", "c3"], seed=4))
+    ix.flush_shards()
+    assert same(shard_map(ix), expect)
+    assert set(shard_map(ix, {"CREC"})) == {"C-d0-p0", "C-d0-p1", "C-d0-p2"}
+    assert set(shard_map(ix, None, 1900, 1900)) == {"A-d0-p0", "A-d0-p1", "A2-d0-p0"}
+    assert set(shard_map(ix, {"CRECB-scanned"}, 1901, None)) == {"B-d0-p0"}
+    assert set(shard_map(ix, None, None, 1901)) == {"A-d0-p0", "A-d0-p1", "A2-d0-p0", "B-d0-p0"}
+    assert (ix.home / "vectors" / "CRECB-scanned" / "1900.npy").exists()
+    assert (ix.home / "vectors" / "CRECB-scanned" / "1900.ids.npy").exists()
+    assert not list((ix.home / "vectors").rglob("*.tmp"))
+
+
+def test_coverage(ix):
+    add(ix, f.unit("A", day=date(1900, 5, 1), source="CRECB-scanned", edition="bound"), ["a", "b"])
+    add(ix, f.unit("B", day=date(1900, 6, 1), source="CRECB-scanned", edition="bound"), ["c"])
+    add(ix, f.unit("C", day=date(2001, 5, 1)), ["d"])
+    assert ix.coverage() == {"CRECB-scanned": {1900: 3}, "CREC": {2001: 1}}
+
+
+def _counts(ix: Index) -> dict[str, int]:
+    return {t: ix.conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+            for t in ("units", "debates", "passages")}
+
+
+def test_remove_source_leaves_others_untouched(ix):
+    keep = add(ix, f.unit("K", day=date(2001, 1, 1)), ["silver coinage", "gold"], ["more silver"])
+    add(ix, f.unit("R", day=date(2001, 1, 1), source="OTHER"), ["silver mines"], seed=1)
+    add(ix, f.unit("R2", day=date(1990, 1, 1), source="OTHER"), ["silver again"], seed=2)
+    ix.flush_shards()
+    crec = IndexFilters(sources={"CREC"})
+    hits_before = sorted(r for r, _ in ix.fts(["silver"], crec, 10))
+    assert len(hits_before) == 2
+    ix.remove_source("OTHER")
+    assert _counts(ix) == {"units": 1, "debates": 2, "passages": 3}
+    # same passages found (BM25 scores shift with corpus statistics, so compare rowids)
+    assert sorted(r for r, _ in ix.fts(["silver"], crec, 10)) == hits_before
+    assert {p.source for p in ix.passages([r for r, _ in ix.fts(["silver"], ALL, 10)])} == {"CREC"}
+    assert same(shard_map(ix), keep)
+    assert ix.coverage() == {"CREC": {2001: 3}}
+    assert not (ix.home / "vectors" / "OTHER" / "2001.npy").exists()
+    # the FTS index is consistent with its content table
+    ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
+
+
+def test_remove_source_year_range(ix):
+    expect = {}
+    for i, year in enumerate((1990, 1991, 1992, 1993)):
+        got = add(ix, f.unit(f"U{year}", day=date(year, 1, 1)), [f"text {year}"], seed=i)
+        if year in (1990, 1993):
+            expect.update(got)
+    ix.flush_shards()
+    add(ix, f.unit("PENDING", day=date(1992, 2, 1)), ["pending text"], seed=9)  # not flushed yet
+    ix.remove_source("CREC", (1991, 1992))
+    ix.flush_shards()
+    assert ix.coverage() == {"CREC": {1990: 1, 1993: 1}}
+    assert same(shard_map(ix), expect)
+    assert _counts(ix)["passages"] == 2
+
+
+def test_bound_unit_filed_under_its_volume_year(ix):
+    # a debate of Jan 2, 2013 printed in volume 158 (2012): stored, filtered and cited as 2012
+    u = f.unit("B1", source="CRECB-digital", edition="bound", day=date(2013, 1, 2), volume_year=2012)
+    add(ix, u, ["late session words"])
+    ix.flush_shards()
+    assert ix.coverage() == {"CRECB-digital": {2012: 1}}
+    assert ix.debate("B1-d0")[1] == u
+    assert len(ix.fts(["late"], IndexFilters(year_from=2012, year_to=2012), 10)) == 1
+    assert ix.fts(["late"], IndexFilters(year_from=2013), 10) == []
+
+
+def test_bound_replaces_daily_for_year(ix):
+    assert ix.setting("keep_daily_where_bound") == "0"
+    expect = {}
+    add(ix, f.unit("D2016", day=date(2016, 3, 1), edition="daily"), ["daily text"], seed=1)
+    expect.update(add(ix, f.unit("D2017", day=date(2017, 3, 1), edition="daily"), ["other year"], seed=2))
+    expect.update(add(ix, f.unit("B2016", day=date(2016, 3, 1), source="CRECB-digital",
+                                 edition="bound"), ["bound text"], seed=3))
+    # a source holding both editions in one year: the shard is rewritten without the daily rows
+    add(ix, f.unit("MD", day=date(2016, 4, 1), source="MIX", edition="daily"), ["mixed daily"], seed=4)
+    expect.update(add(ix, f.unit("MB", day=date(2016, 4, 2), source="MIX", edition="bound"),
+                      ["mixed bound", "mixed bound two"], seed=5))
+    ix.flush_shards()
+    ix.replace_daily_with_bound(2016)
+    assert ix.coverage() == {"CREC": {2017: 1}, "CRECB-digital": {2016: 1}, "MIX": {2016: 2}}
+    assert same(shard_map(ix), expect)
+    assert ix.fts(["daily"], ALL, 10) == []
+    ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
+
+
+def test_daily_sources_of_a_year(ix):
+    add(ix, f.unit("D1", day=date(2016, 3, 1), edition="daily"), ["daily text"])
+    add(ix, f.unit("B1", day=date(2016, 3, 1), source="CRECB-digital", edition="bound"), ["bound"])
+    assert ix.daily_sources(2016) == {"CREC"}
+    assert ix.daily_sources(2017) == set()
+
+
+def test_replace_daily_with_bound_only_on_given_days(ix):
+    add(ix, f.unit("D1", day=date(2016, 3, 1), edition="daily"), ["daily one"])
+    add(ix, f.unit("D2", day=date(2016, 3, 2), edition="daily"), ["daily two"], seed=2)
+    add(ix, f.unit("D3", day=date(2016, 3, 3), edition="daily"), ["daily three"], seed=3)
+    ix.flush_shards()
+    assert ix.daily_units(2016, {date(2016, 3, 1), date(2016, 3, 3)}) == [("CREC", "D1"), ("CREC", "D3")]
+    ix.replace_daily_with_bound(2016, days={date(2016, 3, 1), date(2016, 3, 3)})
+    assert ix.coverage() == {"CREC": {2016: 1}}
+    assert ix.daily_units(2016) == [("CREC", "D2")]
+    ix.replace_daily_with_bound(2016, days=set())  # no day given: nothing dropped
+    assert ix.coverage() == {"CREC": {2016: 1}}
+
+
+def test_bound_keeps_daily_when_setting_on(ix):
+    ix.config.set("keep_daily_where_bound", "1")
+    add(ix, f.unit("D2016", day=date(2016, 3, 1), edition="daily"), ["daily text"])
+    ix.flush_shards()
+    ix.replace_daily_with_bound(2016)
+    assert ix.coverage() == {"CREC": {2016: 1}}
+
+
+def test_shard_longer_than_db_count_is_truncated(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix = Index(home)
+    first = add(ix, f.unit("U1"), ["one", "two"], seed=1)
+    ix.flush_shards()
+    add(ix, f.unit("U2"), ["three"], seed=2)
+
+    def crash(*a, **k):
+        raise KeyboardInterrupt("killed between os.replace and commit")
+
+    monkeypatch.setattr(Index, "_commit_shard", crash)
+    with pytest.raises(KeyboardInterrupt):
+        ix.flush_shards()
+    ix.close()
+    monkeypatch.undo()
+    assert np.load(home / "vectors" / "CREC" / "2020.npy").shape[0] == 3  # file ran ahead of the db
+    ix = Index(home)
+    assert np.load(home / "vectors" / "CREC" / "2020.npy").shape[0] == 2  # truncated on open
+    assert np.load(home / "vectors" / "CREC" / "2020.ids.npy").shape[0] == 2
+    assert same(shard_map(ix), first)
+    ix.flush_shards()  # the unsaved vectors were kept in the db and go in now, once
+    assert len(shard_map(ix)) == 3
+    assert np.load(home / "vectors" / "CREC" / "2020.npy").shape[0] == 3
+    ix.close()
+
+
+def test_crash_on_first_flush_leaves_no_orphan_rows(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix = Index(home)
+    expect = add(ix, f.unit("U1"), ["one", "two"], seed=1)
+    monkeypatch.setattr(Index, "_commit_shard", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    with pytest.raises(OSError):
+        ix.flush_shards()
+    ix.close()
+    monkeypatch.undo()
+    ix = Index(home)
+    assert list(ix.vectors(None, None, None)) == []
+    ix.flush_shards()
+    assert same(shard_map(ix), expect)
+    ix.close()
+
+
+def test_crash_mid_rewrite_recovers_on_open(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("MD", day=date(2016, 4, 1), source="MIX", edition="daily"), ["mixed daily"], seed=4)
+    expect = add(ix, f.unit("MB", day=date(2016, 4, 2), source="MIX", edition="bound"),
+                 ["mixed bound", "two"], seed=5)
+    ix.flush_shards()
+    calls = []
+
+    def flaky(path, arr):
+        calls.append(path)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(index_mod, "_atomic_save", flaky)
+    with pytest.raises(OSError):
+        ix.replace_daily_with_bound(2016)
+    ix.close()
+    monkeypatch.undo()
+    assert calls
+    ix = Index(home)
+    assert same(shard_map(ix), expect)
+    ix.close()
+    ro = Index(home, readonly=True)
+    assert same(shard_map(ro), expect)
+    ro.close()
+
+
+def test_add_is_one_transaction(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["one", "two"])
+    d, ps = dps[0]
+    bad = [(d, [ps[0], ps[0]])]  # duplicate passage id fails on the second insert
+    with pytest.raises(sqlite3.IntegrityError):
+        ix.add(u, bad, f.vectors_for(bad))
+    assert _counts(ix) == {"units": 0, "debates": 0, "passages": 0}
+    assert ix.conn.execute("SELECT count(*) FROM pending_vectors").fetchone()[0] == 0
+    ix.add(u, dps, f.vectors_for(dps))
+    assert _counts(ix) == {"units": 1, "debates": 1, "passages": 2}
+    assert ix.has_unit("CREC", "U1") and not ix.has_unit("CREC", "U2")
+
+
+def test_add_checks_vectors(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["one", "two"])
+    with pytest.raises(ValueError):
+        ix.add(u, dps, np.zeros((3, 8), dtype=np.int8))
+    with pytest.raises(ValueError):
+        ix.add(u, dps, np.zeros((2, 8), dtype=np.float32))
+    ix.add(u, dps, np.zeros((2, 8), dtype=np.int8))
+    u2, dps2 = f.unit_with(f.unit("U2"), ["three"])
+    with pytest.raises(ValueError):
+        ix.add(u2, dps2, np.zeros((1, 16), dtype=np.int8))  # width differs from what is stored
+    with pytest.raises(ValueError):
+        ix.add(u, dps, np.zeros((2, 8), dtype=np.int8))  # unit already indexed
+
+
+def test_readonly_index_refuses_writes(tmp_path):
+    w = Index(tmp_path / "home")
+    add(w, f.unit("U1"), ["one"])
+    w.flush_shards()
+    w.close()
+    ro = Index(tmp_path / "home", readonly=True)
+    u, dps = f.unit_with(f.unit("U2"), ["two"])
+    with pytest.raises(ReadOnlyIndex):
+        ro.add(u, dps, f.vectors_for(dps))
+    for call in (ro.flush_shards, lambda: ro.remove_source("CREC"),
+                 lambda: ro.replace_daily_with_bound(2020)):
+        with pytest.raises(ReadOnlyIndex):
+            call()
+    with pytest.raises(sqlite3.OperationalError):
+        ro.conn.execute("DELETE FROM passages")
+    assert ro.coverage() == {"CREC": {2020: 1}}
+    assert ro.config is None
+    ro.close()
+
+
+def test_readonly_missing_home_raises(tmp_path):
+    with pytest.raises(IndexMissing):
+        Index(tmp_path / "nothing", readonly=True)
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(IndexMissing):
+        Index(tmp_path / "empty", readonly=True)
+    assert not (tmp_path / "empty" / "record.db").exists()
+
+
+def test_setting_readonly(tmp_path):
+    home = tmp_path / "home"
+    w = Index(home)
+    w.config.set("dims", "128")
+    w.close()
+    ro = Index(home, readonly=True)
+    assert ro.setting("dims") == "128"
+    assert ro.setting("passage_words") == DEFAULTS["passage_words"]
+    with pytest.raises(KeyError):
+        ro.setting("nope")
+    ro.close()
+    # an index file without a meta table still answers with defaults
+    con = sqlite3.connect(home / "record.db")
+    con.execute("DROP TABLE meta")
+    con.commit()
+    con.close()
+    ro = Index(home, readonly=True)
+    assert ro.setting("dims") == DEFAULTS["dims"]
+    ro.close()
+
+
+def test_writable_index_exposes_config(ix):
+    assert isinstance(ix.config, Config)
+    ix.config.set("passage_words", "350")
+    assert ix.setting("passage_words") == "350"
+
+
+def test_reader_survives_swap(tmp_path):
+    record = tmp_path / "record"
+    record.mkdir()
+    current = record / "current"
+    old = Index(current)
+    old_expect = add(old, f.unit("OLD"), ["silver old"], seed=1)
+    old.flush_shards()
+    old.close()
+    new_dir = record / "incoming-1"
+    new = Index(new_dir)
+    add(new, f.unit("NEW"), ["silver new one", "silver new two"], seed=2)
+    new.flush_shards()
+    new.close()
+
+    reader = Index(current, readonly=True)
+    hits = reader.fts(["silver"], ALL, 10)
+    moved = swap_in(new_dir, current)
+    assert moved is not None and moved.name.startswith("current.old-")
+    assert not new_dir.exists()
+    # the old handle keeps reading the old index, without error
+    assert reader.fts(["silver"], ALL, 10) == hits
+    assert [p.passage_id for p in reader.passages([r for r, _ in hits])] == ["OLD-d0-p0"]
+    assert same(shard_map(reader), old_expect)
+    reader.close()
+    fresh = Index(current, readonly=True)
+    assert len(fresh.fts(["silver"], ALL, 10)) == 2
+    fresh.close()
+
+
+def test_remove_old_after_ten_minutes(tmp_path):
+    record = tmp_path / "record"
+    current = record / "current"
+    Index(current).close()
+    Index(record / "in1").close()
+    moved = swap_in(record / "in1", current)
+    ts = int(moved.name.rsplit("-", 1)[1])
+    assert Index.remove_old(current, now=ts + 599) == []
+    assert moved.exists()
+    assert Index.remove_old(current, now=ts + 601) == [moved]
+    assert not moved.exists() and current.exists()
+
+
+def test_swap_in_without_current(tmp_path):
+    Index(tmp_path / "in1").close()
+    assert swap_in(tmp_path / "in1", tmp_path / "current") is None
+    assert (tmp_path / "current" / "record.db").exists()
+    assert Index.swap_in is swap_in or Index.swap_in.__func__ is swap_in
+
+
+def test_leftover_tmp_files_removed_on_open(tmp_path):
+    home = tmp_path / "home"
+    Index(home).close()
+    junk = home / "vectors" / "CREC" / "2020.npy.tmp"
+    junk.parent.mkdir(parents=True)
+    junk.write_bytes(b"partial")
+    Index(home).close()
+    assert not junk.exists()
+    assert os.listdir(home / "vectors" / "CREC") == []
+
+
+def _mixed(home):
+    ix = Index(home)
+    add(ix, f.unit("MD", day=date(2016, 4, 1), source="MIX", edition="daily"), ["mixed daily"], seed=4)
+    expect = add(ix, f.unit("MB", day=date(2016, 4, 2), source="MIX", edition="bound"),
+                 ["mixed bound", "two"], seed=5)
+    ix.flush_shards()
+    return ix, expect
+
+
+def test_crash_between_the_two_file_replaces_of_a_rewrite(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix, expect = _mixed(home)
+    real = index_mod._atomic_save
+    calls = []
+
+    def second_fails(path, arr):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("killed")
+        real(path, arr)
+
+    monkeypatch.setattr(index_mod, "_atomic_save", second_fails)
+    with pytest.raises(OSError):
+        ix.replace_daily_with_bound(2016)
+    ix.close()
+    monkeypatch.undo()
+    # vector file already filtered, ids file still old
+    assert len(np.load(home / "vectors/MIX/2016.npy")) == 2
+    assert len(np.load(home / "vectors/MIX/2016.ids.npy")) == 3
+    ix = Index(home)
+    assert same(shard_map(ix), expect)
+    ix.close()
+
+
+def test_reader_during_unfinished_rewrite_gets_consistent_rows(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix, expect = _mixed(home)
+    monkeypatch.setattr(index_mod, "_atomic_save", lambda path, arr: (_ for _ in ()).throw(OSError()))
+    with pytest.raises(OSError):
+        ix.replace_daily_with_bound(2016)
+    ix.close()
+    monkeypatch.undo()
+    ro = Index(home, readonly=True)  # no recovery: the shard is still marked as being rewritten
+    [(mat, ids)] = list(ro.vectors())
+    assert len(mat) == len(ids) == 3
+    by_id = dict(zip(ids.tolist(), mat))
+    got = {p.passage_id: by_id[r] for r, p in zip(
+        [r for r in ids.tolist() if ro.passages([r])], ro.passages(ids.tolist()))}
+    assert same(got, expect)  # the deleted row's id no longer resolves
+    ro.close()
+
+
+# ---- review fixes: readonly open racing swap_in, single writer, small checks ---------------
+
+def _two_indexes(tmp_path):
+    """`current` (one OLD passage) and `incoming` (two NEW passages), both flushed."""
+    record = tmp_path / "record"
+    record.mkdir()
+    current, incoming = record / "current", record / "incoming-1"
+    w = Index(current)
+    old_expect = add(w, f.unit("OLD"), ["silver old"], seed=1)
+    w.flush_shards()
+    w.close()
+    w = Index(incoming)
+    new_expect = add(w, f.unit("NEW"), ["silver new one", "silver new two"], seed=2)
+    w.flush_shards()
+    w.close()
+    return current, incoming, old_expect, new_expect
+
+
+def _consistent(ix: Index, old_expect, new_expect) -> str:
+    """Which index the handle reads ("old" or "new"); fails if db and shards are mixed."""
+    vecs = shard_map(ix)
+    hits = {p.passage_id for p in ix.passages([r for r, _ in ix.fts(["silver"], ALL, 10)])}
+    if same(vecs, old_expect) and hits == set(old_expect):
+        return "old"
+    if same(vecs, new_expect) and hits == set(new_expect):
+        return "new"
+    raise AssertionError(f"mixed index: vectors {sorted(vecs)}, hits {sorted(hits)}")
+
+
+@pytest.mark.parametrize("hook", ["os.open", "sqlite3.connect"])
+def test_readonly_open_racing_swap_is_never_mixed(tmp_path, monkeypatch, hook):
+    current, incoming, old_expect, new_expect = _two_indexes(tmp_path)
+    conns = []
+    real_open, real_connect = os.open, sqlite3.connect
+    swapped = []
+
+    def swap_once():
+        if not swapped:
+            swapped.append(swap_in(incoming, current))
+
+    def fake_open(path, flags, *a, **k):
+        if os.fspath(path) == os.fspath(current):
+            swap_once()
+        return real_open(path, flags, *a, **k)
+
+    def fake_connect(*a, **k):
+        swap_once()
+        conn = real_connect(*a, **k)
+        conns.append(conn)
+        return conn
+
+    if hook == "os.open":
+        monkeypatch.setattr(index_mod.os, "open", fake_open)
+    else:
+        monkeypatch.setattr(index_mod.sqlite3, "connect", fake_connect)
+    ro = Index(current, readonly=True)
+    monkeypatch.undo()
+    assert swapped
+    assert _consistent(ro, old_expect, new_expect) in ("old", "new")
+    for conn in conns:  # a connection given up on during open is closed
+        if conn is not ro.conn:
+            with pytest.raises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+    ro.close()
+
+
+def test_readonly_open_bridges_the_gap_between_the_two_renames(tmp_path, monkeypatch):
+    current, incoming, old_expect, new_expect = _two_indexes(tmp_path)
+    aside = current.parent / "current.old-1"
+    real_connect = sqlite3.connect
+    calls = []
+
+    def fake_connect(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            os.rename(current, aside)  # first rename done, second not yet
+            try:
+                return real_connect(*a, **k)
+            finally:
+                os.rename(incoming, current)
+        return real_connect(*a, **k)
+
+    monkeypatch.setattr(index_mod.sqlite3, "connect", fake_connect)
+    ro = Index(current, readonly=True)
+    monkeypatch.undo()
+    assert _consistent(ro, old_expect, new_expect) == "new"
+    ro.close()
+
+
+def test_readonly_open_when_index_vanishes_is_index_missing(tmp_path, monkeypatch):
+    current, _incoming, _old, _new = _two_indexes(tmp_path)
+    real_connect = sqlite3.connect
+
+    def fake_connect(*a, **k):
+        if current.exists():
+            os.rename(current, current.parent / "gone")
+        return real_connect(*a, **k)
+
+    monkeypatch.setattr(index_mod.sqlite3, "connect", fake_connect)
+    with pytest.raises(IndexMissing):
+        Index(current, readonly=True)
+
+
+def test_second_writer_is_refused_until_the_first_closes(tmp_path):
+    home = tmp_path / "home"
+    first = Index(home)
+    with pytest.raises(index_mod.IndexBusy, match="Another crecsearch process is writing this index"):
+        Index(home)
+    ro = Index(home, readonly=True)  # readers are not blocked
+    ro.close()
+    first.close()
+    second = Index(home)
+    second.close()
+
+
+def test_busy_writer_does_not_touch_the_first_writers_files(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("U1"), ["one"])
+    tmp = home / "vectors" / "CREC" / "2020.npy.tmp"
+    tmp.parent.mkdir(parents=True)
+    tmp.write_bytes(b"being written by the first writer")
+    with pytest.raises(index_mod.IndexBusy):
+        Index(home)
+    assert tmp.exists()
+    ix.close()
+
+
+def test_failed_writable_open_releases_the_lock(tmp_path):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("U1"), ["one"])
+    ix.flush_shards()
+    ix.close()
+    for p in (home / "vectors" / "CREC").iterdir():
+        p.unlink()
+    with pytest.raises(RuntimeError):
+        Index(home)
+    with pytest.raises(RuntimeError):  # not IndexBusy: the failed open let go of the lock
+        Index(home)
+
+
+def test_add_rejects_debates_or_passages_from_another_source(ix):
+    import dataclasses
+    u, dps = f.unit_with(f.unit("U1"), ["one", "two"])
+    d, ps = dps[0]
+    other_debate = [(dataclasses.replace(d, source="CRECB"), ps)]
+    other_passage = [(d, [ps[0], dataclasses.replace(ps[1], source="CRECB")])]
+    for bad in (other_debate, other_passage):
+        with pytest.raises(ValueError, match="source"):
+            ix.add(u, bad, f.vectors_for(bad))
+    assert ix.coverage() == {}
+
+
+def _damage_message(excinfo, home) -> None:
+    msg = str(excinfo.value)
+    assert 'crecsearch index --rebuild' in msg
+    assert str(home / "vectors" / "CREC" / "2020") in msg
+    assert "remove" not in msg.lower()
+
+
+def test_damaged_shard_messages_name_a_usable_recovery(tmp_path):
+    home = tmp_path / "home"
+    ix = Index(home)
+    add(ix, f.unit("U1"), ["one", "two"])
+    ix.flush_shards()
+    ix.close()
+    mat_path = home / "vectors" / "CREC" / "2020.npy"
+    np.save(mat_path, np.load(mat_path)[:1])  # fewer rows than committed
+    with pytest.raises(RuntimeError) as excinfo:
+        Index(home)
+    _damage_message(excinfo, home)
+    mat_path.unlink()  # files missing
+    with pytest.raises(RuntimeError) as excinfo:
+        Index(home)
+    _damage_message(excinfo, home)
+
+
+def test_rewrite_of_mismatched_shard_names_a_usable_recovery(tmp_path):
+    home = tmp_path / "home"
+    ix, _expect = _mixed(home)
+    ix.close()
+    mat_path = home / "vectors" / "MIX" / "2016.npy"
+    np.save(mat_path, np.load(mat_path)[:1])
+    con = sqlite3.connect(home / "record.db")
+    con.execute("UPDATE shards SET gen=1")
+    con.commit()
+    con.close()
+    with pytest.raises(RuntimeError) as excinfo:
+        Index(home)
+    msg = str(excinfo.value)
+    assert 'crecsearch index --rebuild' in msg and str(home / "vectors" / "MIX" / "2016") in msg
+    assert "remove the source" not in msg
+
+
+def _plans(conn, run):
+    """EXPLAIN QUERY PLAN details of every SELECT that `run()` sends to `conn`."""
+    sqls: list[str] = []
+    conn.set_trace_callback(sqls.append)
+    try:
+        run()
+    finally:
+        conn.set_trace_callback(None)
+    plans = []
+    for sql in sqls:
+        if sql.lstrip().upper().startswith("SELECT"):
+            plans.append(" | ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql)))
+    return plans
+
+
+def test_debate_totals_counts_passages_in_one_indexed_query(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["a", "b", "c"], ["d"], [])
+    ix.add(u, dps, f.vectors_for(dps))
+    u2, dps2 = f.unit_with(f.unit("U2"), ["e", "f"])
+    ix.add(u2, dps2, f.vectors_for(dps2), )
+    assert ix.debate_totals(["U1-d0", "U1-d1", "U2-d0", "U1-d2", "nope"]) == {
+        "U1-d0": 3, "U1-d1": 1, "U2-d0": 2}
+    assert ix.debate_totals([]) == {}
+    plans = _plans(ix.conn, lambda: ix.debate_totals([f"U1-d{i}" for i in range(3)] + ["U2-d0"]))
+    assert len(plans) == 1
+    assert "SCAN p" not in plans[0] and "SCAN passages" not in plans[0]
+    assert "passages_debate" in plans[0]
+    many = [f"X{i}" for i in range(1200)] + ["U2-d0"]
+    assert ix.debate_totals(many) == {"U2-d0": 2}
+
+
+def test_passage_rowids_uses_an_index(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["a", "b", "c"])
+    ix.add(u, dps, f.vectors_for(dps))
+    ids = ix.passage_rowids("U1-d0")
+    assert [p.passage_id for p in ix.passages(ids)] == ["U1-d0-p0", "U1-d0-p1", "U1-d0-p2"]
+    plans = _plans(ix.conn, lambda: ix.passage_rowids("U1-d0"))
+    assert plans and all("SCAN p" not in p and "SCAN passages" not in p for p in plans)
+
+
+def test_fts_equal_scores_order_by_rowid(ix):
+    add(ix, f.unit("U1"), ["same wool text"] * 5)
+    hits = ix.fts(["wool"], ALL, 10)
+    assert [h[0] for h in hits] == sorted(h[0] for h in hits)
+    assert ix.fts(["wool"], ALL, 2) == hits[:2]

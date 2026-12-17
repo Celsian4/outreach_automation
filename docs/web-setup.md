@@ -81,12 +81,12 @@ In the OVHcloud site, open **Web Cloud > Domain names > Order** and buy a name, 
 ## 8. Sign in
 
 Open `https://example.com` in the browser. Sign in with your user name, password and the
-6-digit code from the authenticator app. Then do the checks in `docs/smoke-test.md`
+6-digit code from the authenticator app. Then do the checks in `templatemerge/docs/smoke-test.md`
 ("Website: server check" and "Website: Outlook check").
 
 ## Record search on the server (optional)
 
-The **Record search** page needs an index built on the Mac (`docs/record-search.md`) and a
+The **Record search** page needs an index built on the Mac (`crecsearch/README.md`) and a
 few one-time server steps. `setup.sh` and `update.sh` do most of it: they ask once for your
 api.data.gov key (`GOVINFO_API_KEY`, free from <https://api.data.gov/signup/>; Return skips
 it; it is written only to `/opt/templatemerge/.env`, mode 600), install the nightly update
@@ -111,7 +111,7 @@ timer, and install the swap command described below.
 3. **Let that login run the swap command, and only that.** On the server:
    `sudo visudo -f /etc/sudoers.d/crecsearch` and put exactly one line in the file. It names
    the login that `crecsearch sync` uses (`ubuntu`, as in `ubuntu@203.0.113.10` here and in
-   `docs/record-search.md`); change `ubuntu` to your login if different:
+   `crecsearch/README.md`); change `ubuntu` to your login if different:
 
    ```
    ubuntu ALL=(root) NOPASSWD: /usr/local/bin/crecsearch-swap-in
@@ -138,7 +138,7 @@ If the Record search page says **"Search model not installed"**, the model downl
 when the image was built (the build printed a `WARNING: the Record search model MODEL_ID=...`
 line); the rest of the site works. A gated model needs `HF_TOKEN=...` in
 `/opt/templatemerge/.env` and another `update.sh`: see "Search model" in
-`docs/record-search.md`.
+`crecsearch/README.md`.
 
 ## Later
 

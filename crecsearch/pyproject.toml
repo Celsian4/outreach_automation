@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crecsearch"
+version = "0.1.0"
+description = "Topic search of the Congressional Record: builds and searches a local index."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx", "numpy", "pypdf"]
+
+[project.optional-dependencies]
+# The embedding model, needed only by `crecsearch index` / `update` and by searching. Pinned,
+# with the same pins in deploy/requirements-search.txt, so the Mac's document vectors and the
+# server's query vectors come from the same library code. Loading google/embeddinggemma-2
+# fails without pillow and torchvision.
+embed = ["sentence-transformers==6.3.0", "transformers==5.27.1", "pillow==13.0.0",
+         "torchvision==0.29.2"]
+dev = ["pytest"]
+
+[project.scripts]
+crecsearch = "crecsearch.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
