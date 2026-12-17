@@ -124,3 +124,16 @@ def test_worker_logs_to_the_run_log_file(tmp_path, monkeypatch):
             root.removeHandler(h)
             h.close()
         root.propagate = True
+
+
+def test_workers_ignore_ctrl_c(monkeypatch):
+    # Ctrl-C in a terminal reaches the whole process group: the run pauses cleanly by itself,
+    # and the workers must not die with a traceback each
+    import signal
+    monkeypatch.delenv("CRECSEARCH_LOG", raising=False)
+    old = signal.getsignal(signal.SIGINT)
+    try:
+        prepare.worker_init()
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGINT, old)
