@@ -1400,3 +1400,33 @@ def test_confusable_digits_table():
     assert c(1691, 7697) and c(120, 128) and c(1094, 7694) and c(353, 858)
     assert not c(121, 120) and not c(126, 125)  # a plausible skip, even where digits are confusable
     assert not c(4697, 7697) and not c(769, 7697) and not c(7697, 7697)
+
+
+# ---- a date's day read as the page (1920s refusals on Colab) -------------------------------
+# An even page whose page number is lost and whose month is unreadable: the day at the right
+# of its header looks like an odd page's number (`... RECORD—SENATE XQZW 19`).
+def _day_header(day: int, page: int | None = None) -> str:
+    return f"{'' if page is None else page} CONGRESSIONAL RECORD—SENATE XQZW {day}".strip()
+
+
+def test_a_days_number_at_the_units_start_is_not_the_page():
+    m = ocr.page_map(_pages_text(_day_header(19), *[header(n) for n in range(4001, 4008)]))
+    assert m.reason is None and m.numbers == [str(n) for n in range(4000, 4008)]
+
+
+def test_a_days_number_at_the_units_end_is_not_the_page():
+    m = ocr.page_map(_pages_text(*[header(n) for n in range(4001, 4008)], _day_header(3)))
+    assert m.reason is None and m.numbers == [str(n) for n in range(4001, 4009)]
+
+
+def test_a_days_number_beside_the_page_is_not_ambiguous():
+    # (`[25, 10008]`) with no clear run on its one side to settle it
+    m = ocr.page_map(_pages_text(header(10007), _day_header(25, 10008), header(10009), "words",
+                                 header(10011), header(10012)))
+    assert m.reason is None and m.numbers == [str(n) for n in range(10007, 10013)]
+
+
+def test_small_page_numbers_are_still_read_where_the_volume_is_in_them():
+    # 1873's first pages: 3, 4, 5 are the pages, not days
+    m = ocr.page_map(_pages_text(*[header(n) for n in range(3, 9)]))
+    assert m.reason is None and m.numbers == [str(n) for n in range(3, 9)]

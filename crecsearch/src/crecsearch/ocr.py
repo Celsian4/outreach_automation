@@ -50,6 +50,8 @@ MISREAD_WINDOW = 6      # misread headers are overridden together within a stret
 CONFUSABLE_SUPPORT = 3  # ... only where at least this many agreeing headers (and two per misread) support the offset
 DIGIT_JUMP = 100        # a reading this far or further from the implied page by a digit lost, added or
                         # replaced at its front (or its last digit lost) is a misread, never a skip
+DAY_MAX = 31            # a header number this small, where the unit's pages run to DAY_PAGES or more,
+DAY_PAGES = 100         # is the date's day (its month unreadable), never the page
 PLATE_SHIFT = 2         # a reading this close to the implied page is a plausible skip/plate, never a misread
 # digit pairs OCR confuses in the bound Record's running headers (letters for completeness: a
 # reading is digits only today); a header reading that differs from the page its run implies
@@ -326,6 +328,18 @@ def _override_digit_misreads(runs: list[_Run]) -> list[_Run]:
     return runs
 
 
+def _drop_days(sided: list[list[int]]) -> list[list[int]]:
+    """Header numbers of at most DAY_MAX dropped where the unit's clearly read pages (their
+    median) run to DAY_PAGES or more: an even page whose number is lost and whose month is
+    unreadable shows only the day at its header's right, where an odd page's number goes
+    (`19` in a section of pages 4000-4040). The page is then read as having no number, cited
+    by the pages around it."""
+    clear = sorted(n for c in sided for n in c)
+    if not clear or clear[len(clear) // 2] < DAY_PAGES:
+        return sided
+    return [[n for n in c if n > DAY_MAX] for c in sided]
+
+
 def _fits(run: _Run, i: int, candidates: list[int]) -> bool:
     return any(n - i == run.offset for n in candidates)
 
@@ -349,7 +363,8 @@ def page_map(text: str, year: int | None = None) -> PageMap:
     pages = _strip_controls(text).split("\f")
     none = [None] * len(pages)
     offset = page_offset(pages, year)
-    sided = [sorted({n for n, on_side in found if on_side}) for found in _page_votes(pages, year)]
+    sided = _drop_days([sorted({n for n, on_side in found if on_side})
+                        for found in _page_votes(pages, year)])
     if offset is not None and all(not c or i + offset in c for i, c in enumerate(sided)):
         return PageMap([str(i + offset) for i in range(len(pages))])
     if not any(sided):
