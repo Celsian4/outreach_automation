@@ -297,6 +297,11 @@ class _Run:
         self.held_mark = 0
         self.thread: threading.Thread | None = None
         self.download_workers = cfg.int("download_workers")
+        # read here, on the calling thread: the download thread must not use the Index's sqlite
+        # connection while the embed loop does ("bad parameter or other API misuse")
+        self.download_settings = {k: cfg.int(k) for k in (
+            "download_min", "download_max", "download_adaptive", "download_check_seconds",
+            "download_gain_pct", "download_error_threshold", "download_hold_checks")}
         self.conc: Concurrency | None = None  # downloads at once (made by the download thread)
         self.fetch_threads: list[threading.Thread] = []
         # scanned PDFs' text read in processes (made at the first PDF; closed when the run ends)
@@ -680,15 +685,15 @@ class _Run:
     # downloads at once (see adaptive): judged between hand-outs on the download thread
     def _concurrency(self) -> Concurrency:
         if self.conc is None:
-            cfg = self.cfg
+            ds = self.download_settings
             traffic = getattr(self.client, "traffic", None)
             self.conc = Concurrency(
-                start=self.download_workers, low=cfg.int("download_min"),
-                high=cfg.int("download_max"), adaptive=cfg.int("download_adaptive") == 1,
-                check_seconds=cfg.int("download_check_seconds"),
-                gain_pct=cfg.int("download_gain_pct"),
-                error_threshold=cfg.int("download_error_threshold"),
-                hold_checks=cfg.int("download_hold_checks"),
+                start=self.download_workers, low=ds["download_min"],
+                high=ds["download_max"], adaptive=ds["download_adaptive"] == 1,
+                check_seconds=ds["download_check_seconds"],
+                gain_pct=ds["download_gain_pct"],
+                error_threshold=ds["download_error_threshold"],
+                hold_checks=ds["download_hold_checks"],
                 ceiling=self.progress.download_ceiling(),
                 traffic=traffic if callable(traffic) else (lambda: (0, 0)), clock=self.clock,
                 on_update=self._concurrency_changed)
