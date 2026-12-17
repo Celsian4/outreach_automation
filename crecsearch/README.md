@@ -236,7 +236,7 @@ worked on. Packing marks the Mac's index as moved (a `MOVED` file): `crecsearch 
 1. On the Mac: `crecsearch pause`, wait for "Paused", then
 
    ```
-   scripts/pack_for_colab.sh "$HOME/Library/CloudStorage/GoogleDrive-<you>/My Drive/CRECSearch-colab"
+   crecsearch/scripts/pack_for_colab.sh "$HOME/Library/CloudStorage/GoogleDrive-<you>/My Drive/CRECSearch-colab"
    ```
 
    (any folder works, e.g. `~/Desktop/CRECSearch-colab`, then upload its four files to one
@@ -245,7 +245,7 @@ worked on. Packing marks the Mac's index as moved (a `MOVED` file): `crecsearch 
    repository is private, so Colab gets it from Drive, not GitHub), `CRECSearch.tar` (the
    whole index folder; never the govinfo key, which lives in `~/.config`), `SHA256SUMS` and
    `mac-settings.txt`. Wait until Drive has uploaded them.
-2. In Colab: *File > Upload notebook* and pick `notebooks/crecsearch_colab_embed.ipynb`;
+2. In Colab: *File > Upload notebook* and pick `crecsearch/notebooks/crecsearch_colab_embed.ipynb`;
    *Runtime > Change runtime type > A100 GPU*; put the Drive folder in `DRIVE_FOLDER` in the
    first cell; run the cells in order. They check the GPU, check and unpack the files to the
    machine's own disk, install the pinned software (keeping Colab's PyTorch), set

@@ -1,9 +1,9 @@
-"""Helpers for embedding the index on Google Colab (notebooks/crecsearch_colab_embed.ipynb).
+"""Helpers for embedding the index on Google Colab (crecsearch/notebooks/crecsearch_colab_embed.ipynb).
 
 Nothing here imports torch or sentence_transformers: the parity check takes any embedder with
 `documents(texts)` (the real `embed.Embedder` on Colab, `FakeEmbedder` in tests).
 
-The Mac packs two files with scripts/pack_for_colab.sh: the code (`CODE_TAR`) and the whole
+The Mac packs two files with crecsearch/scripts/pack_for_colab.sh: the code (`CODE_TAR`) and the whole
 index home (`HOME_TAR`, raw files included), with their SHA-256s in `MANIFEST`. On Colab the
 index is unpacked to local disk and embedded in chunks; after each chunk the index home
 *without* raw/ (raw files never change while embedding) is saved to Drive as a numbered
@@ -46,7 +46,7 @@ GPU_SETTINGS = ("embed_batch", "embed_clear_every", "embed_dtype")
 GPU_BATCH = {"A100": 128, "H100": 128, "L4": 64, "T4": 32}
 DEFAULT_BATCH = 32
 CLEAR_EVERY = 256
-# Pins the notebook installs from pyproject's `search` extra; these come from Colab instead.
+# Pins the notebook would install from crecsearch's pyproject.toml; these come from Colab instead.
 COLAB_PROVIDES = ("torch", "torchvision", "pillow", "numpy")
 
 
@@ -243,16 +243,14 @@ def chunk_command(python: str, home: Path, seconds: int, grace: int = 900) -> li
 
 
 def search_requirements(pyproject: Path) -> tuple[list[str], list[str]]:
-    """(requirements to pip install, pins left to Colab's own packages) from pyproject's
-    `search` extra, without the project itself (templatemerge[...])."""
+    """(requirements to pip install, pins left to Colab's own packages) from crecsearch's
+    pyproject.toml: its dependencies and its `embed` extra."""
     import tomllib
 
-    extra = tomllib.loads(Path(pyproject).read_text())["project"]["optional-dependencies"]["search"]
+    project = tomllib.loads(Path(pyproject).read_text())["project"]
     install, held = [], []
-    for req in extra:
+    for req in [*project["dependencies"], *project["optional-dependencies"]["embed"]]:
         name = re.split(r"[\[<>=!~; ]", req, maxsplit=1)[0].lower()
-        if name == "templatemerge":
-            continue
         (held if name in COLAB_PROVIDES else install).append(req)
     return install, held
 

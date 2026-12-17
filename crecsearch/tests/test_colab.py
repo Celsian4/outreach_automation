@@ -16,13 +16,13 @@ import pytest
 from crecsearch import cli, colab
 from crecsearch.config import Config
 from crecsearch.index import Index
-from tests.crecsearch.fakes import FakeEmbedder
-from tests.crecsearch.test_cli import Env
+from crecsearch.testing.fakes import FakeEmbedder
+from crecsearch.testing.cli_env import Env
 
-ROOT = Path(__file__).resolve().parents[2]
-NOTEBOOK = ROOT / "notebooks" / "crecsearch_colab_embed.ipynb"
-PACK = ROOT / "scripts" / "pack_for_colab.sh"
-UNPACK = ROOT / "scripts" / "unpack_from_colab.sh"
+HERE = Path(__file__).resolve().parents[1]  # the crecsearch folder
+NOTEBOOK = HERE / "notebooks" / "crecsearch_colab_embed.ipynb"
+PACK = HERE / "scripts" / "pack_for_colab.sh"
+UNPACK = HERE / "scripts" / "unpack_from_colab.sh"
 
 
 def parse(argv):
@@ -99,7 +99,7 @@ def test_gpu_settings_are_valid_config_values(gpu, batch):
 
 
 def test_search_requirements_keep_colabs_torch():
-    install, held = colab.search_requirements(ROOT / "pyproject.toml")
+    install, held = colab.search_requirements(HERE / "pyproject.toml")
     names = {re.split(r"[=<>\[]", r)[0].lower() for r in install}
     assert "sentence-transformers" in names and "transformers" in names and "pypdf" in names
     assert not names & {"torch", "torchvision", "pillow", "numpy", "templatemerge"}
@@ -420,7 +420,7 @@ def test_pack_then_unpack_round_trip(tmp_path, fake_cs):
     assert "./raw/SRC/pkg/g1.htm.gz" in names and "./record.db" in names
     assert not any(Path(n).name in colab.RUN_FILES for n in names)
     code = _names(dest / "crecsearch-code.tar.gz")
-    assert "crecsearch/cli.py" in code and "pyproject.toml" in code  # (HEAD, as committed)
+    assert "crecsearch/src/crecsearch/cli.py" in code and "crecsearch/pyproject.toml" in code  # (HEAD)
     assert not any(n.startswith(".venv") or Path(n).name in (".env", "govinfo_key") for n in code)
     assert colab.read_settings(dest / "mac-settings.txt") == {
         "embed_batch": "8", "embed_clear_every": "100", "embed_dtype": "auto"}

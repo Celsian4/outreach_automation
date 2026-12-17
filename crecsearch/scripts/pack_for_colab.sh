@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pack the Record index and this project's code for embedding on Google Colab.
 #
-#   scripts/pack_for_colab.sh [--home DIR] [--force] DEST_FOLDER
+#   crecsearch/scripts/pack_for_colab.sh [--home DIR] [--force] DEST_FOLDER
 #
 # DEST_FOLDER: where the files go, e.g. a folder in your Google Drive for desktop
 # ("~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/CRECSearch-colab"), or
@@ -19,7 +19,7 @@ set -euo pipefail
 
 usage() { echo "Usage: $0 [--home DIR] [--force] DEST_FOLDER" >&2; exit 2; }
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"  # the repository (this is crecsearch/scripts/)
 HOME_DIR="${CRECSEARCH_HOME:-$HOME/CRECSearch}"
 FORCE=0
 DEST=""
@@ -171,7 +171,7 @@ change it until scripts/unpack_from_colab.sh brings the Colab copy back.
 Next:
   1. If DEST is not in your Google Drive folder, upload the four files to one Drive folder
      (drive.google.com > New > Folder upload). Wait until Google Drive says the upload is done.
-  2. Open notebooks/crecsearch_colab_embed.ipynb in Colab (File > Upload notebook), choose
+  2. Open crecsearch/notebooks/crecsearch_colab_embed.ipynb in Colab (File > Upload notebook), choose
      Runtime > Change runtime type > A100 GPU, put the Drive folder's path in DRIVE_FOLDER in
      the first cell, and run the cells in order.
   3. When it finishes, run on this Mac:
