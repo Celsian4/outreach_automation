@@ -1,0 +1,5 @@
+vba/** text eol=crlf
+vba/**/*.xlsx binary
+vba/**/*.xlsm binary
+vba/**/*.frx binary
+vba/tests/cases.txt binary
