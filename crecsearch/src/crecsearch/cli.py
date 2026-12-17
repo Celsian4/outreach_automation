@@ -81,7 +81,7 @@ def _make_embedder(cfg: Config):
         pass
     return Embedder(cfg.get("model"), cfg.int("dims"), revision=cfg.get("model_revision") or None,
                     dtype=cfg.get("embed_dtype"), batch=cfg.int("embed_batch"),
-                    clear_every=cfg.int("embed_clear_every"))
+                    clear_every=cfg.int("embed_clear_every"), tokens=cfg.int("embed_tokens"))
 
 
 def _execv(argv: list[str], env: dict) -> None:

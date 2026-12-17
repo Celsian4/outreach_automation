@@ -508,8 +508,20 @@ def test_notebook_uses_the_bar_only_as_a_script():
 
 def test_mac_settings_carry_prepare_processes():
     assert "prepare_processes" in PACK.read_text().split("for name in ", 1)[1].split(";", 1)[0]
-    assert "prepare_processes)" in UNPACK.read_text()
+    assert "|prepare_processes" in UNPACK.read_text()
+
+
 def test_notebook_converts_to_a_py_script():
     # `jupyter nbconvert --to script` names the file by language_info.file_extension (.txt without)
     info = _notebook()["metadata"]["language_info"]
     assert info["name"] == "python" and info["file_extension"] == ".py"
+
+
+@pytest.mark.parametrize("gpu, batch, tokens", [("NVIDIA L4", "64", "16384"),
+                                                ("NVIDIA A100-SXM4-40GB", "128", "49152"),
+                                                ("Tesla T4", "32", "8192")])
+def test_gpu_settings_batch_by_a_token_budget(gpu, batch, tokens):
+    s = colab.gpu_settings(gpu, cpus=8)
+    assert s["embed_batch"] == batch and s["embed_tokens"] == tokens
+    assert "embed_tokens" in colab.GPU_SETTINGS
+    assert "embed_tokens" in PACK.read_text() and "|embed_tokens" in UNPACK.read_text()
