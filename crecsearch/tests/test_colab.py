@@ -474,3 +474,9 @@ def test_unpack_refuses_a_running_build(tmp_path, fake_cs):
     r = _run(UNPACK, "--home", home, dest, env=env)
     assert r.returncode == 1 and "An index run is going" in r.stderr
     assert not list(tmp_path.glob("CRECSearch.before-colab-*"))
+
+
+def test_notebook_converts_to_a_py_script():
+    # `jupyter nbconvert --to script` names the file by language_info.file_extension (.txt without)
+    info = _notebook()["metadata"]["language_info"]
+    assert info["name"] == "python" and info["file_extension"] == ".py"
