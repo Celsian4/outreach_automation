@@ -474,3 +474,13 @@ def test_unpack_refuses_a_running_build(tmp_path, fake_cs):
     r = _run(UNPACK, "--home", home, dest, env=env)
     assert r.returncode == 1 and "An index run is going" in r.stderr
     assert not list(tmp_path.glob("CRECSearch.before-colab-*"))
+
+
+def test_notebook_also_runs_as_a_script_from_the_colab_cli():
+    # `colab drivemount` mounts Drive first; then the notebook, converted to a script and run
+    # in `colab console`, must neither mount again nor fail to flush from a plain process
+    code = _code(_notebook())
+    assert 'if not os.path.ismount("/content/drive"):' in code
+    assert "drive.flush_and_unmount()" in code
+    flush = code.index("drive.flush_and_unmount()")
+    assert "try:" in code[flush - 40:flush] and "os.sync()" in code[flush:flush + 200]
