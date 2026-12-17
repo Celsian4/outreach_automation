@@ -13,7 +13,9 @@ Downloads at once: `download_workers` with `download_adaptive` 0; with it on (th
 the count starts there and adapts to govinfo's throughput between hand-outs (see adaptive:
 one more while it pays, half on network errors, and a ceiling below the count at which govinfo
 asked to slow down, kept in progress.db until `download_max` is set again). A change never
-cancels a download in flight.
+cancels a download in flight. A source reading PDFs (`reads_pdfs`) has their text read in
+`pdf_processes` spawned processes (crecsearch.pdfpool, off the GIL the embedder needs; 0: on
+the fetch threads), made at the first PDF and shut down when the run ends, pause included.
 
 Saved progress: every `batch_passages` passages or `batch_seconds` seconds the embed loop
 flushes vector shards and only then marks the batch's units indexed in `progress.db`. A kill
@@ -65,6 +67,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
+from crecsearch import pdfpool
 from crecsearch.adaptive import Concurrency
 from crecsearch.config import Config
 from crecsearch.embed import quantize
@@ -296,6 +299,9 @@ class _Run:
         self.download_workers = cfg.int("download_workers")
         self.conc: Concurrency | None = None  # downloads at once (made by the download thread)
         self.fetch_threads: list[threading.Thread] = []
+        # scanned PDFs' text read in processes (made at the first PDF; closed when the run ends)
+        self.pdf_processes = cfg.int("pdf_processes")
+        self.pdf_pool: pdfpool.PdfPool | None = None
         self._new_pass()
         self.last_status = clock()
 
@@ -402,6 +408,19 @@ class _Run:
         for ref_, message in held:
             self.progress.mark_failure(ref_.source, ref_.granule_id, message)
 
+    def _source_fetch(self, src: Source, ref: UnitRef) -> RawUnit:
+        """`src.fetch`, a source reading PDFs given the run's PDF process pool (unless
+        pdf_processes is 0: then it reads them on the calling thread, as without the pool)."""
+        if self.pdf_processes > 0 and getattr(src, "reads_pdfs", False):
+            if self.pdf_pool is None:
+                self.pdf_pool = pdfpool.PdfPool(self.pdf_processes)
+            return src.fetch(self.client, ref, pdf_text=self.pdf_pool.text)
+        return src.fetch(self.client, ref)
+
+    def _close_pdf_pool(self) -> None:
+        if self.pdf_pool is not None:
+            self.pdf_pool.close()
+
     def _asks(self, src: Source, ref: UnitRef, *, whole: bool = False) -> Callable[[], object]:
         """A request for a unit's content, to probe govinfo with: the source's `probe` (its
         summary plus the first bytes of its PDF, say) if it has one, else (or `whole`) fetching
@@ -409,7 +428,7 @@ class _Run:
         probe = getattr(src, "probe", None)
         if callable(probe) and not whole:
             return lambda: probe(self.client, ref)
-        return lambda: src.fetch(self.client, ref)
+        return lambda: self._source_fetch(src, ref)
 
     def _probe_units(self, source: str, held: Sequence[tuple[UnitRef, str]]
                      ) -> tuple[list[UnitRef], list[UnitRef]]:
@@ -656,7 +675,7 @@ class _Run:
         label = getattr(self.client, "label", None)
         if callable(label):
             label(item.conc)  # a slow-down reply to these requests names the count they ran at
-        return self.srcs[item.source].fetch(self.client, item.ref)
+        return self._source_fetch(self.srcs[item.source], item.ref)
 
     # downloads at once (see adaptive): judged between hand-outs on the download thread
     def _concurrency(self) -> Concurrency:
@@ -1065,6 +1084,8 @@ class _Run:
                 self.thread.join(JOIN_TIMEOUT)
             raise
         finally:
+            # (first: fetch threads waiting on a PDF see the stop; no process outlives the run)
+            self._close_pdf_pool()
             if previous is not None:
                 signal.signal(signal.SIGINT, previous)
             if self.thread is None or not self.thread.is_alive():

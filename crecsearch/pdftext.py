@@ -42,3 +42,21 @@ def pdf_pages(data: bytes) -> list[str]:
 def pdf_text(data: bytes) -> str:
     """The PDF's text layer, pages joined with "\\f"."""
     return "\f".join(pdf_pages(data))
+
+
+# ---- in a worker process (crecsearch.pdfpool) ------------------------------------------------
+# Top-level so a spawned process unpickles them by reference, importing this module (and
+# pypdf) alone: never the indexer, torch or numpy.
+def worker_init() -> None:
+    """A pool process ignores Ctrl+C: the terminal sends it to the whole process group, and the
+    first press is the parent's pause (it shuts the pool down itself)."""
+    import signal
+
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def worker_text(data: bytes) -> tuple[int, str]:
+    """`pdf_text` in a pool process: (the process id, the text)."""
+    import os
+
+    return os.getpid(), pdf_text(data)

@@ -39,7 +39,7 @@ from crecsearch import ocr
 from crecsearch.citations import cite
 from crecsearch.model import Debate, Passage, Unit
 from crecsearch.passages import Para, clean_text, make_passages
-from crecsearch.pdftext import pdf_text
+from crecsearch.pdftext import pdf_text as _pdf_text
 from crecsearch.sources import DIGITAL_BOUND_FROM, SCANNED_FROM, RawUnit, UnitRef, register
 from crecsearch.sources.govinfo_articles import (PACKAGE_KEY, PUBLIC, ArticleSource, congress_of,
                                                  session_of)
@@ -204,13 +204,18 @@ class ScannedSource:
                 days.setdefault(day, set()).add(package_id)
         return days
 
-    def fetch(self, client: "GovInfo", ref: UnitRef) -> RawUnit:
+    reads_pdfs = True  # fetch takes `pdf_text=` (the indexer's process pool), see indexer
+
+    def fetch(self, client: "GovInfo", ref: UnitRef, *,
+              pdf_text: Callable[[bytes], str] | None = None) -> RawUnit:
+        """The unit's summary and its PDF's text layer, read by `pdf_text` (default: here, by
+        `pdftext.pdf_text`; the indexer passes its PDF process pool's)."""
         summary = client.summary(ref.package_id, ref.granule_id)
         link = (summary.get("download") or {}).get("pdfLink")
         if not link:  # never the zipLink: that is the whole volume (280 MB for 1873)
             keys = ", ".join(sorted(summary.get("download") or {})) or "nothing"
             raise ValueError(f"{ref.granule_id}: no pdfLink in its summary (download has {keys})")
-        text = pdf_text(client.content(link))
+        text = (pdf_text or _pdf_text)(client.content(link))
         return RawUnit(ref, {**summary, PACKAGE_KEY: self._package(client, ref.package_id)},
                        text.encode("utf-8"))
 
