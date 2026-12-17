@@ -26,6 +26,14 @@ def env(tmp_path):
     return Env(tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def _no_log_file_after():
+    # `index` logs to a file and stops crecsearch's logs reaching the root (and caplog)
+    yield
+    cli._close_log()
+    os.environ.pop(cli.LOG_ENV, None)
+
+
 def passages(home) -> int:
     with Index(home, readonly=True) as ix:
         return sum(sum(v.values()) for v in ix.coverage().values())
@@ -550,3 +558,41 @@ def test_config_set_download_max_clears_the_slow_down_ceiling(env, capsys):
     p = Progress(env.home / "progress.db")
     assert p.download_ceiling() is None
     p.close()
+
+
+# ---- warnings to a log file, a clean console (index --log / --progress) -----------------------
+def test_index_writes_warnings_to_a_log_file_not_the_console(env, capsys):
+    import logging
+    assert env("index", "--source", "FAKEA") == 0
+    logging.getLogger("crecsearch.sources.test").warning("PDF page 3's header reads 887")
+    log = env.home / "index-warnings.log"
+    assert log.is_file() and "PDF page 3's header reads 887" in log.read_text()
+    err = capsys.readouterr().err
+    assert "887" not in err
+    cli._close_log()
+
+
+def test_index_log_option_names_the_file(env, tmp_path, capsys):
+    import logging
+    target = tmp_path / "elsewhere.log"
+    assert env("index", "--source", "FAKEA", "--log", str(target)) == 0
+    logging.getLogger("crecsearch.x").warning("noted")
+    assert "noted" in target.read_text()
+    assert os.environ.get("CRECSEARCH_LOG") == str(target)  # (worker processes log there too)
+    cli._close_log()
+
+
+def test_progress_bar_replaces_status_lines(env, capsys):
+    pytest.importorskip("tqdm")
+    assert env("index", "--source", "FAKEA", "--progress", "bar") == 0
+    out, err = capsys.readouterr()
+    assert "units indexed, " not in out  # no status lines on stdout
+    assert "units" in err and "passages/s" in err  # the bar, on stderr
+    assert "Done." in out
+    cli._close_log()
+
+
+def test_progress_lines_keeps_status_lines(env, capsys):
+    assert env("index", "--source", "FAKEA", "--progress", "lines") == 0
+    assert "units indexed, " in capsys.readouterr().out
+    cli._close_log()

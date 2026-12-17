@@ -34,6 +34,7 @@ DEFAULTS: dict[str, str] = {
     "download_error_threshold": "2",  # adaptive: more network errors than this in a check halve
     "download_hold_checks": "5",  # adaptive: checks held after a step back or a cut before probing
     "pdf_processes": "2",  # processes reading scanned PDFs' text (off the GIL); 0: on the fetch threads
+    "prepare_processes": "0",  # processes preparing saved units for embedding ahead of the GPU; 0: on the embed thread
     "cpu_cores": "0",
     "keep_raw": "1",
 }
@@ -56,6 +57,7 @@ _RANGES = {
     "download_check_seconds": (10, 3600), "download_gain_pct": (0, 100),
     "download_error_threshold": (0, 1000), "download_hold_checks": (1, 1000),
     "pdf_processes": (0, 16),
+    "prepare_processes": (0, 32),
 }
 _EMBED_DTYPES = ("auto", "float32", "float16")
 _DIMS = (128, 256, 512, 768)

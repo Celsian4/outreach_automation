@@ -201,6 +201,76 @@ def _duration(seconds: float | None) -> str:
     return f"{h}h {rest // 60}m" if h else f"{rest // 60}m {rest % 60}s"
 
 
+LOG_NAME = "index-warnings.log"  # in the index folder, unless index --log names another file
+LOG_ENV = "CRECSEARCH_LOG"       # (read by worker processes: crecsearch.prepare)
+_log_handler: logging.Handler | None = None
+
+
+def _log_to(path: Path) -> None:
+    """Everything crecsearch logs (page-number notes, refusals, download changes) goes to
+    `path` (appended), not the console."""
+    global _log_handler
+    _close_log()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s",
+                                           "%Y-%m-%d %H:%M:%S"))
+    handler._crecsearch = True
+    root = logging.getLogger("crecsearch")
+    for h in [h for h in root.handlers if getattr(h, "_crecsearch", False)]:
+        root.removeHandler(h)
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    root.propagate = False
+    os.environ[LOG_ENV] = str(path)
+    _log_handler = handler
+
+
+def _close_log() -> None:
+    global _log_handler
+    if _log_handler is not None:
+        logging.getLogger("crecsearch").removeHandler(_log_handler)
+        _log_handler.close()
+        _log_handler = None
+        logging.getLogger("crecsearch").propagate = True
+
+
+class _Bar:
+    """A progress bar (tqdm, on stderr) in place of the status lines."""
+
+    def __init__(self):
+        self.bar = None
+
+    def __call__(self, status: Status) -> None:
+        from tqdm import tqdm
+
+        done = sum(c["indexed"] for c in status.counts.values())
+        if self.bar is None:
+            self.bar = tqdm(total=done + status.remaining, initial=done, unit="units",
+                            dynamic_ncols=True, file=sys.stderr)
+        self.bar.total = done + status.remaining
+        self.bar.n = done
+        self.bar.set_postfix_str(f"{status.passages_per_sec:.0f} passages/s, "
+                                 f"{status.passages_done:,} passages", refresh=False)
+        self.bar.refresh()
+
+    def close(self) -> None:
+        if self.bar is not None:
+            self.bar.close()
+            self.bar = None
+
+
+def _status_printer(progress: str):
+    """`progress` bar, lines, or auto (a bar when stderr is a terminal and tqdm is installed)."""
+    try:
+        import tqdm  # noqa: F401  (installed with the embed extra, by sentence-transformers)
+    except ImportError:
+        return _print_status_line
+    if progress == "auto":
+        progress = "bar" if sys.stderr.isatty() else "lines"
+    return _Bar() if progress == "bar" else _print_status_line
+
+
 def _print_status_line(status: Status) -> None:
     done = sum(c["indexed"] for c in status.counts.values())
     print(f"[{status.state}] {done} units indexed, {status.remaining} to go, "
@@ -234,7 +304,7 @@ def _end_for(to_year: int | None, today: date) -> date:
 
 # ---- index / update --------------------------------------------------------------------------
 def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, only=None,
-        relist_years=(), retry_failed=False) -> Status:
+        relist_years=(), retry_failed=False, on_status=None) -> Status:
     """Run the indexer with the real client and embedder for the settings stored at `home`."""
     cfg = _config(home)
     client = None  # embedding alone never asks govinfo, so it needs no key (e.g. on Colab)
@@ -243,7 +313,7 @@ def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, o
     _show_download_changes()
     embedder = deps.make_embedder(cfg) if only != "download" else None
     return indexer.run(home, client, embedder, sources=sources, start=start, end=end,
-                       stop=threading.Event(), on_status=_print_status_line, only=only,
+                       stop=threading.Event(), on_status=on_status or _print_status_line, only=only,
                        registry=deps.registry, relist_years=relist_years,
                        retry_failed=retry_failed, on_retry=_print_retry)
 
@@ -253,6 +323,8 @@ def _show_download_changes() -> None:
     on stderr, without turning on INFO for anything else."""
     logger = logging.getLogger("crecsearch.downloads")
     logger.setLevel(logging.INFO)
+    if _log_handler is not None:
+        return  # (to the log file, with everything else)
     if not any(getattr(h, "_crecsearch", False) for h in logger.handlers):
         handler = logging.StreamHandler(sys.stderr)
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
@@ -304,9 +376,17 @@ def cmd_index(args, deps: Deps, argv: Sequence[str]) -> int:
     end = _end_for(args.to_year, deps.today())
     if start > end:
         raise CliError("--from is after --to.", 2)
+    _log_to(Path(args.log).expanduser() if args.log else home / LOG_NAME)
+    printer = _status_printer(args.progress)
     with _Running(home):
-        return _finish_run(_go(home, deps, sources=names, start=start, end=end, only=args.only,
-                               retry_failed=args.retry_failed))
+        try:
+            status = _go(home, deps, sources=names, start=start, end=end, only=args.only,
+                         retry_failed=args.retry_failed, on_status=printer)
+        finally:
+            if isinstance(printer, _Bar):
+                printer.close()
+        print(f"Warnings and page-number notes: {Path(args.log).expanduser() if args.log else home / LOG_NAME}")
+        return _finish_run(status)
 
 
 def _last_indexed(home: Path) -> date | None:
@@ -794,6 +874,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
     sp.add_argument("--only", choices=["download", "embed"])
     sp.add_argument("--rebuild", action="store_true", help="re-split and re-embed the kept raw files")
+    sp.add_argument("--log", metavar="FILE",
+                    help=f"append warnings and page-number notes here (default: {LOG_NAME} in the index folder)")
+    sp.add_argument("--progress", choices=["auto", "bar", "lines"], default="auto",
+                    help="a progress bar, or a status line now and then (auto: a bar in a terminal)")
     sp.add_argument("--retry-failed", action="store_true",
                     help="first give failed units fresh attempts: parsed again from their kept raw "
                          "files, downloaded again only when those are gone")

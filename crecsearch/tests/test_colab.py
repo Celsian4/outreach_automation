@@ -484,3 +484,28 @@ def test_notebook_also_runs_as_a_script_from_the_colab_cli():
     assert "drive.flush_and_unmount()" in code
     flush = code.index("drive.flush_and_unmount()")
     assert "try:" in code[flush - 40:flush] and "os.sync()" in code[flush:flush + 200]
+
+
+def test_gpu_settings_prepare_units_in_processes_by_cpu_count():
+    assert colab.gpu_settings("NVIDIA L4", cpus=8)["prepare_processes"] == "6"
+    assert colab.gpu_settings("NVIDIA A100", cpus=12)["prepare_processes"] == "8"   # at most 8
+    assert colab.gpu_settings("NVIDIA L4", cpus=2)["prepare_processes"] == "1"
+    assert "prepare_processes" in colab.GPU_SETTINGS  # the Mac's value goes back with the others
+
+
+def test_chunk_command_shows_a_progress_bar_when_asked():
+    argv = colab.chunk_command("python3", Path("/content/CRECSearch"), 1800, progress="bar")
+    assert parse(argv[argv.index("crecsearch") + 1:]).progress == "bar"
+    argv = colab.chunk_command("python3", Path("/content/CRECSearch"), 1800)
+    assert parse(argv[argv.index("crecsearch") + 1:]).progress == "lines"
+
+
+def test_notebook_uses_the_bar_only_as_a_script():
+    code = _code(_notebook())
+    assert "get_ipython()" in code and "progress=PROGRESS" in code
+    assert 'stderr=None if PROGRESS == "bar" else subprocess.STDOUT' in code
+
+
+def test_mac_settings_carry_prepare_processes():
+    assert "prepare_processes" in PACK.read_text().split("for name in ", 1)[1].split(";", 1)[0]
+    assert "prepare_processes)" in UNPACK.read_text()
