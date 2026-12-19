@@ -560,6 +560,46 @@ def cmd_pause(args, deps: Deps, argv) -> int:
     return 0
 
 
+CHAMBERS = ("senate", "house", "extensions", "digest")
+
+
+def _excerpt(text: str, width: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[:width].rsplit(" ", 1)[0] + " ..."
+
+
+def cmd_search(args, deps: Deps, argv) -> int:
+    """Search the index from Terminal, read-only (a run may be going): ranked debates, each with
+    its date, chamber, heading, citation and best passages."""
+    from crecsearch.search import Filters, SearchSettings, search
+
+    home = _home(args, deps)
+    if not _has_index(home):
+        raise CliError(f"No index in {home}.", 1)
+    query = " ".join(args.query)
+    filters = Filters(args.from_year, args.to_year,
+                      frozenset(args.chamber) if args.chamber else None,
+                      frozenset(args.source) if args.source else None)
+    settings = SearchSettings(results=args.results, meaning_pct=args.meaning)
+    embedder = deps.make_embedder(_config(home))
+    with Index(home, readonly=True) as ix:
+        found = search(ix, embedder, query, filters=filters, settings=settings)
+    if not found.debates:
+        print(f"No debates found for {query!r} ({found.elapsed_ms} ms).")
+        return 0
+    print(f"{len(found.debates)} debates for {query!r} ({found.elapsed_ms} ms):\n")
+    for k, hit in enumerate(found.debates, 1):
+        d = hit.debate
+        print(f"{k}. {d.date}  {d.chamber.title()}  {d.heading[:100]}")
+        for ph in hit.passages[:args.passages]:
+            print(f"     {ph.passage.citation}")
+            print(f"     {_excerpt(ph.passage.text, args.width)}")
+        if hit.passages and hit.passages[0].passage.pdf_url:
+            print(f"     PDF: {hit.passages[0].passage.pdf_url}")
+        print()
+    return 0
+
+
 def cmd_status(args, deps: Deps, argv) -> int:
     home = _home(args, deps)
     target = (_rebuild_dirs(home) or [home])[-1]
@@ -881,6 +921,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--retry-failed", action="store_true",
                     help="first give failed units fresh attempts: parsed again from their kept raw "
                          "files, downloaded again only when those are gone")
+    sp = command("search", cmd_search, "search the index from Terminal")
+    sp.add_argument("query", nargs="+", help="what you are looking for, in plain English")
+    sp.add_argument("-n", "--results", type=int, default=10, metavar="N", help="debates to show (default 10)")
+    sp.add_argument("--from", dest="from_year", type=int, metavar="YEAR")
+    sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
+    sp.add_argument("--chamber", action="append", choices=CHAMBERS)
+    sp.add_argument("--source", action="append", metavar="NAME")
+    sp.add_argument("--passages", type=int, default=1, metavar="N",
+                    help="best passages to show per debate (default 1, at most 3)")
+    sp.add_argument("--width", type=int, default=300, metavar="CHARS", help="excerpt length (default 300)")
+    sp.add_argument("--meaning", type=int, default=70, metavar="PCT",
+                    help="weight of meaning against keywords, 0-100 (default 70)")
     command("pause", cmd_pause, "stop a running index after its current batch")
     command("status", cmd_status, "show progress")
     sp = command("sources", cmd_sources, "list, add or remove record sources")
@@ -919,7 +971,7 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
         if not getattr(args, "func", None):
-            raise CliError("Give a command: index, pause, status, sources, config, sync, update.", 2)
+            raise CliError("Give a command: index, search, pause, status, sources, config, sync, update.", 2)
         if not hasattr(args, "home"):
             args.home = None
         return args.func(args, deps, argv)

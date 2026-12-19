@@ -99,6 +99,19 @@ are done it can be moved to a rented Google GPU instead: see *9. Embedding on Co
 `crecsearch status` shows whether it's running, how many issues are done per source, how
 many passages are saved, the speed, an estimate of the finish, and the most recent failures.
 
+## Search from Terminal
+
+```
+crecsearch search "the tariff on imported wool"
+```
+
+prints the best debates, each with its date, chamber, heading, citation, the best passage and
+a link to the page's PDF. It only reads the index, so it works while a build is running. Options:
+`-n 25` (debates shown, default 10), `--from 1890 --to 1900`, `--chamber senate` (or house;
+repeat for both), `--passages 3` (up to 3 passages per debate), `--width 600` (excerpt
+length), `--meaning 40` (lean more on exact words; 100 is meaning only, 0 keywords only).
+The first search after opening Terminal loads the model and is slower.
+
 ## 4. Sources
 
 * `crecsearch sources` lists the sources and the years each covers.

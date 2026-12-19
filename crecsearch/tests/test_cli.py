@@ -596,3 +596,26 @@ def test_progress_lines_keeps_status_lines(env, capsys):
     assert env("index", "--source", "FAKEA", "--progress", "lines") == 0
     assert "units indexed, " in capsys.readouterr().out
     cli._close_log()
+
+
+# ---- search ----------------------------------------------------------------------------------
+def test_search_prints_ranked_debates_with_citations(env, capsys):
+    assert env("index", "--source", "FAKEA") == 0
+    capsys.readouterr()
+    assert env("search", "tariff on wheat", "-n", "3") == 0
+    out = capsys.readouterr().out
+    assert "debates for 'tariff on wheat'" in out and "\n1. " in out and "\n4. " not in out
+    assert "Cong. Rec." in out and "PDF: " in out
+
+
+def test_search_filters_years_and_chamber(env, capsys):
+    assert env("index", "--source", "FAKEA") == 0
+    capsys.readouterr()
+    assert env("search", "tariff", "--from", "1800", "--to", "1801") == 0
+    assert "No debates found" in capsys.readouterr().out
+    assert env("search", "tariff", "--chamber", "nowhere") == 2
+
+
+def test_search_without_an_index_says_so(env, capsys):
+    assert env("search", "tariff") == 1
+    assert "No index" in capsys.readouterr().err
