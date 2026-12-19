@@ -50,6 +50,8 @@ MISREAD_WINDOW = 6      # misread headers are overridden together within a stret
 CONFUSABLE_SUPPORT = 3  # ... only where at least this many agreeing headers (and two per misread) support the offset
 DIGIT_JUMP = 100        # a reading this far or further from the implied page by a digit lost, added or
                         # replaced at its front (or its last digit lost) is a misread, never a skip
+DAY_MAX = 31            # a header number this small, where the unit's pages run to DAY_PAGES or more,
+DAY_PAGES = 100         # is the date's day (its month unreadable), never the page
 PLATE_SHIFT = 2         # a reading this close to the implied page is a plausible skip/plate, never a misread
 # digit pairs OCR confuses in the bound Record's running headers (letters for completeness: a
 # reading is digits only today); a header reading that differs from the page its run implies
@@ -147,6 +149,16 @@ def _month_like(token: str) -> bool:
                for m in _MONTHS)
 
 
+def _is_year(n: int, year: int | None) -> bool:
+    """`n` is the volume's year, or the year with one digit added by the OCR (`18174` for 1874).
+    Only asked of a header's first number with no date at its right, where odd pages print
+    the year; a true page there that close to the year is not expected."""
+    if year is None:
+        return False
+    a, y = str(n), str(year)
+    return a == y or (len(a) == len(y) + 1 and any(a[:k] + a[k + 1:] == y for k in range(len(a))))
+
+
 def _header_numbers(line: str, year: int | None) -> list[tuple[int, str]]:
     """(number, side) candidates for the printed page in a running header, by its layout: even
     pages `page TITLE MONTH day`, odd pages `year TITLE page`. Tokens with no letter or digit
@@ -162,14 +174,14 @@ def _header_numbers(line: str, year: int | None) -> list[tuple[int, str]]:
     day = last is not None and len(tokens) > 2 and _month_like(tokens[-2])
     dated = day or (len(tokens) > 1 and _month_like(tokens[-1]))  # (the day itself lost)
     n = _number(tokens[0])
-    if n is not None and not (year is not None and n == year and not dated):
+    if n is not None and not (_is_year(n, year) and not dated):
         found.append((n, "left"))
     if last is not None and not day:
         found.append((last, "right"))
     if len(found) == 2:
         found = [(n, side) for n, side in found if (n % 2 == 0) == (side == "left")] or found
         if year is not None and len(found) == 2:
-            found = [c for c in found if c[0] != year] or found
+            found = [c for c in found if not _is_year(c[0], year)] or found
     return found
 
 
@@ -326,6 +338,18 @@ def _override_digit_misreads(runs: list[_Run]) -> list[_Run]:
     return runs
 
 
+def _drop_days(sided: list[list[int]]) -> list[list[int]]:
+    """Header numbers of at most DAY_MAX dropped where the unit's clearly read pages (their
+    median) run to DAY_PAGES or more: an even page whose number is lost and whose month is
+    unreadable shows only the day at its header's right, where an odd page's number goes
+    (`19` in a section of pages 4000-4040). The page is then read as having no number, cited
+    by the pages around it."""
+    clear = sorted(n for c in sided for n in c)
+    if not clear or clear[len(clear) // 2] < DAY_PAGES:
+        return sided
+    return [[n for n in c if n > DAY_MAX] for c in sided]
+
+
 def _fits(run: _Run, i: int, candidates: list[int]) -> bool:
     return any(n - i == run.offset for n in candidates)
 
@@ -349,7 +373,8 @@ def page_map(text: str, year: int | None = None) -> PageMap:
     pages = _strip_controls(text).split("\f")
     none = [None] * len(pages)
     offset = page_offset(pages, year)
-    sided = [sorted({n for n, on_side in found if on_side}) for found in _page_votes(pages, year)]
+    sided = _drop_days([sorted({n for n, on_side in found if on_side})
+                        for found in _page_votes(pages, year)])
     if offset is not None and all(not c or i + offset in c for i, c in enumerate(sided)):
         return PageMap([str(i + offset) for i in range(len(pages))])
     if not any(sided):
