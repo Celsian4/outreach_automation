@@ -110,7 +110,7 @@ a link to the page's PDF. It only reads the index, so it works while a build is 
 `-n 25` (debates shown, default 10), `--from 1890 --to 1900`, `--chamber senate` (or house;
 repeat for both), `--passages 3` (up to 3 passages per debate), `--width 600` (excerpt
 length), `--meaning 40` (lean more on exact words; 100 is meaning only, 0 keywords only).
-The first search after opening Terminal loads the model and is slower.
+In Terminal, Command-click a citation or a PDF link to open the page's PDF. The first search after opening Terminal loads the model and is slower.
 
 ## 4. Sources
 
