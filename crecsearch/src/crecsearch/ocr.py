@@ -149,6 +149,16 @@ def _month_like(token: str) -> bool:
                for m in _MONTHS)
 
 
+def _is_year(n: int, year: int | None) -> bool:
+    """`n` is the volume's year, or the year with one digit added by the OCR (`18174` for 1874).
+    Only asked of a header's first number with no date at its right, where odd pages print
+    the year; a true page there that close to the year is not expected."""
+    if year is None:
+        return False
+    a, y = str(n), str(year)
+    return a == y or (len(a) == len(y) + 1 and any(a[:k] + a[k + 1:] == y for k in range(len(a))))
+
+
 def _header_numbers(line: str, year: int | None) -> list[tuple[int, str]]:
     """(number, side) candidates for the printed page in a running header, by its layout: even
     pages `page TITLE MONTH day`, odd pages `year TITLE page`. Tokens with no letter or digit
@@ -164,14 +174,14 @@ def _header_numbers(line: str, year: int | None) -> list[tuple[int, str]]:
     day = last is not None and len(tokens) > 2 and _month_like(tokens[-2])
     dated = day or (len(tokens) > 1 and _month_like(tokens[-1]))  # (the day itself lost)
     n = _number(tokens[0])
-    if n is not None and not (year is not None and n == year and not dated):
+    if n is not None and not (_is_year(n, year) and not dated):
         found.append((n, "left"))
     if last is not None and not day:
         found.append((last, "right"))
     if len(found) == 2:
         found = [(n, side) for n, side in found if (n % 2 == 0) == (side == "left")] or found
         if year is not None and len(found) == 2:
-            found = [c for c in found if c[0] != year] or found
+            found = [c for c in found if not _is_year(c[0], year)] or found
     return found
 
 

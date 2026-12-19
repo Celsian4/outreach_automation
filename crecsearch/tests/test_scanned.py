@@ -1430,3 +1430,11 @@ def test_small_page_numbers_are_still_read_where_the_volume_is_in_them():
     # 1873's first pages: 3, 4, 5 are the pages, not days
     m = ocr.page_map(_pages_text(*[header(n) for n in range(3, 9)]))
     assert m.reason is None and m.numbers == [str(n) for n in range(3, 9)]
+
+
+def test_the_years_number_with_a_digit_added_is_not_the_page():
+    # (1874: `18174 CONGRESSIONAL RECORD.` on an odd page whose own number is lost)
+    pages = [header(n, year=1874) for n in range(2001, 2009)]
+    pages[0] = "18174. CONGRESSIONAL RECORD."
+    m = ocr.page_map(_pages_text(*pages), year=1874)
+    assert m.reason is None and m.numbers == [str(n) for n in range(2001, 2009)]
