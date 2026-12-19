@@ -563,6 +563,15 @@ def cmd_pause(args, deps: Deps, argv) -> int:
 CHAMBERS = ("senate", "house", "extensions", "digest")
 
 
+def _links() -> bool:
+    """Terminal hyperlinks (OSC 8) only when printing to a terminal that isn't `dumb`."""
+    return sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+
+
+def _link(text: str, url: str, on: bool) -> str:
+    return f"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\" if on and url else text
+
+
 def _excerpt(text: str, width: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= width else text[:width].rsplit(" ", 1)[0] + " ..."
@@ -587,12 +596,13 @@ def cmd_search(args, deps: Deps, argv) -> int:
     if not found.debates:
         print(f"No debates found for {query!r} ({found.elapsed_ms} ms).")
         return 0
+    links = _links()
     print(f"{len(found.debates)} debates for {query!r} ({found.elapsed_ms} ms):\n")
     for k, hit in enumerate(found.debates, 1):
         d = hit.debate
         print(f"{k}. {d.date}  {d.chamber.title()}  {d.heading[:100]}")
         for ph in hit.passages[:args.passages]:
-            print(f"     {ph.passage.citation}")
+            print(f"     {_link(ph.passage.citation, ph.passage.pdf_url, links)}")
             print(f"     {_excerpt(ph.passage.text, args.width)}")
         if hit.passages and hit.passages[0].passage.pdf_url:
             print(f"     PDF: {hit.passages[0].passage.pdf_url}")

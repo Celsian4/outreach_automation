@@ -619,3 +619,16 @@ def test_search_filters_years_and_chamber(env, capsys):
 def test_search_without_an_index_says_so(env, capsys):
     assert env("search", "tariff") == 1
     assert "No index" in capsys.readouterr().err
+
+
+def test_search_links_are_clickable_only_in_a_terminal(env, capsys, monkeypatch):
+    assert env("index", "--source", "FAKEA") == 0
+    capsys.readouterr()
+    assert env("search", "tariff", "-n", "1") == 0
+    plain = capsys.readouterr().out
+    assert "\x1b]8;;" not in plain and "PDF: https://" in plain
+    monkeypatch.setattr(cli, "_links", lambda: True)
+    assert env("search", "tariff", "-n", "1") == 0
+    out = capsys.readouterr().out
+    # the citation opens the PDF (OSC 8), and the plain URL stays for terminals without it
+    assert "\x1b]8;;https://" in out and "\x1b]8;;\x1b\\" in out and "PDF: https://" in out
