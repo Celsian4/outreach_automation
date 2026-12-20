@@ -52,6 +52,25 @@ class Stopped(Exception):
     """`should_stop` returned True during a wait (not a GovInfoError: nothing failed)."""
 
 
+_VERIFY = None
+
+
+def tls_verify():
+    """How httpx checks certificates: the operating system's trust store through `truststore`
+    when it is installed (a network that inspects HTTPS adds its own root there, which Python's
+    bundled roots don't have), else httpx's default."""
+    global _VERIFY
+    if _VERIFY is None:
+        try:
+            import ssl
+
+            import truststore
+            _VERIFY = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        except ImportError:
+            _VERIFY = True
+    return _VERIFY
+
+
 def _httpx_transport(url: str, params: dict, headers: dict | None = None, *,
                     on_bytes: Callable[[int], None] | None = None) -> Response:
     """One GET, streamed: `on_bytes(n)` is told of each chunk as it arrives (so a long download's
@@ -65,8 +84,11 @@ def _httpx_transport(url: str, params: dict, headers: dict | None = None, *,
         want = int(headers["Range"].rsplit("-", 1)[1]) + 1
     try:
         # redirects are followed by GovInfo itself, so the key never follows one off KEY_HOST
-        with httpx.stream("GET", url, params=params, headers=headers, timeout=60.0,
-                          follow_redirects=False) as r:
+        # params are merged into the URL's own query: httpx would replace that query with them,
+        # even with an empty dict (an archive.org listing URL carries its query itself)
+        target = httpx.URL(url).copy_merge_params(params) if params else httpx.URL(url)
+        with httpx.stream("GET", target, headers=headers, timeout=60.0,
+                          follow_redirects=False, verify=tls_verify()) as r:
             chunks, got = [], 0
             for chunk in r.iter_bytes():
                 chunks.append(chunk)

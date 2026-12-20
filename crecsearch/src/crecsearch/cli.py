@@ -187,11 +187,15 @@ def _check_sources(names: Sequence[str], deps: Deps) -> None:
             raise CliError(f"Unknown source {name!r}. {_available_message(deps)}", 2)
 
 
-def _key(deps: Deps) -> str:
+def _key(deps: Deps, names: Sequence[str] | None = None) -> str:
+    """The govinfo key; "" when every source in `names` needs none (Internet Archive sources,
+    `needs_key = False`), so those can run without one."""
     key = govinfo.load_key(deps.env, govinfo.KEY_FILE)
-    if not key:
-        raise CliError(govinfo.NO_KEY)
-    return key
+    if key:
+        return key
+    if names and all(getattr(deps.registry.get(n), "needs_key", True) is False for n in names):
+        return ""
+    raise CliError(govinfo.NO_KEY)
 
 
 def _duration(seconds: float | None) -> str:
@@ -310,7 +314,7 @@ def _go(home: Path, deps: Deps, *, sources: list[str], start: date, end: date, o
     cfg = _config(home)
     client = None  # embedding alone never asks govinfo, so it needs no key (e.g. on Colab)
     if only != "embed":
-        client = deps.make_client(_key(deps), cfg.int("rate_share_pct") / 100)
+        client = deps.make_client(_key(deps, sources), cfg.int("rate_share_pct") / 100)
     _show_download_changes()
     embedder = deps.make_embedder(cfg) if only != "download" else None
     return indexer.run(home, client, embedder, sources=sources, start=start, end=end,
@@ -363,7 +367,7 @@ def cmd_index(args, deps: Deps, argv: Sequence[str]) -> int:
             raise CliError("--rebuild takes no --source, --from, --to, --only or --retry-failed.", 2)
     _check_sources(args.source or [], deps)
     if args.only != "embed" or args.rebuild:
-        _key(deps)  # fail before restarting under caffeinate or loading a model
+        _key(deps, args.source)  # fail before restarting under caffeinate or loading a model
     _refuse_moved(home)
     _under_caffeinate(argv, deps)
     if args.rebuild:
