@@ -21,7 +21,7 @@ def parse_hocr(text):
         close, name, attrs, data = m.groups()
         if data is not None:
             if cur_word is not None:
-                cur_word[4].append(html.unescape(data))
+                cur_word[4].append(re.sub(r"\s+", "", html.unescape(data)))
             continue
         if close:
             if not stack:
@@ -85,44 +85,67 @@ def gutters(words, width, height):
     return out
 
 def rebuild(page):
-    words = [w for ln in page["lines"] for w in ln["words"]]
-    if not words:
-        return "", 0, 0, 0
-    W = page["bbox"][2] if page["bbox"] else max(w[2] for w in words)
-    H = page["bbox"][3] if page["bbox"] else max(w[3] for w in words)
-    gs = gutters(words, W, H)
-    crossing = sum(1 for ln in page["lines"] if ln["words"] and any(
-        min(w[0] for w in ln["words"]) < g < max(w[2] for w in ln["words"]) for g in gs))
-    nlines = sum(1 for ln in page["lines"] if ln["words"])
-    # Build lines per column: split each Tesseract line at gutters, a piece goes to its column.
-    edges = [-1e9] + gs + [1e9]
-    pieces = []  # (col, y, x0, text) ; full-width pieces (a single word spanning a gutter) get col=-1
+    """Order Tesseract's own lines by column: cluster line centres, drop edge slivers of the facing page,
+    treat lines much wider than a column as full-width rows that split the page into bands."""
+    lines = []
     for ln in page["lines"]:
-        ws = sorted(ln["words"], key=lambda w: w[0])
-        groups = {}
-        for w in ws:
-            cx = (w[0] + w[2]) / 2
-            col = next(k for k in range(len(edges) - 1) if edges[k] <= cx < edges[k + 1])
-            if any(w[0] < g < w[2] for g in gs):
-                col = -1
-            groups.setdefault(col, []).append(w)
-        for col, g in groups.items():
-            y = sum((w[1] + w[3]) / 2 for w in g) / len(g)
-            pieces.append((col, y, g[0][0], " ".join(w[4] for w in g)))
-    # Full-width rows split the page into bands; within a band read col 0, then 1, ...
-    fw = sorted(p[1] for p in pieces if p[0] == -1)
+        ws = ln["words"]
+        if not ws:
+            continue
+        x0 = min(w[0] for w in ws); x1 = max(w[2] for w in ws)
+        y0 = min(w[1] for w in ws); y1 = max(w[3] for w in ws)
+        lines.append({"x0": x0, "x1": x1, "y": (y0 + y1) / 2, "y0": y0, "n": len(ws),
+                      "text": " ".join(w[4] for w in sorted(ws, key=lambda w: w[0]))})
+    if not lines:
+        return "", 0, 0, 0, []
+    widths = sorted(l["x1"] - l["x0"] for l in lines if l["n"] >= 4) or [1]
+    colw = widths[int(len(widths) * 0.75)]  # typical full column line width
+    full = [l for l in lines if l["x1"] - l["x0"] > 1.4 * colw]
+    body = [l for l in lines if l["x1"] - l["x0"] <= 1.4 * colw]
+    # cluster by left edge: a new column starts where sorted left edges jump by > 0.5 column width
+    body.sort(key=lambda l: l["x0"])
+    clusters, cur = [], []
+    for l in body:
+        if cur and l["x0"] - cur[-1]["x0"] > 0.5 * colw:
+            clusters.append(cur); cur = []
+        cur.append(l)
+    if cur:
+        clusters.append(cur)
+    total = sum(l["n"] for l in lines)
+    keep, dropped = [], 0
+    for i, c in enumerate(clusters):
+        words = sum(l["n"] for l in c)
+        edge = i == 0 or i == len(clusters) - 1
+        if edge and words < 0.08 * total and len(clusters) > 1:
+            dropped += words  # sliver of the facing page or margin noise
+            continue
+        if words < 0.02 * total:
+            # stray fragments: merge into nearest kept column rather than make a column
+            pass
+        keep.append(c)
+    # merge tiny clusters into neighbour by x
+    main = [c for c in keep if sum(l["n"] for l in c) >= 0.02 * total] or keep
+    for c in keep:
+        if c in main:
+            continue
+        cx = sum(l["x0"] for l in c) / len(c)
+        tgt = min(main, key=lambda m: abs(sum(l["x0"] for l in m) / len(m) - cx))
+        tgt.extend(c)
+    main.sort(key=lambda c: sum(l["x0"] for l in c) / len(c))
+    fy = sorted(l["y"] for l in full)
     def band(y):
-        return sum(1 for f in fw if f < y)
-    out = []
-    def key(p):
-        col, y = p[0], p[1]
-        if col == -1:
-            return (sum(1 for f in fw if f < y) + 1, -1, y, p[2])
-        return (sum(1 for f in fw if f < y), col, y, p[2])
-    order = sorted(pieces, key=key)
-    for p in order:
-        out.append(p[3])
-    return "\n".join(out), len(gs) + 1, crossing, nlines
+        return sum(1 for f in fy if f < y)
+    pieces = []
+    for ci, c in enumerate(main):
+        for l in c:
+            pieces.append((band(l["y"]), ci, l["y"], l["text"]))
+    for l in full:
+        pieces.append((band(l["y"]) + 1, -1, l["y"], l["text"]))
+    pieces.sort()
+    # header numbers: digit tokens in the top 7% of the text area
+    ytop = min(l["y0"] for l in lines); ybot = max(l["y"] for l in lines)
+    head = [t for l in lines if l["y"] < ytop + 0.07 * (ybot - ytop) for t in l["text"].split() if re.fullmatch(r"\d{1,4}", t.strip(".,"))]
+    return "\n".join(p[3] for p in pieces), len(main), len(full), round(100 * dropped / max(total, 1), 1), head
 
 WORD = re.compile(r"[A-Za-z]+")
 def wordish(text, vocab):
@@ -152,19 +175,20 @@ def main(root):
             for p in json.load(open(pnp)).get("pages", []):
                 pn[p["leafNum"]] = p.get("pageNumber") or ""
         od = os.path.join(outdir, ident); os.makedirs(od, exist_ok=True)
-        cols = Counter(); cross = lines = words = 0; rates = []
+        cols = Counter(); fulls = 0; sliver = []; words = 0; rates = []; heads = Counter()
         for leaf, pg in enumerate(pages):
-            txt, nc, cr, nl = rebuild(pg)
-            cols[nc] += 1; cross += cr; lines += nl
+            txt, nc, nf, dr, head = rebuild(pg)
+            cols[nc] += 1; fulls += nf; sliver.append(dr); heads[min(len(head), 2)] += 1
             r, n = wordish(txt, vocab); words += n
             if n > 100: rates.append(r)
             with open(os.path.join(od, f"page_{leaf:04d}.txt"), "w") as f:
-                f.write(f"# leaf {leaf} printed page {pn.get(leaf, '?')} columns {nc}\n{txt}\n")
+                f.write(f"# leaf {leaf} printed page {pn.get(leaf, '?')} columns {nc} header numbers {head} sliver% {dr}\n{txt}\n")
         nums = [pn.get(i, "") for i in range(len(pages))]
         ints = [int(x) for x in nums if x.isdigit()]
         steps = sum(1 for a, b in zip(ints, ints[1:]) if b == a + 1)
         report.append({"id": ident, "source": meta["source"], "year": meta.get("year"), "pages": len(pages),
-                       "words": words, "columns": dict(cols), "lines_crossing_gutter_pct": round(100 * cross / max(lines, 1), 1),
+                       "words": words, "columns": dict(cols), "full_width_lines": fulls, "pages_with_sliver": sum(1 for d in sliver if d > 0),
+                       "header_numbers_0_1_2plus": [heads[0], heads[1], heads[2]],
                        "dict_word_rate": round(sum(rates) / len(rates), 3) if rates else None,
                        "page_numbers_found_pct": round(100 * len(ints) / max(len(pages), 1), 1),
                        "page_steps_plus1_pct": round(100 * steps / max(len(ints) - 1, 1), 1),
