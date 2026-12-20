@@ -118,19 +118,54 @@ def rebuild(page):
             raw.append(ws)
     if not raw:
         return "", 0, 0, 0.0, []
+    # Column rules print as "|" / "||" glyphs. Strip them from words, remembering where they stood:
+    # a rule between two words is a split point even when the word gap is small.
+    marked = []
+    for ws in raw:
+        out = []
+        for w in ws:
+            t = w[4]
+            rule = "|" in t or "¦" in t
+            t2 = t.strip("|¦ ")
+            if not t2:
+                if out:
+                    out[-1] = out[-1][:5] + (True,)
+                continue
+            out.append((w[0], w[1], w[2], w[3], t2, rule and t.rstrip().endswith(("|", "¦"))))
+            if rule and t.lstrip().startswith(("|", "¦")) and len(out) > 1:
+                out[-2] = out[-2][:5] + (True,)
+        if out:
+            marked.append(out)
+    raw = marked
+    if not raw:
+        return "", 0, 0, 0.0, []
     total = sum(len(ws) for ws in raw)
     info = [{"x0": ws[0][0], "x1": max(w[2] for w in ws), "n": len(ws)} for ws in raw]
     solid = [i for i in info if i["n"] >= 4] or info
-    left = _pct([i["x0"] for i in solid], 0.03)
-    right = _pct([i["x1"] for i in solid], 0.97)
+    lo = _pct([i["x0"] for i in solid], 0.01); hi = _pct([i["x1"] for i in solid], 0.99)
+    W0 = max(hi - lo, 1)
+    def mode(vals, a, b):
+        bw = max(W0 * 0.004, 1); c = {}
+        for v in vals:
+            if a <= v <= b:
+                c[int(v // bw)] = c.get(int(v // bw), 0) + 1
+        if not c:
+            return None
+        k = max(c, key=c.get)
+        support = c[k] + c.get(k - 1, 0) + c.get(k + 1, 0)
+        return k * bw if support >= 0.10 * len(vals) else None
+    # justified text makes the true outer edges the most common line start / end; slivers are ragged
+    left = mode([i["x0"] for i in solid], lo, lo + 0.35 * W0) or lo
+    right = hi
     W = max(right - left, 1)
-    # drop words wholly outside the text block (facing-page slivers, margin noise)
     kept, dropped = [], 0
     for ws in raw:
-        inside = [w for w in ws if w[2] > left - 0.01 * W and w[0] < right + 0.01 * W]
+        inside = [w for w in ws if w[2] > left - 0.004 * W and w[0] < right + 0.004 * W]
         dropped += len(ws) - len(inside)
         if inside:
             kept.append(inside)
+    if not kept:
+        return "", 0, 0, 100.0, []
     info = [{"x0": ws[0][0], "x1": max(w[2] for w in ws), "n": len(ws)} for ws in kept]
     margins = find_margins(info, left, right)
     k = len(margins)
@@ -148,7 +183,8 @@ def rebuild(page):
         groups, cur = [], [ws[0]]
         for a, b in zip(ws, ws[1:]):
             crossing = any(a[2] < m + 0.01 * W and b[0] > m - 0.015 * W and a[0] < m - 0.02 * W for m in bounds)
-            if crossing and b[0] - a[2] > 0.012 * W:
+            ruled = a[5] and any(a[2] < m + 0.06 * W and b[0] > m - 0.06 * W for m in bounds)
+            if (crossing and b[0] - a[2] > 0.012 * W) or ruled:
                 groups.append(cur); cur = []
             cur.append(b)
         groups.append(cur)
