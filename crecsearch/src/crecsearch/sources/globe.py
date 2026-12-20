@@ -19,15 +19,20 @@ the offset that at least `PAGE_VOTES` leaves within `PAGE_WINDOW` of it agree on
 number, or the year in the head, never gathers enough). Leaves with no agreed page (title
 pages, the index's roman pages) are left out and logged, never cited with a guessed page.
 
-Each page's date comes from its running head (`Feb. 25,` and `1852.`), carried forward from
-page to page (the year rolls over from December to January); the Congress and session from
-`crecsearch.sessions`. A page whose session can't be told is left out and logged. The chamber
+Each page's date comes from its running head (`Feb. 25,` and `1852.`; only years within one of
+the item's count, so a page number like 1835 is never a year), carried forward from page to
+page (the year rolls over from December to January), and leaves before the first date take
+it; the Congress and session from `crecsearch.sessions`, unless the head prints them
+(`37th Cong....3d Sess.`), which wins. A page whose session can't be told is left out and
+logged once. A page is the Appendix when its head says so (`APPENDIX TO THE CONGRESSIONAL
+GLOBE`); a head without the title goes by the item's majority (items are misnamed: some
+"index" reels hold the Appendix). An appendix page's own head chamber wins over the carried one. The chamber
 is carried forward from `IN SENATE` / `HOUSE OF REPRESENTATIVES` lines and from appendix running
 heads (`Senate`, `Ho. of Reps.`); "unknown" until one is seen.
 
 Splitting is the scanned Record's (`ocr.clean`, `ocr.split_debates`, `make_passages`); every
 passage is flagged scanned, cited `Cong. Globe, 39th Cong., 1st Sess. 2544 (1866)` (appendix
-items `Cong. Globe App., ...`) and linked to its leaf on archive.org. A unit is filed under
+pages `Cong. Globe App., ...`) and linked to its leaf on archive.org. A unit is filed under
 its item's year, the year its listing gave it.
 """
 from __future__ import annotations
@@ -44,7 +49,7 @@ from urllib.parse import quote, urlencode
 from crecsearch import columns, ocr
 from crecsearch.model import Debate, Passage, Unit
 from crecsearch.passages import make_passages
-from crecsearch.sessions import session_label, session_of
+from crecsearch.sessions import SESSIONS, congress_began, session_label, session_of
 from crecsearch.sources import RawUnit, UnitRef, register
 
 if TYPE_CHECKING:
@@ -65,8 +70,14 @@ _MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7,
 _DAY = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,?\s+(\d{1,2})\b")
 _YEAR = re.compile(r"\b(1[78]\d\d)\b")
 _NUMBER = re.compile(r"^\[?(\d{1,4})[.,;:\]]*$")
-_SENATE = re.compile(r"^\s*(?:IN\s+(?:THE\s+)?SENATE|SENATE)\s*[.,]?\s*$")
-_HOUSE = re.compile(r"^\s*(?:IN\s+THE\s+)?HOUSE\s+OF\s+REPRESENTATIVES\s*[.,]?\s*$")
+_SENATE = re.compile(r"^\s*(?:SENATE\s*[.,]?\s*$|IN\s+(?:THE\s+)?SENATE\b)", re.IGNORECASE)
+_HOUSE = re.compile(r"^\s*(?:HOUSE\s+OF\s+REPRESENTATIVES\s*[.,]?\s*$"
+                    r"|IN\s+THE\s+HOUSE\s+OF\s+REPRESENTATIVES\b)", re.IGNORECASE)
+_SESSION = re.compile(r"\b(\d{1,2})\s*(?:st|d|nd|rd|th)\.?\s*CONG\b\.?[^A-Za-z0-9]{0,12}"
+                      r"(?:(\d)\s*(?:st|d|nd|rd|th)|(SPEC))\.?\s*SESS", re.IGNORECASE)
+_APPENDIX = re.compile(r"\bAPP[EF]ND[I1l]X\b", re.IGNORECASE)
+_GLOBE = re.compile(r"\bGLOBE\b", re.IGNORECASE)
+_FULL_DATE = re.compile(r"\d{4}-\d\d-\d\d")
 _HEAD_SENATE = re.compile(r"\bSenate\b|\bSENATE\b")
 _HEAD_HOUSE = re.compile(r"\bHo\.\s*of\s*Reps?\b|\bHouse\s+of\s+Rep", re.IGNORECASE)
 
@@ -119,31 +130,70 @@ def page_numbers(ia: list[str | None], heads: list[list[str]], *, window: int = 
     return out
 
 
-def head_date(lines: list[str], prev: date | None, fallback_year: int | None) -> date | None:
-    """The date in a page's running head, if one reads as a day in a session near the last."""
+def session_span(congress: int, session: int) -> tuple[date, date] | None:
+    """First and last day of a session (0: the Senate's special session)."""
+    if session == 0:
+        first = next((b for c, s, b, _ in SESSIONS if c == congress and s == 1), None)
+        if first is None:
+            return None
+        began = congress_began(congress)
+        return (began, date.fromordinal(first.toordinal() - 1)) if began < first else None
+    return next(((b, e) for c, s, b, e in SESSIONS if c == congress and s == session), None)
+
+
+def head_session(head: list[str]) -> tuple[int, int] | None:
+    """Congress and session from a running head (`37th Cong....3d Sess.`, `33d Cong.—Spec.
+    Sess.`), when the Globe's years have such a session."""
+    m = _SESSION.search(" ".join(head))
+    if not m:
+        return None
+    found = (int(m.group(1)), 0 if m.group(3) else int(m.group(2)))
+    if not 23 <= found[0] <= 42 or session_span(*found) is None:
+        return None
+    return found
+
+
+def head_appendix(head: list[str]) -> bool:
+    """The running head names the Appendix (`APPENDIX TO THE CONGRESSIONAL GLOBE`)."""
+    return bool(_APPENDIX.search(" ".join(head)))
+
+
+def head_date(lines: list[str], prev: date | None, fallback_year: int | None, *,
+              years: tuple[int, int] | None = None,
+              session: tuple[int, int] | None = None) -> date | None:
+    """The date in a page's running head, if one reads as a day in a session near the last.
+    The year is the first in the text within `years` (the item's; page numbers like 1835 and
+    OCR noise are not years), else the last date's (rolling over in January), else
+    `fallback_year`; with `session` (read from the head), the day must fall in it, in
+    whichever of its years fits."""
     text = " ".join(lines)
     m = _DAY.search(text)
     if not m:
         return None
     month, day = _MONTHS[m.group(1).lower()[:3]], int(m.group(2))
-    years = [int(y) for y in _YEAR.findall(text)]
-    if years:
-        year = years[0]
-    elif prev is not None:
-        year = prev.year + (1 if month < prev.month - 6 else 0)
-    elif fallback_year is not None:
-        year = fallback_year
-    else:
-        return None
-    try:
-        d = date(year, month, day)
+    found = [int(y) for y in _YEAR.findall(text)]
+    found = [y for y in found if years is None or years[0] <= y <= years[1]]
+    candidates = found[:1]
+    if prev is not None:
+        candidates.append(prev.year + (1 if month < prev.month - 6 else 0))
+    if fallback_year is not None:
+        candidates.append(fallback_year)
+    span = session_span(*session) if session else None
+    if span:
+        candidates.extend(range(span[0].year, span[1].year + 1))
+    for year in dict.fromkeys(candidates):
+        try:
+            d = date(year, month, day)
+        except ValueError:
+            continue
         if session_of(d) is None:
-            return None
-    except ValueError:
-        return None
-    if prev is not None and not (prev.toordinal() - 3 <= d.toordinal() <= prev.toordinal() + 300):
-        return None
-    return d
+            continue
+        if span and not span[0] <= d <= span[1]:
+            continue
+        if prev is not None and not (prev.toordinal() - 3 <= d.toordinal() <= prev.toordinal() + 300):
+            continue
+        return d
+    return None
 
 
 def chamber_mark(line: str) -> str | None:
@@ -257,39 +307,72 @@ class GlobeSource:
     def appendix(summary: dict) -> bool:
         return "appendix" in summary["identifier"].lower() or "appendix" in summary["title"].lower()
 
-    def _pages(self, raw: RawUnit) -> list[dict]:
-        """Per leaf: printed page, date, starting chamber, text; only leaves with a page and a
-        session (the others are logged)."""
+    def _pages(self, raw: RawUnit, *, log_skipped: bool = False) -> list[dict]:
+        """Per leaf: printed page, date, session, appendix or not, chamber (carried, and the
+        head's own), text; only leaves with a page and a session (the others are logged when
+        `log_skipped`)."""
         info = raw.summary["pages"]
         texts = raw.html.decode("utf-8").split("\f")
         if len(texts) != len(info):
             raise ValueError(f"{raw.ref.granule_id}: {len(texts)} pages of text for {len(info)}")
-        numbers = page_numbers([p["ia"] for p in info], [p["head"] for p in info])
+        heads = [p["head"] for p in info]
+        numbers = page_numbers([p["ia"] for p in info], heads)
         item_day = _item_date(raw.summary)
         fallback_year = item_day.year if item_day else None
-        out, day, chamber, skipped = [], None, None, []
+        years = (fallback_year - 1, fallback_year + 1) if fallback_year else None
+        # the Appendix is told by its heads (items are misnamed: some "index" reels hold the
+        # Appendix); a head without the title (the facing page's) goes by the item's majority
+        titled = [head_appendix(h) for h in heads if _GLOBE.search(" ".join(h))]
+        app_default = (2 * sum(titled) >= len(titled)) if titled else self.appendix(raw.summary)
+        rows, day, chamber = [], None, None
         for p, number, text in zip(info, numbers, texts):
-            lines = p["head"] + text.split("\n")[:3]
-            day = head_date(lines, day, fallback_year) or day
-            chamber = head_chamber(p["head"]) or chamber
-            if number is None or day is None or session_of(day) is None:
-                if text.strip():
-                    skipped.append(p["leaf"])
+            head = p["head"]
+            hs = head_session(head)
+            day = head_date(head + text.split("\n")[:3], day, fallback_year, years=years,
+                            session=hs) or day
+            own = head_chamber(head)
+            chamber = own or chamber
+            app = head_appendix(head) if _GLOBE.search(" ".join(head)) else app_default
+            rows.append({"leaf": p["leaf"], "page": number, "date": day, "head_session": hs,
+                         "chamber": chamber, "own_chamber": own, "appendix": app, "text": text})
+        # leaves before the first dated one (an issue's first page) take its date, or the
+        # item's own full date when no head is read
+        first = next((r["date"] for r in rows if r["date"]), None)
+        if first is None and item_day and _FULL_DATE.match(str(raw.summary.get("date") or "")):
+            first = item_day if session_of(item_day) else None
+        for r in rows:
+            if r["date"] is not None:
+                break
+            r["date"] = first
+        out, skipped = [], []
+        for r in rows:
+            day, hs = r.pop("date"), r.pop("head_session")
+            session = None
+            if day is not None:
+                session = session_of(day)
+                if hs and hs != session:
+                    # the head's session wins: the date is stale (carried) or misread; the
+                    # page is dated within that session, as near the read date as it allows
+                    span = session_span(*hs)
+                    day = min(max(day, span[0]), span[1])
+                    session = hs
+            if r["page"] is None or day is None or session is None:
+                if r["text"].strip():
+                    skipped.append(r["leaf"])
                 continue
-            out.append({"leaf": p["leaf"], "page": number, "date": day, "chamber": chamber,
-                        "text": text})
-        if skipped:
+            out.append({**r, "date": day, "session": session})
+        if skipped and log_skipped:
             log.warning("%s: %d leaves left out (no agreed page number or session): %s",
                         raw.ref.granule_id, len(skipped), _ranges(skipped))
         return out
 
     def parse(self, raw: RawUnit) -> Unit:
         s = raw.summary
-        pages = self._pages(raw)
+        pages = self._pages(raw, log_skipped=True)
         if not pages:
             raise ValueError(f"{raw.ref.granule_id}: no page with a page number and a session")
         first = pages[0]
-        congress, session = session_of(first["date"])
+        congress, session = first["session"]
         listed = _item_date(s)
         ident = s["identifier"]
         vol = re.match(r"\d+", s.get("volume") or "")
@@ -311,7 +394,6 @@ class GlobeSource:
         # pages are labelled by leaf while cleaning and splitting: a reel can hold two sessions,
         # each numbered from 1, so printed numbers repeat
         by_leaf = {str(p["leaf"]): p for p in pages}
-        app = self.appendix(raw.summary)
         paras = ocr.clean("\f".join(_drop_number_lines(p["text"], p["page"]) for p in pages),
                           [str(p["leaf"]) for p in pages])
         # the chamber in force: the page's head, then IN SENATE / HOUSE OF REPRESENTATIVES lines
@@ -324,7 +406,8 @@ class GlobeSource:
             first = by_leaf.get(group[0].page or "")
             if first is None:
                 continue
-            ch = chamber_mark(" ".join(group[0].text.split())) or chamber or first["chamber"]
+            ch = (chamber_mark(" ".join(group[0].text.split())) or first["own_chamber"] or chamber
+                  or first["chamber"])
             for para in group:
                 chamber = chamber_mark(" ".join(para.text.split())) or chamber
             chamber = chamber or ch
@@ -340,12 +423,13 @@ class GlobeSource:
             for i, (text, l0, l1) in enumerate(make_passages(group, cfg)):
                 start, end = by_leaf[l0], by_leaf[l1]
                 p0, p1 = str(start["page"]), str(end["page"])
-                if session_of(end["date"]) != session_of(start["date"]) or int(p1) < int(p0):
+                if end["session"] != start["session"] or int(p1) < int(p0):
                     p1 = p0  # a passage running into the next session cites its first page only
                 passages.append(Passage(
                     source=unit.source, passage_id=f"{debate.debate_id}-p{i}",
                     debate_id=debate.debate_id, ordinal=i, text=text, page_start=p0, page_end=p1,
-                    citation=cite(start["date"], p0, p1, appendix=app),
+                    citation=cite(start["date"], p0, p1, appendix=start["appendix"],
+                                  session=start["session"]),
                     pdf_url=f"{ARCHIVE}/details/{unit.unit_id}/page/n{start['leaf']}/mode/1up",
                     scanned=True))
             if passages:
@@ -362,9 +446,11 @@ def _drop_number_lines(text: str, page: int) -> str:
                      if not (k in edge and x.strip(" .,[]") == str(page)))
 
 
-def cite(day: date, first: str, last: str, *, appendix: bool = False) -> str:
-    """`Cong. Globe, 39th Cong., 1st Sess. 2544-2545 (1866)`; appendix: `Cong. Globe App., ...`"""
-    found = session_of(day)
+def cite(day: date, first: str, last: str, *, appendix: bool = False,
+         session: tuple[int, int] | None = None) -> str:
+    """`Cong. Globe, 39th Cong., 1st Sess. 2544-2545 (1866)`; appendix: `Cong. Globe App., ...`
+    (`session`: the page's, when known; else the day's)"""
+    found = session or session_of(day)
     if found is None:
         raise ValueError(f"no session on {day}")
     pages = first if first == last else f"{first}-{last}"

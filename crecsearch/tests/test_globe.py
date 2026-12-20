@@ -11,8 +11,9 @@ from crecsearch.columns import Page, Word
 from crecsearch.config import Config
 from crecsearch.govinfo import GovInfo, Response
 from crecsearch.sources import RawUnit, UnitRef, get
-from crecsearch.sources.globe import (GlobeSource, chamber_mark, cite, head_chamber, head_date,
-                                      head_numbers, page_numbers)
+from crecsearch.sources.globe import (GlobeSource, chamber_mark, cite, head_appendix,
+                                      head_chamber, head_date, head_numbers, head_session,
+                                      page_numbers)
 from crecsearch.testing.fakes import FakeClock, FakeTransport, ok
 from crecsearch.testing.hocr import chocr
 
@@ -202,7 +203,10 @@ def test_appendix_items_cite_the_appendix():
     client, _ = _client(_item_pages())
     src = GlobeSource()
     raw = src.fetch(client, UnitRef("globe", IDENT, IDENT))
-    raw = RawUnit(raw.ref, {**raw.summary, "title": "Appendix to the Congressional Globe"}, raw.html)
+    # the heads, not the title, tell the Appendix (items are misnamed)
+    heads = [{**p, "head": [h.replace("THE CONGRESSIONAL", "APPENDIX TO THE CONGRESSIONAL")
+                            for h in p["head"]]} for p in raw.summary["pages"]]
+    raw = RawUnit(raw.ref, {**raw.summary, "pages": heads}, raw.html)
     unit = src.parse(raw)
     p = src.split(unit, raw, _cfg())[0][1][0]
     assert p.citation.startswith("Cong. Globe App., 32d Cong., 1st Sess. 633")
@@ -231,3 +235,109 @@ def test_a_bad_identifier_is_refused():
     client, _ = _client(_item_pages())
     with pytest.raises(ValueError):
         GlobeSource().fetch(client, UnitRef("globe", "../etc", "../etc"))
+
+
+# ---- fixes from the real-sample check (2026-12-20) -------------------------------------------
+def test_head_date_takes_only_years_near_the_items():
+    # a page number like 1835 in the head is not the year of an 1838 item
+    assert head_date(["1835", "Feb. 25,", "1838."], None, None, years=(1837, 1839)) == date(1838, 2, 25)
+    assert head_date(["May 2,", "1789"], date(1852, 4, 30), None, years=(1851, 1853)) == date(1852, 5, 2)
+
+
+def test_head_date_fits_the_session_in_the_head():
+    assert head_date(["Feb. 27,", "1862."], None, None, session=(37, 3)) == date(1863, 2, 27)
+    assert head_date(["Feb. 27,"], date(1862, 12, 20), None, session=(37, 3)) == date(1863, 2, 27)
+    assert head_date(["Feb. 27,", "1863."], None, None, session=(37, 3)) == date(1863, 2, 27)
+
+
+def test_head_session_and_appendix():
+    head = ["APPENDIX TO THE CONGRESSIONAL GLOBE.", "37th Cong....3d Sess. Ho. of Reps."]
+    assert head_session(head) == (37, 3) and head_appendix(head)
+    assert head_session(["35th CONG....1st SESS."]) == (35, 1)
+    assert head_session(["33d Cong.—Spec. Sess."]) == (33, 0)
+    assert head_session(["99th Cong. 1st Sess."]) is None
+    assert head_session(["THE CONGRESSIONAL GLOBE. Feb. 25, 1852."]) is None
+    assert not head_appendix(["THE CONGRESSIONAL GLOBE. 633"])
+
+
+def test_chamber_marks_at_the_start_of_a_line():
+    assert chamber_mark("IN SENATE, Monday, February 5, 1866.") == "senate"
+    assert chamber_mark("In the House of Representatives, Tuesday, May 2.") == "house"
+    assert chamber_mark("IN THE SENATE OF THE UNITED STATES.") == "senate"
+    assert chamber_mark("Senate bill No. 4 was read.") is None
+
+
+def _raw(ident, heads, ia=None, *, title=None, year="1858", day=""):
+    texts = ["\n".join([FILLER] * 40) for _ in heads]
+    info = [{"leaf": i, "ia": (ia[i] if ia else ""), "head": h, "columns": 2, "words": 400,
+             "dropped": 0} for i, h in enumerate(heads)]
+    summary = {"identifier": ident, "title": title or ident, "date": day, "year": year,
+               "volume": "", "pages": info}
+    return RawUnit(UnitRef("globe", ident, ident), summary, "\f".join(texts).encode())
+
+
+def _cites(raw):
+    src = GlobeSource()
+    unit = src.parse(raw)
+    return unit, [p.citation for _, ps in src.split(unit, raw, _cfg()) for p in ps]
+
+
+def test_appendix_is_read_from_the_heads_not_the_item_name():
+    # an item named "index" that holds the Appendix of the 35th Cong., 1st Sess.
+    heads = []
+    for k in range(6):
+        n = 101 + k
+        heads.append([f"{n}", "APPENDIX TO THE CONGRESSIONAL GLOBE.", "[Feb. 3,", "1858.]",
+                      "35th Cong....1st Sess."] if k % 2 == 0 else
+                     ["Kansas—Mr. Smith.", "Ho. of Reps.", f"{n}"])
+    unit, cites = _cites(_raw("sim_globe_1858_index_0", heads))
+    assert cites and all(c.startswith("Cong. Globe App., 35th Cong., 1st Sess.") for c in cites)
+    assert all(c.endswith("(1858)") for c in cites)
+    # and an item named appendix whose heads are the Globe's own is not the Appendix
+    heads = [[f"{633 + k}", "THE CONGRESSIONAL GLOBE.", "Feb. 25,", "1852."] for k in range(5)]
+    _, cites = _cites(_raw("sim_globe_1852_appendix", heads, year="1852"))
+    assert cites and not any("App." in c for c in cites)
+
+
+def test_the_session_in_the_head_wins_over_a_misread_year():
+    heads = [[f"{1301 + k}", "THE CONGRESSIONAL GLOBE.", "Feb. 27,", "1862.",
+              "37th Cong....3d Sess."] for k in range(5)]
+    _, cites = _cites(_raw("sim_globe_1863-02-27", heads, year="1863"))
+    assert cites and all(c.startswith("Cong. Globe, 37th Cong., 3d Sess.") and c.endswith("(1863)")
+                         for c in cites)
+
+
+def test_appendix_pages_take_the_chamber_of_their_own_head():
+    heads = []
+    for k in range(6):
+        ch = "Senate." if k < 3 else "Ho. of Reps."
+        heads.append([f"{201 + k}", "APPENDIX TO THE CONGRESSIONAL GLOBE.", "Mar. 1,", "1858.",
+                      "35th Cong....1st Sess.", ch])
+    raw = _raw("sim_globe_1858_appendix", heads)
+    src = GlobeSource()
+    unit = src.parse(raw)
+    by_page = {}
+    for d, ps in src.split(unit, raw, _cfg()):
+        for p in ps:
+            by_page.setdefault(p.page_start, set()).add(d.chamber)
+    assert by_page["201"] == {"senate"}
+    assert by_page["205"] == {"house"}
+
+
+def test_leaves_before_the_first_date_take_it():
+    heads = [["101", "THE CONGRESSIONAL GLOBE."]] + [
+        [f"{102 + k}", "THE CONGRESSIONAL GLOBE.", "Dec. 7,", "1857."] for k in range(5)]
+    unit, cites = _cites(_raw("sim_globe_1857-12-07", heads, year="1857"))
+    assert unit.pages == ("101", "106") and unit.date == date(1857, 12, 7)
+    assert any(c.startswith("Cong. Globe, 35th Cong., 1st Sess. 101") for c in cites)
+
+
+def test_left_out_leaves_are_logged_once(caplog):
+    heads = [["THE CONGRESSIONAL GLOBE."]] + [
+        [f"{102 + k}", "THE CONGRESSIONAL GLOBE.", "Dec. 7,", "1857."] for k in range(5)]
+    raw = _raw("sim_globe_1857-12-07", heads, year="1857")
+    src = GlobeSource()
+    with caplog.at_level("WARNING"):
+        unit = src.parse(raw)
+        src.split(unit, raw, _cfg())
+    assert sum("left out" in r.message for r in caplog.records) == 1
