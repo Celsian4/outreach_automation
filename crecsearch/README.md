@@ -128,6 +128,12 @@ statute kinds `public-law`, `private-law`, `resolution`, `proclamation`, `treaty
   this, default 20000 words, is ranked by its titles), `statute_footnotes` (1 indexes the editors'
   footnotes of volumes 1-17), `statute_skip_parts` (volume parts left out, default the 1926 U.S.
   Code and the tables).
+* `globe` is the Congressional Globe, 1833-1873, from Internet Archive's public-domain
+  microfilm scans (about 2,500 items, 115,000 pages; no key needed). Each page's columns are put
+  back in reading order from the OCR's word positions, and pages whose printed page number or
+  session can't be told are left out (listed in index-warnings.log). Citations read
+  `Cong. Globe, 39th Cong., 1st Sess. 2544 (1866)` (`Cong. Globe App.` for the Appendix) and
+  link to the page on archive.org. It is off until you add it: `crecsearch sources add globe`.
 * `crecsearch sources remove NAME` deletes that source's passages from the index after asking
   you to confirm (`--yes` skips the question). `--from` and `--to` remove only some years.
 

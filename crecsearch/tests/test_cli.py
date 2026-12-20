@@ -684,3 +684,13 @@ def test_search_chamber_applies_to_its_own_group(env, capsys):
     assert env("search", "tariff", "--chamber", "house") == 0
     assert "No debates found" in capsys.readouterr().out
     assert env("search", "tariff", "--chamber", "private-law") == 0  # a known kind, accepted
+
+
+def test_key_free_sources_index_without_an_api_key(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("crecsearch.govinfo.KEY_FILE", tmp_path / "nokey")
+    e = Env(tmp_path, key=None, env={})
+    monkeypatch.setattr(e.deps.registry.get("FAKEA"), "needs_key", False, raising=False)
+    assert e("index", "--source", "FAKEA", "--to", "2019") == 0
+    assert "GOVINFO_API_KEY" not in capsys.readouterr().err
+    # a source that needs the key still asks for it
+    assert e("index", "--source", "FAKEB") == 1

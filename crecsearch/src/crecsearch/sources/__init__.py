@@ -89,3 +89,4 @@ available = DEFAULT_REGISTRY.available
 from crecsearch.sources import govinfo_articles as _govinfo_articles  # noqa: E402,F401
 from crecsearch.sources import crecb_scanned as _crecb_scanned  # noqa: E402,F401
 from crecsearch.sources import statutes as _statutes  # noqa: E402,F401
+from crecsearch.sources import globe as _globe  # noqa: E402,F401

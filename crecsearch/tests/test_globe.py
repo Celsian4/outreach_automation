@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import gzip
+import json
+import sqlite3
+from datetime import date
+
+import pytest
+
+from crecsearch.columns import Page, Word
+from crecsearch.config import Config
+from crecsearch.govinfo import GovInfo, Response
+from crecsearch.sources import RawUnit, UnitRef, get
+from crecsearch.sources.globe import (GlobeSource, chamber_mark, cite, head_chamber, head_date,
+                                      head_numbers, page_numbers)
+from crecsearch.testing.fakes import FakeClock, FakeTransport, ok
+from crecsearch.testing.hocr import chocr
+
+
+# ---- page numbers ----------------------------------------------------------------------------
+def test_head_numbers_take_standalone_numbers():
+    assert head_numbers(["THE CONGRESSIONAL GLOBE. 633", "Feb. 25, 1852."]) == [633, 25, 1852]
+
+
+def test_page_numbers_agree_on_an_offset_and_fill_gaps():
+    # leaves 0-1 are a title page; pages 101.. from leaf 2; leaf 5 misread, leaf 6 unread
+    ia = ["", "", "101", "102", "103", "801", "", "106", "107", "108"]
+    heads = [[] for _ in ia]
+    assert page_numbers(ia, heads) == [None, None, 101, 102, 103, 104, 105, 106, 107, 108]
+
+
+def test_page_numbers_from_running_heads_and_years_never_win():
+    ia = [""] * 8
+    heads = [[f"{400 + i}", "May 27", "1852."] for i in range(8)]
+    assert page_numbers(ia, heads) == [400 + i for i in range(8)]
+
+
+def test_page_numbers_restart_at_a_new_session_in_a_reel():
+    ia = [str(n) for n in (898, 899, 900, 901, 1, 2, 3, 4)]
+    assert page_numbers(ia, [[]] * 8) == [898, 899, 900, 901, 1, 2, 3, 4]
+
+
+def test_page_numbers_need_enough_votes():
+    assert page_numbers(["", "5", ""], [[], [], []]) == [None, None, None]
+
+
+# ---- dates and chambers ----------------------------------------------------------------------
+def test_head_date_reads_month_day_and_year():
+    assert head_date(["THE CONGRESSIONAL GLOBE.", "Feb. 25,", "1852."], None, None) == date(1852, 2, 25)
+
+
+def test_head_date_carries_the_year_and_rolls_over_in_january():
+    assert head_date(["May 27"], date(1834, 5, 20), None) == date(1834, 5, 27)
+    assert head_date(["Jan. 3,"], date(1845, 12, 20), None) == date(1846, 1, 3)
+
+
+def test_head_date_rejects_recess_days_and_jumps_backwards():
+    assert head_date(["Sept. 15,", "1866."], None, None) is None  # no session then
+    assert head_date(["Feb. 2,", "1852."], date(1852, 3, 1), None) is None
+
+
+def test_head_date_uses_the_item_year_when_nothing_else():
+    assert head_date(["March 10"], None, 1853) == date(1853, 3, 10)  # Senate special session
+    assert head_date(["no date here"], None, 1853) is None
+
+
+def test_chamber_marks():
+    assert chamber_mark("IN SENATE.") == "senate"
+    assert chamber_mark("HOUSE OF REPRESENTATIVES.") == "house"
+    assert chamber_mark("The Senate then adjourned.") is None
+    assert head_chamber(["Kansas—Mr. Smith.", "Ho. of Reps."]) == "house"
+    assert head_chamber(["SENATE."]) == "senate"
+
+
+def test_citations():
+    assert cite(date(1866, 6, 1), "2544", "2544") == "Cong. Globe, 39th Cong., 1st Sess. 2544 (1866)"
+    assert cite(date(1872, 2, 8), "295", "296", appendix=True) == \
+        "Cong. Globe App., 42d Cong., 2d Sess. 295-296 (1872)"
+    assert cite(date(1853, 3, 10), "1", "2") == "Cong. Globe, 33d Cong., Spec. Sess. 1-2 (1853)"
+
+
+# ---- the source end to end -------------------------------------------------------------------
+IDENT = "sim_united-states-congress-congressional-globe_1852-02-25_24_40"
+
+
+def _words(text, x, y):
+    out = []
+    for tok in text.split():
+        out.append(Word(x, y, x + 12 * len(tok), y + 20, tok))
+        x += 12 * len(tok) + 12
+    return out
+
+
+def _page(head, left, right):
+    lines = [tuple(_words(" ".join(head), 400, 10))]
+    for i, t in enumerate(left):
+        lines.append(tuple(_words(t, 100, 120 + 30 * i)))
+    for i, t in enumerate(right):
+        lines.append(tuple(_words(t, 1000, 120 + 30 * i)))
+    return Page((0, 0, 2000, 3000), tuple(lines))
+
+
+FILLER = "and the gentleman from Ohio spoke at length upon the bill before the House today"
+
+
+def _item_pages():
+    title = Page((0, 0, 2000, 3000), (tuple(_words("THE CONGRESSIONAL GLOBE", 400, 900)),))
+    pages = [title]
+    for k in range(4):
+        n = 633 + k
+        left = ([("IN SENATE." if k == 0 else FILLER)] + [FILLER] * 14 +
+                (["RAILROAD LANDS IN MISSOURI."] if k == 1 else []) + [FILLER] * 14)
+        right = ["HOUSE OF REPRESENTATIVES."] + [FILLER] * 28 if k == 2 else [FILLER] * 29
+        pages.append(_page([f"{n}", "THE CONGRESSIONAL GLOBE.", "Feb. 25,", "1852."], left, right))
+    return pages
+
+
+def _client(pages, *, page_numbers_json=True):
+    gz = gzip.compress(chocr(pages).encode())
+    files = [{"name": f"{IDENT}_chocr.html.gz"}] + (
+        [{"name": f"{IDENT}_page_numbers.json"}] if page_numbers_json else [])
+    pn = {"pages": [{"leafNum": i, "pageNumber": "" if i == 0 else str(632 + i)} for i in range(len(pages))]}
+    t = FakeTransport({
+        "/advancedsearch.php": ok({"response": {"docs": [
+            {"identifier": IDENT, "date": "1852-02-25T00:00:00Z", "year": "1852", "title": "The Congressional Globe 1852-02-25"},
+            {"identifier": "sim_x_1853", "date": "1853-01-10T00:00:00Z", "year": "1853"},
+            {"identifier": "../etc", "date": "1852-01-01"}]}}),
+        f"/metadata/{IDENT}": ok({"files": files, "metadata": {
+            "title": "The Congressional Globe 1852-02-25: Vol 24 Iss 40", "date": "1852-02-25",
+            "year": "1852", "volume": "24"}}),
+        f"/download/{IDENT}/{IDENT}_chocr.html.gz": Response(200, {}, gz),
+        f"/download/{IDENT}/{IDENT}_page_numbers.json": ok(pn),
+    })
+    clock = FakeClock()
+    return GovInfo("", transport=t, clock=clock, sleep=clock.sleep), t
+
+
+def _cfg():
+    return Config(sqlite3.connect(":memory:"))
+
+
+def test_registered_and_needs_no_key():
+    src = get("globe")
+    assert isinstance(src, GlobeSource) and src.needs_key is False
+    assert src.years == (1833, 1873)
+
+
+def test_list_units_by_item_date_and_safe_ids():
+    client, t = _client(_item_pages())
+    src = GlobeSource()
+    refs = list(src.list_units(client, date(1852, 1, 1), date(1852, 12, 31)))
+    assert refs == [UnitRef("globe", IDENT, IDENT)]
+    assert list(src.list_units(client, date(1853, 1, 1), date(1853, 12, 31))) == [
+        UnitRef("globe", "sim_x_1853", "sim_x_1853")]
+    assert sum("advancedsearch" in c[0] for c in t.calls) == 1  # listed once
+    assert all("X-Api-Key" not in c[2] for c in t.calls)  # never the govinfo key
+
+
+def test_fetch_keeps_rebuilt_text_and_page_facts():
+    client, _ = _client(_item_pages())
+    raw = GlobeSource().fetch(client, UnitRef("globe", IDENT, IDENT))
+    pages = raw.html.decode().split("\f")
+    assert len(pages) == 5 and raw.summary["pages"][1]["ia"] == "633"
+    assert raw.summary["pages"][1]["head"] == ["633 THE CONGRESSIONAL GLOBE. Feb. 25, 1852."]
+    # left column first, then the right
+    body = pages[1].split("\n")
+    assert body[0] == "IN SENATE." and body.index(FILLER) == 1 and len(body) == 29 + 29
+
+
+def test_parse_and_split_cite_each_page_and_track_chambers():
+    client, _ = _client(_item_pages())
+    src = GlobeSource()
+    raw = src.fetch(client, UnitRef("globe", IDENT, IDENT))
+    unit = src.parse(raw)
+    assert (unit.congress, unit.session, unit.date, unit.year) == (32, 1, date(1852, 2, 25), 1852)
+    assert unit.pages == ("633", "636") and unit.scanned and unit.chamber == "unknown"
+    debates = src.split(unit, raw, _cfg())
+    assert [d.chamber for d, _ in debates][:2] == ["senate", "senate"]
+    assert any(d.heading == "RAILROAD LANDS IN MISSOURI." for d, _ in debates)
+    assert debates[-1][0].chamber == "house"
+    p = debates[0][1][0]
+    assert p.citation.startswith("Cong. Globe, 32d Cong., 1st Sess. 633")
+    assert p.pdf_url == f"https://archive.org/details/{IDENT}/page/n1/mode/1up"
+    assert all(q.scanned for _, ps in debates for q in ps)
+
+
+def test_pages_without_numbers_or_dates_are_left_out(caplog):
+    pages = _item_pages()
+    pages[3] = _page(["THE CONGRESSIONAL GLOBE."], [FILLER] * 20, [FILLER] * 20)  # head unread
+    client, _ = _client(pages, page_numbers_json=False)
+    src = GlobeSource()
+    raw = src.fetch(client, UnitRef("globe", IDENT, IDENT))
+    unit = src.parse(raw)
+    # leaf 3 has no number of its own, but its neighbours agree on the offset: still page 635
+    assert unit.pages == ("633", "636")
+    raw2 = RawUnit(raw.ref, {**raw.summary, "pages": [{**p, "head": []} for p in raw.summary["pages"]]}, raw.html)
+    with pytest.raises(ValueError, match="no page"):
+        src.parse(raw2)
+
+
+def test_appendix_items_cite_the_appendix():
+    client, _ = _client(_item_pages())
+    src = GlobeSource()
+    raw = src.fetch(client, UnitRef("globe", IDENT, IDENT))
+    raw = RawUnit(raw.ref, {**raw.summary, "title": "Appendix to the Congressional Globe"}, raw.html)
+    unit = src.parse(raw)
+    p = src.split(unit, raw, _cfg())[0][1][0]
+    assert p.citation.startswith("Cong. Globe App., 32d Cong., 1st Sess. 633")
+
+
+def test_a_reel_with_two_sessions_cites_each_with_its_own_pages():
+    # leaves 1-3: pages 899-901 of the 32d Cong. 1st Sess. (Aug. 1852); leaves 4-7: pages 1-4
+    # of the 2d Sess. (Dec. 1852), numbered from 1 again
+    pages = [Page((0, 0, 2000, 3000), (tuple(_words("THE CONGRESSIONAL GLOBE", 400, 900)),))]
+    for k in range(3):
+        pages.append(_page([f"{899 + k}", "Aug. 30,", "1852."], [FILLER] * 29, [FILLER] * 29))
+    for k in range(4):
+        left = (["IN SENATE."] if k == 0 else []) + [FILLER] * 29
+        pages.append(_page([f"{1 + k}", "Dec. 7,", "1852."], left, [FILLER] * 29))
+    client, t = _client(pages, page_numbers_json=False)
+    src = GlobeSource()
+    raw = src.fetch(client, UnitRef("globe", IDENT, IDENT))
+    unit = src.parse(raw)
+    cites = [p.citation for _, ps in src.split(unit, raw, _cfg()) for p in ps]
+    assert any(c.startswith("Cong. Globe, 32d Cong., 1st Sess. 899") for c in cites)
+    assert any(c.startswith("Cong. Globe, 32d Cong., 2d Sess. 1") for c in cites)
+    assert not any("1st Sess. 1 " in c or "2d Sess. 9" in c for c in cites)
+
+
+def test_a_bad_identifier_is_refused():
+    client, _ = _client(_item_pages())
+    with pytest.raises(ValueError):
+        GlobeSource().fetch(client, UnitRef("globe", "../etc", "../etc"))

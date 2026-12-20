@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Topic search of the Congressional Record: builds and searches a local index."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["httpx", "numpy", "pypdf"]
+dependencies = ["httpx", "numpy", "pypdf", "truststore"]
 
 [project.optional-dependencies]
 # The embedding model, needed only by `crecsearch index` / `update` and by searching. Pinned,

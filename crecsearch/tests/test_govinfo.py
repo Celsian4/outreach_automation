@@ -372,3 +372,24 @@ def test_default_transport_bytes_reach_the_traffic_counter(monkeypatch):
     g = GovInfo("k")
     g.content("https://api.govinfo.gov/content/x.htm")
     assert g.traffic() == (11, 0)  # counted as they arrived, not twice
+
+
+def test_tls_verify_uses_the_system_trust_store_when_available(monkeypatch):
+    import ssl
+    import sys
+    import types
+
+    from crecsearch import govinfo
+
+    made = []
+
+    class Ctx:
+        def __init__(self, proto):
+            made.append(proto)
+
+    monkeypatch.setattr(govinfo, "_VERIFY", None)
+    monkeypatch.setitem(sys.modules, "truststore", types.SimpleNamespace(SSLContext=Ctx))
+    assert isinstance(govinfo.tls_verify(), Ctx) and made == [ssl.PROTOCOL_TLS_CLIENT]
+    monkeypatch.setattr(govinfo, "_VERIFY", None)
+    monkeypatch.setitem(sys.modules, "truststore", None)  # import fails
+    assert govinfo.tls_verify() is True
