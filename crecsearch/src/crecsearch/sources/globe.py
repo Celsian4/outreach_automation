@@ -91,7 +91,11 @@ _HEAD_YEAR = re.compile(r"^\W*(1[78]\d\d)\W*$")
 _MONTH_YEAR = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,?\s+(1[78]\d\d)\b")
 _DATED = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},\s+(1[78]\d\d)\b")
 TOP_LINES = 4
-_APPENDIX = re.compile(r"\bAPP[EF]ND[I1l]X\s+T[O0]\b")  # the running title, never "the Appendix" in text
+# the running title in capitals, whole or as OCR leaves it (`APPEND` / `1X TO THE`, `DIX TO THE`,
+# `APPRNDIX`, `APPEND!`); never "the Appendix" in running text
+_APPENDIX = re.compile(r"APP[EFR]ND|PPEND|\bAPPEN\b|NDIX\s+T|\bDIX\s+TO\b|\b[1I]X\s+TO\s+THE|\bX\s+TO\s+THE\s+CONG")
+_LAW = re.compile(r"\bBe\s+it\s+(?:further\s+)?enacted\b|\bresolved\s+by\s+the\s+Senate\s+and\s+House", re.IGNORECASE)
+_SENATOR_CUE = re.compile(r"\bSenator\s+from\b", re.IGNORECASE)
 _GLOBE = re.compile(r"\bGLOBE\b", re.IGNORECASE)
 _FULL_DATE = re.compile(r"\d{4}-\d\d-\d\d")
 _HEAD_SENATE = re.compile(r"(?:^|[.\]\)—-]\s*)S[Ee][Nn][Aa][Tt][Ee]\.?\s*$", re.IGNORECASE)
@@ -251,8 +255,9 @@ def _month_year(lines: list[str], session: tuple[int, int]) -> date | None:
 
 
 def head_appendix(head: list[str]) -> bool:
-    """The running head names the Appendix (`APPENDIX TO THE CONGRESSIONAL GLOBE`)."""
-    return bool(_APPENDIX.search(" ".join(head)))
+    """The running head names the Appendix (`APPENDIX TO THE CONGRESSIONAL GLOBE`, often split
+    over lines or misread); only short lines count, so running text never does."""
+    return bool(_APPENDIX.search(" ".join(x for x in head if len(x.split()) <= 10)))
 
 
 def head_date(lines: list[str], prev: date | None, fallback_year: int | None, *,
@@ -444,8 +449,19 @@ class GlobeSource:
                       for top, h in zip(tops, heads)]
         # the Appendix is told by its heads (items are misnamed: some "index" reels hold the
         # Appendix); a head without the title (the facing page's) goes by the item's majority
-        titled = [head_appendix(t) for t in tops if _GLOBE.search(" ".join(t))]
-        app_default = (2 * sum(titled) >= len(titled)) if titled else self.appendix(raw.summary)
+        # the Appendix by runs (it is numbered from 1 apart from the debates): a run is the
+        # Appendix when a quarter of its numbered pages show the title, so pages whose title
+        # OCR lost go with their run; the item's name only when no page shows a title at all
+        signs = [head_appendix(t) for t in tops]
+        appendix = [False] * len(info)
+        any_sign = any(_GLOBE.search(" ".join(t)) or x for t, x, n in zip(tops, signs, numbers)
+                       if n is not None)
+        for run in _runs(numbers):
+            numbered = [i for i in run if numbers[i] is not None]
+            seen = sum(signs[i] for i in numbered)
+            is_app = (seen >= max(1, len(numbered) / 4)) if any_sign else self.appendix(raw.summary)
+            for i in run:
+                appendix[i] = is_app
 
         sessions: list[tuple[int, int] | None] = [None] * len(info)
         own: list[tuple[int, int] | None] = [None] * len(info)
@@ -508,8 +524,8 @@ class GlobeSource:
                 dates[i] = min(max(item_day, span[0]), span[1]) if item_day else span[0]
 
         out, skipped, chamber = [], [], None
-        for p, number, text, top, ses, day in zip(info, numbers, texts, tops, sessions, dates):
-            app = head_appendix(top) if _GLOBE.search(" ".join(top)) else app_default
+        for p, number, text, top, ses, day, app in zip(info, numbers, texts, tops, sessions, dates,
+                                                       appendix):
             mine = head_chamber(top) if app else head_chamber(p["head"])
             chamber = mine or chamber
             if number is None or ses is None or day is None:
@@ -563,11 +579,15 @@ class GlobeSource:
             first = by_leaf.get(group[0].page or "")
             if first is None:
                 continue
-            ch = (chamber_mark(" ".join(group[0].text.split())) or first["own_chamber"]
-                  or address_chamber(group) or chamber or first["chamber"])
-            # carried on: the last chamber line in the debate, else the debate's own chamber
             marks = [m for para in group for m in [chamber_mark(" ".join(para.text.split()))] if m]
-            chamber = (marks[-1] if marks else None) or ch or chamber
+            if is_law(group):
+                ch = None  # the laws printed in the Appendix are neither chamber's
+            else:
+                ch = (chamber_mark(" ".join(group[0].text.split()))
+                      or address_chamber(group, strong=True) or first["own_chamber"]
+                      or address_chamber(group) or chamber or first["chamber"])
+                # carried on: the last chamber line in the debate, else the debate's own chamber
+                chamber = (marks[-1] if marks else None) or ch or chamber
             ch = ch or "unknown"
             if ch in ("senate", "house") and ch not in sections:
                 continue
@@ -594,17 +614,26 @@ class GlobeSource:
         return out
 
 
-def address_chamber(paras) -> str | None:
+def address_chamber(paras, *, strong: bool = False) -> str | None:
     """The chamber a debate's forms of address show: `Mr. Speaker` / `Mr. Chairman` (the House,
-    and its Committee of the Whole), `Mr. President` (the Senate); one side only, or three
-    times the other's."""
+    and its Committee of the Whole) against `Mr. President` (2 each) and `the Senator from` (the
+    Senate). One side twice the other's; `strong`: at least 2 and three times the other's."""
     text = " ".join(p.text for p in paras)
-    house, senate = len(_HOUSE_CUE.findall(text)), len(_SENATE_CUE.findall(text))
-    if house and (not senate or (house >= 2 and house >= 3 * senate)):
-        return "house"
-    if senate and (not house or (senate >= 2 and senate >= 3 * house)):
-        return "senate"
+    house = len(_HOUSE_CUE.findall(text))
+    senate = 2 * len(_SENATE_CUE.findall(text)) + len(_SENATOR_CUE.findall(text))
+    for side, mine, other in (("house", house, senate), ("senate", senate, house)):
+        if strong and mine >= 2 and mine >= 3 * other:
+            return side
+        if not strong and mine and mine >= 2 * other:
+            return side
     return None
+
+
+def is_law(paras) -> bool:
+    """An act or resolution as printed (`Be it enacted ...` twice or more, no one addressed)."""
+    text = " ".join(p.text for p in paras)
+    return (len(_LAW.findall(text)) >= 2 and not _HOUSE_CUE.search(text)
+            and not _SENATE_CUE.search(text))
 
 
 def _by_own_chamber(debates, by_leaf):

@@ -512,3 +512,52 @@ def test_a_debate_with_house_forms_of_address_is_the_house():
     debates = src.split(unit, raw, _cfg())
     assert debates[0][0].chamber == "senate"
     assert [d.chamber for d, _ in debates if d.heading == "INTERNAL REVENUE BILL."] == ["house"]
+
+
+# ---- fourth sample check (2026-12-20): split titles, Senate address, laws --------------------
+def test_appendix_title_split_or_misread_by_ocr():
+    assert head_appendix(["APPEND", "1X TO THE CONGRESSIONAL GLOBE. 25"])
+    assert head_appendix(["GLOBE.", "DIX TO THE CONGRESSIONAL", "{December 81,"])
+    assert head_appendix(["§ APPRNDIX TO THE CONGRESSIONAL GLOBE."])
+    assert head_appendix(["X TO THE CONGRESSIONAL GLOBE. 43", "1899, APPEND!"])
+    assert head_appendix(["48", "APPENDIX", "NAL GLOBE."])
+    assert not head_appendix(["THE CONGRESSIONAL GLOBE.", "1890", "March 11,"])
+    assert not head_appendix(["For Congressional Globe and Appendix. $1,247,449"])
+
+
+def test_appendix_pages_without_a_readable_title_follow_their_run():
+    heads = []
+    for k in range(8):
+        n = 2 + k
+        heads.append([f"{n} APPENDIX TO THE CONGRESSIONAL GLOBE.", "1867.]"] if k % 3 == 0
+                     else [f"{n}", "NDIX TO {SSION AL"])
+    tops = [["40TH CONG....1ST SESS."]] * 8
+    _, cites = _cites(_raw("sim_globe_1867_appendix_0", heads, tops=tops, year="1867", day="1867"))
+    assert cites and all(c.startswith("Cong. Globe App., 40th Cong., 1st Sess.") for c in cites)
+
+
+def _one_page_debate(lines, head_chamber_line):
+    heads = [[f"{300 + k} APPENDIX TO THE CONGRESSIONAL GLOBE.", "1860."] for k in range(4)]
+    tops = [["36TH CONG....1ST SESS.", head_chamber_line]] * 4
+    raw = _raw("sim_globe_1860_50_index_1", heads, tops=tops, year="1860", day="1860")
+    texts = raw.html.decode().split("\f")
+    texts[2] = "\n".join(tops[2] + ["THE SUBJECT IN DEBATE.", ""] + lines + [FILLER] * 10)
+    raw = RawUnit(raw.ref, raw.summary, "\f".join(texts).encode())
+    src = GlobeSource()
+    unit = src.parse(raw)
+    return [d.chamber for d, _ in src.split(unit, raw, _cfg()) if d.heading == "THE SUBJECT IN DEBATE."]
+
+
+def test_senate_address_beats_a_house_head_line():
+    lines = ["Mr. President, I could detain the Senate for hours upon this report.", "",
+             "The Senator from Illinois has said that the Senator from Ohio is wrong.", "",
+             "Mr. PUGH. I yield to the gentleman for a moment, Mr. Chairman.", ""]
+    assert _one_page_debate(lines, "Ho. of Reps.") == ["senate"]
+
+
+def test_the_laws_have_no_chamber():
+    lines = ["Be it enacted by the Senate and House of Representatives of the United States,", "",
+             "That the sum of ten thousand dollars be appropriated.", "",
+             "Be it enacted by the Senate and House of Representatives of the United States,", "",
+             "That the Secretary of War be authorized.", ""]
+    assert _one_page_debate(lines, "Ho. of Reps.") == ["unknown"]
