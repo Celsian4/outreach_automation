@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import random
 import sqlite3
 import sys
@@ -36,11 +37,17 @@ class LocalClient:
             if (d / "page_numbers.json").exists():
                 files.append({"name": f"{ident}_page_numbers.json"})
             return json.dumps({"files": files, "metadata": {
-                "title": meta.get("title") or ident, "date": str(meta.get("date") or meta.get("year") or ""),
+                # the sample's meta.json has no date; archive.org's metadata does (as in the name)
+                "title": meta.get("title") or ident, "date": _date(ident, meta),
                 "year": str(meta.get("year") or ""), "volume": ""}}).encode()
         ident, name = parts[1], parts[2]
         local = "chocr.html.gz" if name.endswith("_chocr.html.gz") else "page_numbers.json"
         return (self.raw / ident / local).read_bytes()
+
+
+def _date(ident: str, meta: dict) -> str:
+    m = re.search(r"_(\d{4}-\d\d-\d\d)", ident)
+    return m.group(1) if m else str(meta.get("date") or meta.get("year") or "")
 
 
 def main(raw: str, out: str) -> int:
@@ -49,7 +56,7 @@ def main(raw: str, out: str) -> int:
     logging.basicConfig(filename=out_p / "warnings.log", level=logging.WARNING)
     cfg = Config(sqlite3.connect(":memory:"))
     src, client, rnd = GlobeSource(), LocalClient(raw_p), random.Random(1873)
-    rows, samples = ["item\tpages\tkept\tdebates\tpassages\tchambers\tfirst\tlast\terror"], []
+    rows, samples = ["item\tpages\tkept\tdebates\tpassages\tapp\tchambers\tfirst\tlast\terror"], []
     for d in sorted(p for p in raw_p.iterdir() if p.is_dir()):
         meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
         if meta.get("source", "globe") != "globe":
@@ -65,11 +72,12 @@ def main(raw: str, out: str) -> int:
             for deb, pp in debates:
                 chambers[deb.chamber] = chambers.get(deb.chamber, 0) + len(pp)
             rows.append(f"{ident}\t{len(rawu.summary['pages'])}\t{kept}\t{len(debates)}\t{len(ps)}\t"
+                        f"{sum('App.' in p.citation for p in ps)}\t"
                         f"{chambers}\t{ps[0].citation if ps else ''}\t{ps[-1].citation if ps else ''}\t")
             for deb, p in rnd.sample([(deb, p) for deb, pp in debates for p in pp], min(3, len(ps))):
                 samples.append(f"=== {p.citation} | {deb.chamber} | {deb.heading[:80]}\n{p.pdf_url}\n{p.text}\n")
         except Exception as e:  # report and go on
-            rows.append(f"{ident}\t\t\t\t\t\t\t\t{type(e).__name__}: {e}")
+            rows.append(f"{ident}\t\t\t\t\t\t\t\t\t{type(e).__name__}: {e}")
         print(rows[-1], flush=True)
     (out_p / "summary.tsv").write_text("\n".join(rows) + "\n")
     (out_p / "passages.txt").write_text("\n".join(samples))
