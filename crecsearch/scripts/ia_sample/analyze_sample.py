@@ -131,7 +131,9 @@ def rebuild(page):
                 if out:
                     out[-1] = out[-1][:5] + (True,)
                 continue
-            out.append((w[0], w[1], w[2], w[3], t2, rule and t.rstrip().endswith(("|", "¦"))))
+            # gutter rules also OCR as ! ) ] } at a word's end ("author-!", "not)")
+            tail = t.rstrip().endswith(("|", "¦")) or (len(t2) > 1 and t2[-1] in "!)]}" and "(" not in t2 and "[" not in t2)
+            out.append((w[0], w[1], w[2], w[3], t2, tail))
             if rule and t.lstrip().startswith(("|", "¦")) and len(out) > 1:
                 out[-2] = out[-2][:5] + (True,)
         if out:
@@ -155,15 +157,21 @@ def rebuild(page):
         support = c[k] + c.get(k - 1, 0) + c.get(k + 1, 0)
         return k * bw if support >= 0.10 * len(vals) else None
     # justified text makes the true outer edges the most common line start / end; slivers are ragged
-    left = mode([i["x0"] for i in solid], lo, lo + 0.35 * W0) or lo
+    left = mode([i["x0"] for i in solid], lo, lo + 0.10 * W0) or lo
     right = hi
     W = max(right - left, 1)
-    kept, dropped = [], 0
-    for ws in raw:
-        inside = [w for w in ws if w[2] > left - 0.004 * W and w[0] < right + 0.004 * W]
-        dropped += len(ws) - len(inside)
-        if inside:
-            kept.append(inside)
+    def trim(lft):
+        k, d = [], 0
+        for ws in raw:
+            inside = [w for w in ws if w[2] > lft - 0.004 * W and w[0] < right + 0.004 * W]
+            d += len(ws) - len(inside)
+            if inside:
+                k.append(inside)
+        return k, d
+    kept, dropped = trim(left)
+    if dropped > 0.10 * total:  # a real column, not a sliver: fall back to the plain outer edge
+        left = lo; W = max(right - left, 1)
+        kept, dropped = trim(left)
     if not kept:
         return "", 0, 0, 100.0, []
     info = [{"x0": ws[0][0], "x1": max(w[2] for w in ws), "n": len(ws)} for ws in kept]
