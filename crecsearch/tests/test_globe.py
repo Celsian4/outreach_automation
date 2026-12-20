@@ -255,7 +255,7 @@ def test_head_session_and_appendix():
     assert head_session(head) == (37, 3) and head_appendix(head)
     assert head_session(["35th CONG....1st SESS."]) == (35, 1)
     assert head_session(["33d Cong.—Spec. Sess."]) == (33, 0)
-    assert head_session(["99th Cong. 1st Sess."]) is None
+    assert head_session(["12th Cong. 1st Sess."]) is None
     assert head_session(["THE CONGRESSIONAL GLOBE. Feb. 25, 1852."]) is None
     assert not head_appendix(["THE CONGRESSIONAL GLOBE. 633"])
 
@@ -267,8 +267,8 @@ def test_chamber_marks_at_the_start_of_a_line():
     assert chamber_mark("Senate bill No. 4 was read.") is None
 
 
-def _raw(ident, heads, ia=None, *, title=None, year="1858", day=""):
-    texts = ["\n".join([FILLER] * 40) for _ in heads]
+def _raw(ident, heads, ia=None, *, title=None, year="1858", day="", tops=None):
+    texts = ["\n".join((tops[i] if tops else []) + [FILLER] * 40) for i in range(len(heads))]
     info = [{"leaf": i, "ia": (ia[i] if ia else ""), "head": h, "columns": 2, "words": 400,
              "dropped": 0} for i, h in enumerate(heads)]
     summary = {"identifier": ident, "title": title or ident, "date": day, "year": year,
@@ -341,3 +341,136 @@ def test_left_out_leaves_are_logged_once(caplog):
         unit = src.parse(raw)
         src.split(unit, raw, _cfg())
     assert sum("left out" in r.message for r in caplog.records) == 1
+
+
+# ---- sessions read from the pages, not the item's name (second sample check, 2026-12-20) -----
+def test_head_session_reads_ocr_forms():
+    assert head_session(["35TH Cona.... lst Sess."]) == (35, 1)
+    assert head_session(["347TH Cona....lst Sess."]) == (34, 1)   # a stray 7 before TH
+    assert head_session(["287TH Cone.....lst Sess."]) == (28, 1)
+    assert head_session(["277TH Conc.....2p Sess."]) == (27, 2)
+    assert head_session(["Q8rH Cone.....Ist Sess."]) == (28, 1)
+    assert head_session(["93p ConGREss, 2D Sassen."]) == (23, 2)
+    assert head_session(["3671 Cona....1sT Sess."], years={1860}) == (36, 1)
+    assert head_session(["37TH CONG....1st Sess."], years={1860}) is None  # no such session in 1860
+    assert head_session(["8re Cong.....lst Sess."], years={1844}) == (28, 1)
+    assert head_session(["8re Cong.....lst Sess."]) is None  # 28th or 38th: can't tell
+    assert head_session(["367TH Cone."]) is None
+
+
+def test_head_session_reads_title_pages():
+    assert head_session(["SECOND SESSION FORTY-FIRST CONGRESS:"]) == (41, 2)
+    assert head_session(["FIRST SESSION FORTIETH CONGRESS."]) == (40, 1)
+    assert head_session(["Senate, Second Session Forty-Second Congress,"]) == (42, 2)
+    assert head_session(["THIRD SESSION TWENTY-FIFTH CONGRESS"]) == (25, 3)
+
+
+def _title_leaf():
+    return ["CONGRESSIONAL GLOBE AND APPENDIX"]
+
+
+def test_a_misnamed_index_reel_holding_the_appendix():
+    heads, tops, ia = [["INDEX"]], [["TO THE APPENDIX TO THE CONGRESSIONAL GLOBE."]], [""]
+    for k in range(8):
+        n = 285 + k
+        heads.append(["APPENDIX TO THE CONGRESSIONAL GLOBE.", f"{n}", "1858.]"] if k % 2 == 0
+                     else [f"{n} APPENDIX TO THE CONGRESSIONAL GLOBE.", "{March 31,"])
+        tops.append(["35ru Cona....IsT Sess." if k % 2 else "35TH Cona.... lst Sess.", "Ho. or Reps."])
+        ia.append(str(n))
+    _, cites = _cites(_raw("sim_globe_1858_index", heads, ia, tops=tops, year="1858", day="1858"))
+    assert cites and all(c.startswith("Cong. Globe App., 35th Cong., 1st Sess. 2") and c.endswith("(1858)")
+                         for c in cites)
+
+
+def test_an_issue_with_a_stray_year_in_its_text():
+    heads, tops = [], []
+    for k in range(5):
+        n = 1298 + k
+        heads.append([f"{n}", "THE CONGRESSIONAL GLOBE.", "February 26,"] if k % 2 == 0
+                     else ["THE CONGRESSIONAL GLOBE.", f"{n}"])
+        tops.append(["he Lee ture of Minnesota in favor of the ex-", "el mnlaw of 1862 o the sufferers"])
+    _, cites = _cites(_raw("sim_globe_1863-02-27_70", heads, tops=tops, year="1863", day="1863-02-27"))
+    assert cites and all(c.startswith("Cong. Globe, 37th Cong., 3d Sess.") and c.endswith("(1863)")
+                         for c in cites)
+
+
+def test_a_reel_dated_by_its_title_page_and_heads():
+    heads, tops, ia = [[]], [["CONGRESSIONAL GLOBE AND APPENDIX", "SECOND SESSION FORTY-FIRST CONGRESS:"]], [""]
+    for k in range(8):
+        n = 1889 + k
+        heads.append(["THE CONGRESSIONAL GLOBE.", f"{n}", "March 11,"] if k % 2 else
+                     ["THE CONGRESSIONAL GLOBE.", f"{n}", "1870."])
+        tops.append([])
+        ia.append(str(n))
+    unit, cites = _cites(_raw("sim_globe_1870_index_0", heads, ia, tops=tops, year="1870", day="1870"))
+    assert (unit.congress, unit.session) == (41, 2)
+    assert cites and all(c.startswith("Cong. Globe, 41st Cong., 2d Sess.") and c.endswith("(1870)")
+                         for c in cites)
+
+
+def test_a_reel_across_the_new_year_cites_each_page_by_its_year():
+    heads, tops, ia = [[]], [["SECOND SESSION FORTY-SECOND CONGRESS:"]], [""]
+    for k in range(6):
+        heads.append(["THE CONGRESSIONAL GLOBE.", f"{1 + k}"])
+        tops.append(["IN SENATE.", "Monpay, December 4, 1871."] if k == 0 else [])
+        ia.append(str(1 + k))
+    for k in range(6):
+        n = 395 + k
+        heads.append(["THE CONGRESSIONAL GLOBE.", f"{n}", "January 5"] if k % 2 else
+                     ["THE CONGRESSIONAL GLOBE.", f"{n}", "1872."])
+        tops.append([])
+        ia.append(str(n))
+    raw = _raw("sim_globe_1872_0", heads, ia, tops=tops, year="1872", day="1872")
+    _, cites = _cites(raw)
+    assert any(c == "Cong. Globe, 42d Cong., 2d Sess. 1 (1871)" or
+               c.startswith("Cong. Globe, 42d Cong., 2d Sess. 1 (1871)") for c in cites)
+    assert any(c.startswith("Cong. Globe, 42d Cong., 2d Sess. 39") and c.endswith("(1872)") for c in cites)
+    assert all("42d Cong., 2d Sess." in c for c in cites)
+
+
+def test_pages_bound_in_from_another_session_cite_their_own():
+    heads, tops = [], []
+    for k in range(8):
+        n = 17 + k
+        if k in (3, 4):
+            heads.append([f"{n} APPENDIX TO THE CONGRESSIONAL GLOBE.", "A \\ ug. 1842."])
+            tops.append(["277TH Conc.....2p Sess."])
+        else:
+            heads.append([f"{n} APPENDIX TO THE CONGRESSIONAL GLOBE.", "Dec. 1843."])
+            tops.append(["287TH Cone.....lst Sess."])
+    _, cites = _cites(_raw("sim_globe_december-1843-june-1844_13_appendix", heads, tops=tops,
+                           year="1843", day="1843"))
+    assert any(c.startswith("Cong. Globe App., 27th Cong., 2d Sess. 20") and c.endswith("(1842)") for c in cites)
+    assert any(c.startswith("Cong. Globe App., 28th Cong., 1st Sess. 17") and c.endswith("(1843)") for c in cites)
+    assert not any("Spec. Sess." in c for c in cites)
+
+
+def test_appendix_chamber_from_the_line_under_the_head():
+    heads, tops = [], []
+    for k in range(6):
+        heads.append([f"{2 + k} APPENDIX TO THE CONGRESSIONAL GLOBE."])
+        tops.append(["40mm Con", "wG.... 18ST SESS." if k else "40TH CONG....1ST SESS.",
+                     "Ho. or Reps." if k >= 3 else "Senate."])
+    raw = _raw("sim_globe_1867_appendix_0", heads, tops=tops, year="1867", day="1867")
+    src = GlobeSource()
+    unit = src.parse(raw)
+    by_page = {}
+    for d, ps in src.split(unit, raw, _cfg()):
+        for p in ps:
+            by_page.setdefault(p.page_start, set()).add(d.chamber)
+    assert by_page["2"] == {"senate"} and by_page["7"] == {"house"}
+
+
+def test_a_session_named_in_the_issue_beats_misread_days():
+    # the House's night session of March 3, 1835, printed in the issue of March 7; days misread "8"
+    heads = [["PRINTED AND PUBLISHED AT THE CITY OF WASHINGTON"]]
+    tops = [["93p ConGREss, 2D Sassen."]]
+    for k in range(3):
+        n = 330 + k
+        heads.append([f"{n}", "THE CONGRESSIONAL GLOBE.", "March 8,"] if k % 2 == 0
+                     else [f"{n}]", "THE CONGRESSIONAL GLOBE.", "1835."])
+        tops.append([])
+    _, cites = _cites(_raw("sim_globe_1835-03-07_2_21", heads, ["", "330", "331", "332"],
+                           tops=tops, year="1835", day="1835-03-07"))
+    assert cites and all(c.startswith("Cong. Globe, 23d Cong., 2d Sess.") and c.endswith("(1835)")
+                         for c in cites)
