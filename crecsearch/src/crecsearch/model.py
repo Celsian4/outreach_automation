@@ -56,3 +56,10 @@ class Passage:
     citation: str
     pdf_url: str
     scanned: bool
+    # words embedded before the text but not shown or keyword-indexed: what the passage is part
+    # of (a statute's name and section), for passages that don't say it themselves; "" for none
+    context: str = ""
+
+    @property
+    def embed_text(self) -> str:
+        return f"{self.context}\n\n{self.text}" if self.context else self.text

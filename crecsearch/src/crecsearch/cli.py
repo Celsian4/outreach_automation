@@ -30,6 +30,7 @@ from crecsearch.embed import ModelNotInstalled
 from crecsearch.index import DB_NAME, Index, IndexBusy, IndexMissing, remove_old, swap_in
 from crecsearch.progress import Progress, Status
 from crecsearch.sources import DEFAULT_REGISTRY, Registry
+from crecsearch.sources.statutes import KINDS as _statute_kinds
 
 __all__ = ["main", "Deps"]
 
@@ -561,6 +562,7 @@ def cmd_pause(args, deps: Deps, argv) -> int:
 
 
 CHAMBERS = ("senate", "house", "extensions", "digest")
+STATUTE_KINDS = _statute_kinds
 
 
 def _links() -> bool:
@@ -577,36 +579,72 @@ def _excerpt(text: str, width: int) -> str:
     return text if len(text) <= width else text[:width].rsplit(" ", 1)[0] + " ..."
 
 
+RECORD_GROUP = "Congressional Record"
+
+
+def _search_groups(args, registry: Registry, indexed) -> list[tuple[str, frozenset, frozenset | None]]:
+    """(title, sources, chambers) per list of results: the Record's sources in one, each other group
+    (the Statutes) in its own, so one source's scores never crowd out another's. A source's
+    `hidden_chambers` (private laws) stay out unless --private; --chamber applies to the groups
+    that have that chamber."""
+    wanted = set(args.source) if args.source else set(indexed)
+    groups: dict[str, list[str]] = {}
+    for name in sorted(wanted):
+        src = registry.get(name) if name in registry.available() else None
+        groups.setdefault(getattr(src, "group", RECORD_GROUP), []).append(name)
+    out = []
+    for title in sorted(groups, key=lambda t: (t != RECORD_GROUP, t)):
+        names = groups[title]
+        srcs = [registry.get(n) for n in names if n in registry.available()]
+        own = set().union(*(getattr(s, "chambers", CHAMBERS) for s in srcs)) if srcs else set(CHAMBERS)
+        hidden = set() if args.private else set().union(*(getattr(s, "hidden_chambers", ()) for s in srcs)) \
+            if srcs else set()
+        if args.chamber:
+            chambers = frozenset(set(args.chamber) & own)
+            if not chambers:
+                continue
+        else:
+            chambers = frozenset(own - hidden) if hidden else None
+        out.append((title, frozenset(names), chambers))
+    return out
+
+
 def cmd_search(args, deps: Deps, argv) -> int:
     """Search the index from Terminal, read-only (a run may be going): ranked debates, each with
-    its date, chamber, heading, citation and best passages."""
+    its date, chamber, heading, citation and best passages; the Record and the Statutes in
+    separate lists."""
     from crecsearch.search import Filters, SearchSettings, search
 
     home = _home(args, deps)
     if not _has_index(home):
         raise CliError(f"No index in {home}.", 1)
     query = " ".join(args.query)
-    filters = Filters(args.from_year, args.to_year,
-                      frozenset(args.chamber) if args.chamber else None,
-                      frozenset(args.source) if args.source else None)
     settings = SearchSettings(results=args.results, meaning_pct=args.meaning)
     embedder = deps.make_embedder(_config(home))
-    with Index(home, readonly=True) as ix:
-        found = search(ix, embedder, query, filters=filters, settings=settings)
-    if not found.debates:
-        print(f"No debates found for {query!r} ({found.elapsed_ms} ms).")
-        return 0
     links = _links()
-    print(f"{len(found.debates)} debates for {query!r} ({found.elapsed_ms} ms):\n")
-    for k, hit in enumerate(found.debates, 1):
-        d = hit.debate
-        print(f"{k}. {d.date}  {d.chamber.title()}  {d.heading[:100]}")
-        for ph in hit.passages[:args.passages]:
-            print(f"     {_link(ph.passage.citation, ph.passage.pdf_url, links)}")
-            print(f"     {_excerpt(ph.passage.text, args.width)}")
-        if hit.passages and hit.passages[0].passage.pdf_url:
-            print(f"     PDF: {hit.passages[0].passage.pdf_url}")
-        print()
+    with Index(home, readonly=True) as ix:
+        groups = _search_groups(args, deps.registry, ix.coverage())
+        found = [(title, search(ix, embedder, query, settings=settings,
+                                filters=Filters(args.from_year, args.to_year, chambers, sources)))
+                 for title, sources, chambers in groups]
+    shown = [(t, f) for t, f in found if f.debates]
+    if not shown:
+        ms = sum(f.elapsed_ms for _, f in found)
+        print(f"No debates found for {query!r} ({ms} ms).")
+        return 0
+    for title, f in shown:
+        if len(found) > 1:
+            print(f"{title}:")
+        print(f"{len(f.debates)} debates for {query!r} ({f.elapsed_ms} ms):\n")
+        for k, hit in enumerate(f.debates, 1):
+            d = hit.debate
+            print(f"{k}. {d.date}  {d.chamber.replace('-', ' ').title()}  {d.heading[:100]}")
+            for ph in hit.passages[:args.passages]:
+                print(f"     {_link(ph.passage.citation, ph.passage.pdf_url, links)}")
+                print(f"     {_excerpt(ph.passage.text, args.width)}")
+            if hit.passages and hit.passages[0].passage.pdf_url:
+                print(f"     PDF: {hit.passages[0].passage.pdf_url}")
+            print()
     return 0
 
 
@@ -936,8 +974,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-n", "--results", type=int, default=10, metavar="N", help="debates to show (default 10)")
     sp.add_argument("--from", dest="from_year", type=int, metavar="YEAR")
     sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
-    sp.add_argument("--chamber", action="append", choices=CHAMBERS)
+    sp.add_argument("--chamber", action="append", choices=CHAMBERS + STATUTE_KINDS,
+                    help="a Record chamber or a kind of statute (repeatable)")
     sp.add_argument("--source", action="append", metavar="NAME")
+    sp.add_argument("--private", action="store_true", help="include private laws (hidden by default)")
     sp.add_argument("--passages", type=int, default=1, metavar="N",
                     help="best passages to show per debate (default 1, at most 3)")
     sp.add_argument("--width", type=int, default=300, metavar="CHARS", help="excerpt length (default 300)")

@@ -632,3 +632,55 @@ def test_search_links_are_clickable_only_in_a_terminal(env, capsys, monkeypatch)
     out = capsys.readouterr().out
     # the citation opens the PDF (OSC 8), and the plain URL stays for terminals without it
     assert "\x1b]8;;https://" in out and "\x1b]8;;\x1b\\" in out and "PDF: https://" in out
+
+
+# ---- search: Record and Statutes in separate lists; private laws hidden ----------------------
+def _as_statutes(env, hidden=("senate",)):
+    src = env.deps.registry.get("FAKEB")
+    src.group = "Statutes at Large"
+    src.chambers = ("senate", "public-law")
+    src.hidden_chambers = hidden  # FAKEB's units are all "senate": hidden stands in for private laws
+    return src
+
+
+def test_search_shows_each_group_as_its_own_list(env, capsys):
+    _as_statutes(env, hidden=())
+    assert env("index", "--source", "FAKEA") == 0 and env("index", "--source", "FAKEB") == 0
+    capsys.readouterr()
+    assert env("search", "tariff", "-n", "2") == 0
+    out = capsys.readouterr().out
+    assert "Congressional Record:" in out and "Statutes at Large:" in out
+    rec, stat = out.split("Statutes at Large:")
+    assert "FAKEA" in rec or "\n1. " in rec
+    assert "\n1. " in stat and "\n3. " not in stat
+
+
+def test_search_one_source_shows_one_list(env, capsys):
+    _as_statutes(env, hidden=())
+    assert env("index", "--source", "FAKEA") == 0 and env("index", "--source", "FAKEB") == 0
+    capsys.readouterr()
+    assert env("search", "tariff", "--source", "FAKEB") == 0
+    out = capsys.readouterr().out
+    assert "Statutes at Large" not in out and "Congressional Record" not in out and "\n1. " in out
+
+
+def test_search_hides_private_laws_unless_asked(env, capsys):
+    _as_statutes(env)
+    assert env("index", "--source", "FAKEA") == 0 and env("index", "--source", "FAKEB") == 0
+    capsys.readouterr()
+    assert env("search", "tariff", "--source", "FAKEB") == 0
+    assert "No debates found" in capsys.readouterr().out
+    assert env("search", "tariff", "--source", "FAKEB", "--private") == 0
+    assert "\n1. " in capsys.readouterr().out
+
+
+def test_search_chamber_applies_to_its_own_group(env, capsys):
+    _as_statutes(env, hidden=())
+    assert env("index", "--source", "FAKEA") == 0 and env("index", "--source", "FAKEB") == 0
+    capsys.readouterr()
+    # a statute kind leaves the Record out; a Record chamber leaves the Statutes out
+    assert env("search", "tariff", "--chamber", "public-law") == 0
+    assert "No debates found" in capsys.readouterr().out
+    assert env("search", "tariff", "--chamber", "house") == 0
+    assert "No debates found" in capsys.readouterr().out
+    assert env("search", "tariff", "--chamber", "private-law") == 0  # a known kind, accepted

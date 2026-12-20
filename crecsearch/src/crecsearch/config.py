@@ -38,6 +38,10 @@ DEFAULTS: dict[str, str] = {
     "prepare_processes": "0",  # processes preparing saved units for embedding ahead of the GPU; 0: on the embed thread
     "cpu_cores": "0",
     "keep_raw": "1",
+    # Statutes at Large (sources/statutes.py)
+    "statute_group_words": "20000",  # a statute longer than this is ranked by its titles, divisions...; 0: never
+    "statute_footnotes": "0",  # 1: index the editors' footnotes (case notes in volumes 1-17)
+    "statute_skip_parts": "usCode,parallelReferenceAndRepealed,tablesOfLawsAffected",  # volume parts not indexed
 }
 # every source over its own years (the constants the sources are registered with)
 DEFAULT_SOURCES_ENABLED: dict[str, list] = {
@@ -45,6 +49,7 @@ DEFAULT_SOURCES_ENABLED: dict[str, list] = {
     "CRECB-digital": [DIGITAL_BOUND_FROM, None],
     "CREC": [DAILY_FROM, None],
 }
+# "statutes" is opt-in: crecsearch sources add statutes
 REBUILD_SETTINGS = {"sections", "keep_daily_where_bound", "passage_words", "passage_min_words",
                     "passage_max_words", "overlap_paragraphs", "model", "model_revision", "dims"}
 SECTION_NAMES = ("house", "senate", "extensions", "digest")
@@ -59,6 +64,7 @@ _RANGES = {
     "download_error_threshold": (0, 1000), "download_hold_checks": (1, 1000),
     "pdf_processes": (0, 16),
     "prepare_processes": (0, 32),
+    "statute_group_words": (0, 10000000), "statute_footnotes": (0, 1),
 }
 _EMBED_DTYPES = ("auto", "float32", "float16")
 _DIMS = (128, 256, 512, 768)
@@ -125,6 +131,11 @@ class Config:
             if text not in _EMBED_DTYPES:
                 raise ValueError(f"embed_dtype must be one of {', '.join(_EMBED_DTYPES)}")
             return text
+        if name == "statute_skip_parts":
+            parts = [p.strip() for p in str(value).split(",") if p.strip()]
+            if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", p) for p in parts):
+                raise ValueError("statute_skip_parts must be a comma list of part names (e.g. usCode)")
+            return ",".join(parts)
         if name == "sections":
             parts = [p.strip() for p in str(value).split(",")]
             if not parts or any(p not in SECTION_NAMES for p in parts):
