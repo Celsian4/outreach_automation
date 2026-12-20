@@ -91,11 +91,13 @@ _HEAD_YEAR = re.compile(r"^\W*(1[78]\d\d)\W*$")
 _MONTH_YEAR = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,?\s+(1[78]\d\d)\b")
 _DATED = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},\s+(1[78]\d\d)\b")
 TOP_LINES = 4
-_APPENDIX = re.compile(r"\bAPP[EF]ND[I1l]X\b", re.IGNORECASE)
+_APPENDIX = re.compile(r"\bAPP[EF]ND[I1l]X\s+T[O0]\b")  # the running title, never "the Appendix" in text
 _GLOBE = re.compile(r"\bGLOBE\b", re.IGNORECASE)
 _FULL_DATE = re.compile(r"\d{4}-\d\d-\d\d")
-_HEAD_SENATE = re.compile(r"\bSenate\b|\bSENATE\b")
-_HEAD_HOUSE = re.compile(r"\bH[o0]\.?\s*[o0][fr]\.?\s*Reps?\b|\bHouse\s+of\s+Rep", re.IGNORECASE)
+_HEAD_SENATE = re.compile(r"(?:^|[.\]\)—-]\s*)S[Ee][Nn][Aa][Tt][Ee]\.?\s*$", re.IGNORECASE)
+_HOUSE_CUE = re.compile(r"\bMr\.\s*(?:Speaker|Chairman)\b", re.IGNORECASE)
+_SENATE_CUE = re.compile(r"\bMr\.\s*President\b", re.IGNORECASE)
+_HEAD_HOUSE = re.compile(r"\bH[o0]?\.?\s*[o0][fr]\.?\s*Reps?\b|\bHouse\s+of\s+Rep", re.IGNORECASE)
 _BOTH = re.compile(r"\bSenate\s+and\s+(?:H\.|House)", re.IGNORECASE)
 
 
@@ -300,14 +302,21 @@ def chamber_mark(line: str) -> str | None:
 
 
 def head_chamber(head: list[str]) -> str | None:
-    text = " ".join(head)
-    if _BOTH.search(text):
-        return None
-    if _HEAD_HOUSE.search(text):
-        return "house"
-    if _HEAD_SENATE.search(text):
-        return "senate"
-    return None
+    """The chamber a running head names: `Ho. of Reps.` / `H. of Reps.` anywhere in a short
+    line, `Senate.` ending one (`Kansas—Mr. Clay. Senate.`); never "the Senate" in running
+    text, and nothing for `Senate and H. of Reps.`"""
+    found = None
+    for line in head:
+        flat = line.strip()
+        if len(flat.split()) > 12:
+            continue
+        if _BOTH.search(flat):
+            return None
+        if _HEAD_HOUSE.search(flat):
+            return "house"
+        if _HEAD_SENATE.search(flat) and len(flat.split()) <= 8:
+            found = found or "senate"
+    return found
 
 
 # ---- source ----------------------------------------------------------------------------------
@@ -554,11 +563,11 @@ class GlobeSource:
             first = by_leaf.get(group[0].page or "")
             if first is None:
                 continue
-            ch = (chamber_mark(" ".join(group[0].text.split())) or first["own_chamber"] or chamber
-                  or first["chamber"])
-            for para in group:
-                chamber = chamber_mark(" ".join(para.text.split())) or chamber
-            chamber = chamber or ch
+            ch = (chamber_mark(" ".join(group[0].text.split())) or first["own_chamber"]
+                  or address_chamber(group) or chamber or first["chamber"])
+            # carried on: the last chamber line in the debate, else the debate's own chamber
+            marks = [m for para in group for m in [chamber_mark(" ".join(para.text.split()))] if m]
+            chamber = (marks[-1] if marks else None) or ch or chamber
             ch = ch or "unknown"
             if ch in ("senate", "house") and ch not in sections:
                 continue
@@ -583,6 +592,19 @@ class GlobeSource:
             if passages:
                 out.append((debate, passages))
         return out
+
+
+def address_chamber(paras) -> str | None:
+    """The chamber a debate's forms of address show: `Mr. Speaker` / `Mr. Chairman` (the House,
+    and its Committee of the Whole), `Mr. President` (the Senate); one side only, or three
+    times the other's."""
+    text = " ".join(p.text for p in paras)
+    house, senate = len(_HOUSE_CUE.findall(text)), len(_SENATE_CUE.findall(text))
+    if house and (not senate or (house >= 2 and house >= 3 * senate)):
+        return "house"
+    if senate and (not house or (senate >= 2 and senate >= 3 * house)):
+        return "senate"
+    return None
 
 
 def _by_own_chamber(debates, by_leaf):

@@ -474,3 +474,41 @@ def test_a_session_named_in_the_issue_beats_misread_days():
                            tops=tops, year="1835", day="1835-03-07"))
     assert cites and all(c.startswith("Cong. Globe, 23d Cong., 2d Sess.") and c.endswith("(1835)")
                          for c in cites)
+
+
+# ---- third sample check (2026-12-20): App. only from the running title; House cues ------------
+def test_appendix_only_from_the_running_title():
+    assert head_appendix(["22 APPENDIX TO THE"])
+    assert head_appendix(["APPENDIX TO THE CONGRESSIONAL GLOBB."])
+    assert not head_appendix(["printers that the appendix was not considered"])
+    assert not head_appendix(["[His speech will be found in the Appendix.]"])
+    assert not head_appendix(["For Congressional Globe and Appendix. $1,247,449"])
+
+
+def test_appendix_head_chamber_lines():
+    assert head_chamber(["APPENDIX TO THE CONGRESSIONAL GLOBE.",
+                         "that the bill which passed in the Senate last session was"]) is None
+    assert head_chamber(["Kansas—Mr. Clay. Senate."]) == "senate"
+    assert head_chamber(["Maine Boundary Question—Mr. Evans", "H. of Reps."]) == "house"
+    assert head_chamber(["Senate and H. of Reps."]) is None
+
+
+def test_a_debate_with_house_forms_of_address_is_the_house():
+    heads, tops = [], []
+    for k in range(4):
+        n = 1298 + k
+        heads.append([f"{n}", "THE CONGRESSIONAL GLOBE.", "February 26,"] if k % 2 == 0
+                     else ["THE CONGRESSIONAL GLOBE.", f"{n}"])
+        tops.append(["IN SENATE."] if k == 0 else [])
+    raw = _raw("sim_globe_1863-02-27_70", heads, tops=tops, year="1863", day="1863-02-27")
+    texts = raw.html.decode().split("\f")
+    texts[2] = "\n".join(["INTERNAL REVENUE BILL.", ""] +
+                         ["Mr. MORRILL. Mr. Chairman, I agree that persons who own vehicles ought to pay.", ""] * 6 +
+                         [FILLER] * 20)
+    texts[3] = "\n".join(["Mr. STEVENS. Mr. Chairman, the gentleman is right about that.", ""] + [FILLER] * 30)
+    raw = RawUnit(raw.ref, raw.summary, "\f".join(texts).encode())
+    src = GlobeSource()
+    unit = src.parse(raw)
+    debates = src.split(unit, raw, _cfg())
+    assert debates[0][0].chamber == "senate"
+    assert [d.chamber for d, _ in debates if d.heading == "INTERNAL REVENUE BILL."] == ["house"]
