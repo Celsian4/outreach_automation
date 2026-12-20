@@ -84,7 +84,10 @@ def _httpx_transport(url: str, params: dict, headers: dict | None = None, *,
         want = int(headers["Range"].rsplit("-", 1)[1]) + 1
     try:
         # redirects are followed by GovInfo itself, so the key never follows one off KEY_HOST
-        with httpx.stream("GET", url, params=params, headers=headers, timeout=60.0,
+        # params are merged into the URL's own query: httpx would replace that query with them,
+        # even with an empty dict (an archive.org listing URL carries its query itself)
+        target = httpx.URL(url).copy_merge_params(params) if params else httpx.URL(url)
+        with httpx.stream("GET", target, headers=headers, timeout=60.0,
                           follow_redirects=False, verify=tls_verify()) as r:
             chunks, got = [], 0
             for chunk in r.iter_bytes():

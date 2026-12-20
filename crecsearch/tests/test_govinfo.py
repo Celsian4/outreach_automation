@@ -393,3 +393,35 @@ def test_tls_verify_uses_the_system_trust_store_when_available(monkeypatch):
     monkeypatch.setattr(govinfo, "_VERIFY", None)
     monkeypatch.setitem(sys.modules, "truststore", None)  # import fails
     assert govinfo.tls_verify() is True
+
+
+def test_httpx_transport_keeps_a_query_already_in_the_url(monkeypatch):
+    # httpx replaces a URL's own query with `params`, even an empty dict (archive.org listings)
+    import httpx
+
+    from crecsearch import govinfo
+    sent = []
+
+    class Streamed:
+        status_code = 200
+        headers = {}
+
+        def iter_bytes(self):
+            yield b"{}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def stream(method, url, **kw):
+        sent.append(str(httpx.Request(method, url, params=kw.get("params")).url))
+        return Streamed()
+    monkeypatch.setattr(httpx, "stream", stream)
+    govinfo._httpx_transport("https://archive.org/advancedsearch.php?q=collection%3Ax&output=json", {}, {})
+    govinfo._httpx_transport("https://api.govinfo.gov/collections/CREC?a=1", {"offsetMark": "*"}, {})
+    govinfo._httpx_transport("https://api.govinfo.gov/packages", {"pageSize": "100"}, {})
+    assert sent[0] == "https://archive.org/advancedsearch.php?q=collection%3Ax&output=json"
+    assert "a=1" in sent[1] and "offsetMark=%2A" in sent[1]
+    assert sent[2] == "https://api.govinfo.gov/packages?pageSize=100"
