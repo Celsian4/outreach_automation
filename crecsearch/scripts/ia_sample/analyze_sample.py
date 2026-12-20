@@ -84,76 +84,98 @@ def gutters(words, width, height):
             i += 1
     return out
 
+def _pct(vals, q):
+    vals = sorted(vals)
+    return vals[min(len(vals) - 1, max(0, int(len(vals) * q)))]
+
+def find_margins(lines, left, right):
+    """Pick 1, 2 or 3 equal columns by how many line starts fall near each expected left margin."""
+    W = right - left
+    starts = [l["x0"] for l in lines if l["n"] >= 3]
+    if len(starts) < 10:
+        return [left]
+    best, best_cov = [left], -1.0
+    for k in (1, 2, 3):
+        margins = []
+        for i in range(k):
+            exp = left + i * W / k
+            near = [x for x in starts if exp - 0.04 * W <= x <= exp + 0.08 * W]
+            margins.append(_pct(near, 0.2) if near else exp)
+        cov = sum(1 for x in starts if any(m - 0.02 * W <= x <= m + 0.06 * W for m in margins)) / len(starts)
+        # each extra column must have real support and add coverage
+        support = min(sum(1 for x in starts if m - 0.02 * W <= x <= m + 0.06 * W) for m in margins) / len(starts)
+        if support >= 0.12 / k and cov > best_cov + 0.10:
+            best, best_cov = margins, cov
+    return best
+
 def rebuild(page):
-    """Order Tesseract's own lines by column: cluster line centres, drop edge slivers of the facing page,
-    treat lines much wider than a column as full-width rows that split the page into bands."""
-    lines = []
+    """Rebuild reading order from word boxes: find column margins from where lines start, split lines that
+    Tesseract ran across a gutter, keep true full-width lines (headings) whole, drop facing-page slivers."""
+    raw = []
     for ln in page["lines"]:
-        ws = ln["words"]
-        if not ws:
-            continue
-        x0 = min(w[0] for w in ws); x1 = max(w[2] for w in ws)
-        y0 = min(w[1] for w in ws); y1 = max(w[3] for w in ws)
-        lines.append({"x0": x0, "x1": x1, "y": (y0 + y1) / 2, "y0": y0, "n": len(ws),
-                      "text": " ".join(w[4] for w in sorted(ws, key=lambda w: w[0]))})
-    if not lines:
-        return "", 0, 0, 0, []
-    widths = sorted(l["x1"] - l["x0"] for l in lines if l["n"] >= 4) or [1]
-    colw = widths[int(len(widths) * 0.75)]  # typical full column line width
-    solid = [l for l in lines if l["n"] >= 4] or lines
-    left = sorted(l["x0"] for l in solid)[int(len(solid) * 0.03)]
-    right = sorted(l["x1"] for l in solid)[int(len(solid) * 0.97) - 1 if len(solid) > 1 else 0]
-    outside = [l for l in lines if l["x1"] < left + 0.05 * colw or l["x0"] > right - 0.05 * colw]
-    sliver_words = sum(l["n"] for l in outside)
-    lines = [l for l in lines if l not in outside]
-    if not lines:
-        return "", 0, 0, 100.0, []
-    full = [l for l in lines if l["x1"] - l["x0"] > 1.4 * colw]
-    body = [l for l in lines if l["x1"] - l["x0"] <= 1.4 * colw]
-    # cluster by left edge: a new column starts where sorted left edges jump by > 0.5 column width
-    body.sort(key=lambda l: l["x0"])
-    clusters, cur = [], []
-    for l in body:
-        if cur and l["x0"] - cur[-1]["x0"] > 0.5 * colw:
-            clusters.append(cur); cur = []
-        cur.append(l)
-    if cur:
-        clusters.append(cur)
-    total = sum(l["n"] for l in lines)
-    keep, dropped = [], sliver_words
-    for i, c in enumerate(clusters):
-        words = sum(l["n"] for l in c)
-        edge = i == 0 or i == len(clusters) - 1
-        if edge and words < 0.08 * total and len(clusters) > 1:
-            dropped += words  # sliver of the facing page or margin noise
-            continue
-        if words < 0.02 * total:
-            # stray fragments: merge into nearest kept column rather than make a column
-            pass
-        keep.append(c)
-    # merge tiny clusters into neighbour by x
-    main = [c for c in keep if sum(l["n"] for l in c) >= 0.02 * total] or keep
-    for c in keep:
-        if c in main:
-            continue
-        cx = sum(l["x0"] for l in c) / len(c)
-        tgt = min(main, key=lambda m: abs(sum(l["x0"] for l in m) / len(m) - cx))
-        tgt.extend(c)
-    main.sort(key=lambda c: sum(l["x0"] for l in c) / len(c))
-    fy = sorted(l["y"] for l in full)
+        ws = sorted(ln["words"], key=lambda w: w[0])
+        if ws:
+            raw.append(ws)
+    if not raw:
+        return "", 0, 0, 0.0, []
+    total = sum(len(ws) for ws in raw)
+    info = [{"x0": ws[0][0], "x1": max(w[2] for w in ws), "n": len(ws)} for ws in raw]
+    solid = [i for i in info if i["n"] >= 4] or info
+    left = _pct([i["x0"] for i in solid], 0.03)
+    right = _pct([i["x1"] for i in solid], 0.97)
+    W = max(right - left, 1)
+    # drop words wholly outside the text block (facing-page slivers, margin noise)
+    kept, dropped = [], 0
+    for ws in raw:
+        inside = [w for w in ws if w[2] > left - 0.01 * W and w[0] < right + 0.01 * W]
+        dropped += len(ws) - len(inside)
+        if inside:
+            kept.append(inside)
+    info = [{"x0": ws[0][0], "x1": max(w[2] for w in ws), "n": len(ws)} for ws in kept]
+    margins = find_margins(info, left, right)
+    k = len(margins)
+    bounds = margins[1:]  # x where column i+1 begins
+    ytop = min(w[1] for ws in kept for w in ws); ybot = max(w[3] for ws in kept for w in ws)
+    H = max(ybot - ytop, 1)
+    pieces, fulls, head = [], 0, []
+    for ws in kept:
+        y = sum((w[1] + w[3]) / 2 for w in ws) / len(ws)
+        text = " ".join(w[4] for w in ws)
+        if y < ytop + 0.02 * H:  # running head: page number, date, title
+            head += [w[4] for w in ws]
+            pieces.append((-1, -1, y, text)); continue
+        # split at each column boundary the line crosses, if there is a gutter-sized gap there
+        groups, cur = [], [ws[0]]
+        for a, b in zip(ws, ws[1:]):
+            crossing = any(a[2] < m + 0.01 * W and b[0] > m - 0.015 * W and a[0] < m - 0.02 * W for m in bounds)
+            if crossing and b[0] - a[2] > 0.012 * W:
+                groups.append(cur); cur = []
+            cur.append(b)
+        groups.append(cur)
+        for g in groups:
+            gx0 = g[0][0]; gx1 = max(w[2] for w in g)
+            spans = sum(1 for m in bounds if gx0 < m - 0.03 * W and gx1 > m + 0.03 * W)
+            gt = " ".join(w[4] for w in g)
+            if spans:
+                fulls += 1
+                pieces.append(("F", None, y, gt))
+            else:
+                col = sum(1 for m in bounds if gx0 >= m - 0.03 * W)
+                pieces.append(("C", col, y, gt))
+    fy = sorted(p[2] for p in pieces if p[0] == "F")
     def band(y):
         return sum(1 for f in fy if f < y)
-    pieces = []
-    for ci, c in enumerate(main):
-        for l in c:
-            pieces.append((band(l["y"]), ci, l["y"], l["text"]))
-    for l in full:
-        pieces.append((band(l["y"]) + 1, -1, l["y"], l["text"]))
-    pieces.sort()
-    # header numbers: digit tokens in the top 7% of the text area
-    ytop = min(l["y0"] for l in lines); ybot = max(l["y"] for l in lines)
-    head = [t for l in lines if l["y"] < ytop + 0.07 * (ybot - ytop) for t in l["text"].split() if re.fullmatch(r"\d{1,4}", t.strip(".,"))]
-    return "\n".join(p[3] for p in pieces), len(main), len(full), round(100 * dropped / max(total, 1), 1), head
+    order = []
+    for kind, col, y, t in pieces:
+        if kind == -1:
+            order.append(((-1, 0, y), t))
+        elif kind == "F":
+            order.append(((band(y) + 1, -1, y), t))
+        else:
+            order.append(((band(y), col, y), t))
+    order.sort(key=lambda o: o[0])
+    head = [t for t in head if re.fullmatch(r"\d{1,4}", t.strip(".,"))]
+    return "\n".join(t for _, t in order), k, fulls, round(100 * dropped / max(total, 1), 1), head
 
 WORD = re.compile(r"[A-Za-z]+")
 def wordish(text, vocab):
