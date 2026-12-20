@@ -20,6 +20,7 @@ class Env:
         self.commands: list[list[str]] = []
         self.execs: list[tuple[list[str], dict]] = []
         self.answers: list[str] = []
+        self.lines: list = []  # what a search session reads, one per prompt; then end of input
         self.embedders = 0
         self.captured: list[list[str]] = []
         self.free_kb = 100 * 1024 * 1024  # the server's free space (df), 100 GiB
@@ -29,12 +30,21 @@ class Env:
             env=env, registry=corpus.registry(), platform=platform, today=lambda: TODAY,
             run=self._run, make_client=lambda k, share: corpus.client(self.transport),
             make_embedder=self._embedder, execv=lambda argv, env: self.execs.append((argv, env)),
-            ask=self._ask, capture=self._capture)
+            ask=self._ask, capture=self._capture, read_line=self._read_line)
         self.prompts: list[str] = []
 
     def _ask(self, prompt):
         self.prompts.append(prompt)
         return self.answers.pop(0) if self.answers else ""
+
+    def _read_line(self, prompt):
+        self.prompts.append(prompt)
+        if not self.lines:
+            raise EOFError
+        line = self.lines.pop(0)
+        if isinstance(line, BaseException):
+            raise line
+        return line() if callable(line) else line
 
     def _run(self, argv):
         self.commands.append(list(argv))
