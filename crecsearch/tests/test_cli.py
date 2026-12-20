@@ -694,3 +694,98 @@ def test_key_free_sources_index_without_an_api_key(tmp_path, capsys, monkeypatch
     assert "GOVINFO_API_KEY" not in capsys.readouterr().err
     # a source that needs the key still asks for it
     assert e("index", "--source", "FAKEB") == 1
+
+
+# ---- search session: the model loaded once, many queries ---------------------------------------
+def _indexed(env, capsys, *sources):
+    for s in sources or ("FAKEA",):
+        assert env("index", "--source", s) == 0
+    capsys.readouterr()
+    env.embedders = 0
+
+
+def test_search_without_a_query_loads_the_model_once_for_many_queries(env, capsys):
+    _indexed(env, capsys)
+    env.lines = ["tariff on wheat -n 2", "", "tariff"]
+    assert env("search") == 0
+    out = capsys.readouterr().out
+    assert env.embedders == 1
+    assert "debates for 'tariff on wheat'" in out and "debates for 'tariff'" in out
+    assert "Model loaded" in out and "quit" in out  # how to leave, said once at the start
+    assert env.prompts.count("search> ") == 4  # three lines, then end of input (Ctrl-D)
+
+
+def test_search_session_line_options_apply_to_that_query_only(env, capsys):
+    _indexed(env, capsys)
+    env.lines = ["tariff --from 1800 --to 1801", "tariff -n 1"]
+    assert env("search") == 0
+    out = capsys.readouterr().out
+    first, second = out.split("No debates found for 'tariff'")
+    assert "Model loaded" in first and "1 debates for 'tariff'" in second
+
+
+def test_search_session_start_options_are_the_defaults(env, capsys):
+    _indexed(env, capsys)
+    env.lines = ["tariff", "tariff --from 1900 --to 2100"]
+    assert env("search", "--from", "1800", "--to", "1801") == 0
+    out = capsys.readouterr().out
+    # the session's --from/--to hold for every line, unless a line gives its own
+    assert out.count("No debates found for 'tariff'") == 1
+    assert "debates for 'tariff' (" in out.replace("No debates found for 'tariff' (", "")
+
+
+def test_search_session_bad_line_is_reported_and_the_session_goes_on(env, capsys):
+    _indexed(env, capsys)
+    env.lines = ["tariff --chamber nowhere", "--from 1900", "tariff -n 1"]
+    assert env("search") == 0
+    out, err = capsys.readouterr()
+    assert "invalid choice" in err and "Type what to search for" in err
+    assert "1 debates for 'tariff'" in out
+
+
+def test_search_session_quit_and_help(env, capsys):
+    _indexed(env, capsys)
+    env.lines = ["help", "quit", "tariff"]
+    assert env("search") == 0
+    out = capsys.readouterr().out
+    assert "--from YEAR" in out and "debates for" not in out
+
+
+def test_search_session_ctrl_c_stops_a_query_or_ends_at_the_prompt(env, capsys, monkeypatch):
+    _indexed(env, capsys)
+    real = cli._print_search
+    calls = []
+
+    def interrupted_once(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return real(*a, **k)
+
+    monkeypatch.setattr(cli, "_print_search", interrupted_once)
+    env.lines = ["tariff", "tariff -n 1", KeyboardInterrupt(), "tariff"]
+    assert env("search") == 0
+    out, err = capsys.readouterr()
+    assert "Stopped that search." in err and out.count("1 debates for 'tariff'") == 1
+    assert len(calls) == 2  # Ctrl-C at the prompt ended the session
+
+
+def test_search_session_sees_sources_indexed_while_it_runs(env, capsys):
+    _as_statutes(env, hidden=())
+    _indexed(env, capsys)
+
+    def index_fakeb():
+        assert env("index", "--source", "FAKEB") == 0
+        return "tariff -n 2"
+
+    env.lines = ["tariff -n 2", index_fakeb]
+    assert env("search") == 0
+    out = capsys.readouterr().out
+    before, after = out.split("Done.", 1)  # the index run between the two searches
+    assert "debates for 'tariff'" in before and "Statutes at Large:" not in before
+    assert "Statutes at Large:" in after
+
+
+def test_search_session_without_an_index_does_not_load_the_model(env, capsys):
+    assert env("search") == 1
+    assert "No index" in capsys.readouterr().err and env.embedders == 0

@@ -117,6 +117,28 @@ With the Statutes at Large in the index, a search prints two lists, "Congression
 shows one). Private laws are left out unless you add `--private`. `--chamber` also takes the
 statute kinds `public-law`, `private-law`, `resolution`, `proclamation`, `treaty`, `other`.
 
+### Many searches with the model kept loaded
+
+`crecsearch search` with no query loads the model once and then waits at a `search>` prompt:
+each line you type is one search, answered without loading the model again.
+
+```
+crecsearch search --from 1890 --to 1940
+search> the tariff on imported wool
+search> "interstate commerce" railroad rates -n 25
+search> child labor --chamber senate --from 1916
+search> quit
+```
+
+A line takes the same options as `crecsearch search`. Options on a line apply to that search
+only; options given when you start the session (`--from 1890 --to 1940` above) hold for every
+line that doesn't give its own. The up and down arrows step through earlier searches. `help`
+lists the options, Ctrl-C stops a search that is taking too long, and `quit` or Ctrl-D ends the
+session. Each search reads the index afresh, so units a running build adds show up as you go.
+
+To run a list of searches in one go, put one per line in a file and feed it in:
+`crecsearch search < queries.txt > results.txt`.
+
 ## 4. Sources
 
 * `crecsearch sources` lists the sources and the years each covers.

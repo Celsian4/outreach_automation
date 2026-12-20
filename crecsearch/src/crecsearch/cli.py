@@ -85,6 +85,25 @@ def _make_embedder(cfg: Config):
                     clear_every=cfg.int("embed_clear_every"), tokens=cfg.int("embed_tokens"))
 
 
+_line_editing = False
+
+
+def _read_line(prompt: str) -> str:
+    """One line typed at a search session's prompt. In a terminal, readline gives the arrow keys
+    (edit the line, step back through earlier searches). Read from a file or a pipe, there is no
+    prompt, so the output holds only the results."""
+    global _line_editing
+    if not sys.stdin.isatty():
+        return input()
+    if not _line_editing:
+        try:
+            import readline  # noqa: F401  (input() uses it once imported)
+        except ImportError:
+            pass
+        _line_editing = True
+    return input(prompt)
+
+
 def _execv(argv: list[str], env: dict) -> None:
     os.execvpe(argv[0], argv, env)
 
@@ -101,6 +120,7 @@ class Deps:
     execv: Callable = _execv
     ask: Callable[[str], str] = input
     capture: Callable[[Sequence[str]], tuple[int, str]] = _capture
+    read_line: Callable[[str], str] = _read_line
 
 
 def _err(message: str) -> None:
@@ -613,18 +633,31 @@ def _search_groups(args, registry: Registry, indexed) -> list[tuple[str, frozens
     return out
 
 
+SESSION_PROMPT = "search> "
+SESSION_QUIT = ("quit", "exit", "q")
+SESSION_HELP = ("help", "?", "-h", "--help")
+
+
 def cmd_search(args, deps: Deps, argv) -> int:
     """Search the index from Terminal, read-only (a run may be going): ranked debates, each with
     its date, chamber, heading, citation and best passages; the Record and the Statutes in
-    separate lists."""
-    from crecsearch.search import Filters, SearchSettings, search
-
+    separate lists. With no query, a session: the model is loaded once and each line typed is
+    a search (with its own options, on top of the ones the session started with)."""
     home = _home(args, deps)
     if not _has_index(home):
         raise CliError(f"No index in {home}.", 1)
+    if not args.query:
+        return _search_session(args, deps, home)
+    embedder = deps.make_embedder(_config(home))
+    _print_search(args, deps, home, embedder)
+    return 0
+
+
+def _print_search(args, deps: Deps, home: Path, embedder) -> None:
+    from crecsearch.search import Filters, SearchSettings, search
+
     query = " ".join(args.query)
     settings = SearchSettings(results=args.results, meaning_pct=args.meaning)
-    embedder = deps.make_embedder(_config(home))
     links = _links()
     with Index(home, readonly=True) as ix:
         groups = _search_groups(args, deps.registry, ix.coverage())
@@ -635,7 +668,7 @@ def cmd_search(args, deps: Deps, argv) -> int:
     if not shown:
         ms = sum(f.elapsed_ms for _, f in found)
         print(f"No debates found for {query!r} ({ms} ms).")
-        return 0
+        return
     for title, f in shown:
         if len(found) > 1:
             print(f"{title}:")
@@ -649,7 +682,68 @@ def cmd_search(args, deps: Deps, argv) -> int:
             if hit.passages and hit.passages[0].passage.pdf_url:
                 print(f"     PDF: {hit.passages[0].passage.pdf_url}")
             print()
-    return 0
+
+
+def _session_parser() -> argparse.ArgumentParser:
+    """What one line of a search session may hold: the query and any `search` options. Options
+    left out are not set here (SUPPRESS), so the session's own values stand for them."""
+    p = _Parser(prog="search>", usage="WHAT TO SEARCH FOR [options]", add_help=False,
+                description="Each line is one search. Options on a line apply to that search only; "
+                            "the rest come from how the session was started. "
+                            "quit (or Ctrl-D) ends the session; Ctrl-C stops a search that is running.")
+    p.add_argument("query", nargs="*", help="what you are looking for, in plain English")
+    _add_search_options(p)
+    for action in p._actions:
+        action.default = argparse.SUPPRESS
+    return p
+
+
+def _session_words(line: str) -> list[str]:
+    """A line split like a shell would (so "a phrase" stays together); a lone apostrophe, as in
+    Lincoln's, just splits on spaces."""
+    try:
+        return shlex.split(line)
+    except ValueError:
+        return line.split()
+
+
+def _search_session(args, deps: Deps, home: Path) -> int:
+    parser = _session_parser()
+    print("Loading the search model ...", flush=True)
+    embedder = deps.make_embedder(_config(home))
+    print("Model loaded. Type what to search for, with any search options, for example:\n"
+          "  tariff on wheat --from 1890 --to 1910 -n 5\n"
+          "help lists the options; quit or Ctrl-D ends the session.\n", flush=True)
+    while True:
+        try:
+            line = deps.read_line(SESSION_PROMPT)
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        line = line.strip()
+        if not line:
+            continue
+        if line.lower() in SESSION_QUIT:
+            return 0
+        if line.lower() in SESSION_HELP:
+            print(parser.format_help())
+            continue
+        try:
+            given = parser.parse_args(_session_words(line))
+        except CliError as exc:
+            _err(str(exc))
+            continue
+        one = argparse.Namespace(**{**vars(args), **vars(given)})
+        if not one.query:
+            _err("Type what to search for, then any options (help lists them).")
+            continue
+        try:
+            _print_search(one, deps, home, embedder)
+        except KeyboardInterrupt:
+            _err("Stopped that search.")
+        except (IndexMissing, OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as exc:
+            _err(f"Error: {exc}")
+        sys.stdout.flush()
 
 
 def cmd_status(args, deps: Deps, argv) -> int:
@@ -949,6 +1043,22 @@ class _Parser(argparse.ArgumentParser):
         raise CliError(message, 2)
 
 
+def _add_search_options(sp: argparse.ArgumentParser) -> None:
+    """The options of `search`, shared with each line of a search session."""
+    sp.add_argument("-n", "--results", type=int, default=10, metavar="N", help="debates to show (default 10)")
+    sp.add_argument("--from", dest="from_year", type=int, metavar="YEAR")
+    sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
+    sp.add_argument("--chamber", action="append", choices=CHAMBERS + STATUTE_KINDS,
+                    help="a Record chamber or a kind of statute (repeatable)")
+    sp.add_argument("--source", action="append", metavar="NAME")
+    sp.add_argument("--private", action="store_true", help="include private laws (hidden by default)")
+    sp.add_argument("--passages", type=int, default=1, metavar="N",
+                    help="best passages to show per debate (default 1, at most 3)")
+    sp.add_argument("--width", type=int, default=300, metavar="CHARS", help="excerpt length (default 300)")
+    sp.add_argument("--meaning", type=int, default=70, metavar="PCT",
+                    help="weight of meaning against keywords, 0-100 (default 70)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(prog="crecsearch", description="Build and maintain the Congressional Record index.")
     sub = p.add_subparsers(dest="command", parser_class=_Parser)
@@ -973,20 +1083,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--retry-failed", action="store_true",
                     help="first give failed units fresh attempts: parsed again from their kept raw "
                          "files, downloaded again only when those are gone")
-    sp = command("search", cmd_search, "search the index from Terminal")
-    sp.add_argument("query", nargs="+", help="what you are looking for, in plain English")
-    sp.add_argument("-n", "--results", type=int, default=10, metavar="N", help="debates to show (default 10)")
-    sp.add_argument("--from", dest="from_year", type=int, metavar="YEAR")
-    sp.add_argument("--to", dest="to_year", type=int, metavar="YEAR")
-    sp.add_argument("--chamber", action="append", choices=CHAMBERS + STATUTE_KINDS,
-                    help="a Record chamber or a kind of statute (repeatable)")
-    sp.add_argument("--source", action="append", metavar="NAME")
-    sp.add_argument("--private", action="store_true", help="include private laws (hidden by default)")
-    sp.add_argument("--passages", type=int, default=1, metavar="N",
-                    help="best passages to show per debate (default 1, at most 3)")
-    sp.add_argument("--width", type=int, default=300, metavar="CHARS", help="excerpt length (default 300)")
-    sp.add_argument("--meaning", type=int, default=70, metavar="PCT",
-                    help="weight of meaning against keywords, 0-100 (default 70)")
+    sp = command("search", cmd_search, "search the index from Terminal (no query: keep the model "
+                                       "loaded and search line after line)")
+    sp.add_argument("query", nargs="*",
+                    help="what you are looking for, in plain English; leave it out to start a "
+                         "session that keeps the model loaded for many searches")
+    _add_search_options(sp)
     command("pause", cmd_pause, "stop a running index after its current batch")
     command("status", cmd_status, "show progress")
     sp = command("sources", cmd_sources, "list, add or remove record sources")
