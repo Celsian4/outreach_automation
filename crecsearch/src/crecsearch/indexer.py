@@ -948,7 +948,7 @@ class _Run:
         except Exception as exc:  # likewise the unit's own
             self._embed_failed(item, exc, buffer, fails, systematic=False)
             return None
-        return _Prepared(item, unit, debates, [p.text for _, ps in debates for p in ps])
+        return _Prepared(item, unit, debates, [p.embed_text for _, ps in debates for p in ps])
 
     def _embed_failed(self, item: _Item, exc: BaseException, buffer: deque, fails: list, *,
                       systematic: bool = True) -> None:

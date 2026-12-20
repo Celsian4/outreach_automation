@@ -69,7 +69,7 @@ def prepare_unit(home: str, src, ref, settings: dict[str, str]) -> tuple:
         debates = src.split(unit, raw, _config(settings))
     except Exception as exc:  # the unit's own data
         return ("parse", f"{type(exc).__name__}: {exc}")
-    return ("ok", unit, debates, [p.text for _, ps in debates for p in ps])
+    return ("ok", unit, debates, [p.embed_text for _, ps in debates for p in ps])
 
 
 def settings_of(cfg: Config) -> dict[str, str]:

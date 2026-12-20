@@ -112,11 +112,22 @@ repeat for both), `--passages 3` (up to 3 passages per debate), `--width 600` (e
 length), `--meaning 40` (lean more on exact words; 100 is meaning only, 0 keywords only).
 In Terminal, Command-click a citation or a PDF link to open the page's PDF. The first search after opening Terminal loads the model and is slower.
 
+With the Statutes at Large in the index, a search prints two lists, "Congressional Record:" and
+"Statutes at Large:", each ranked on its own (`--source statutes` or `--source CRECB-scanned`
+shows one). Private laws are left out unless you add `--private`. `--chamber` also takes the
+statute kinds `public-law`, `private-law`, `resolution`, `proclamation`, `treaty`, `other`.
+
 ## 4. Sources
 
 * `crecsearch sources` lists the sources and the years each covers.
 * `crecsearch sources add NAME --from 1990 --to 2000` turns a source on for those years
   (leave `--to` off for "to today"). Then run `crecsearch index` to fetch them.
+* `statutes` is the Statutes at Large, 1789 on, from GovInfo's XML volumes (no key needed for
+  the text; about 116,000 statutes, 567,000 passages). It is off until you add it:
+  `crecsearch sources add statutes`. Its settings: `statute_group_words` (a statute longer than
+  this, default 20000 words, is ranked by its titles), `statute_footnotes` (1 indexes the editors'
+  footnotes of volumes 1-17), `statute_skip_parts` (volume parts left out, default the 1926 U.S.
+  Code and the tables).
 * `crecsearch sources remove NAME` deletes that source's passages from the index after asking
   you to confirm (`--yes` skips the question). `--from` and `--to` remove only some years.
 
