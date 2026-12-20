@@ -100,6 +100,14 @@ def rebuild(page):
         return "", 0, 0, 0, []
     widths = sorted(l["x1"] - l["x0"] for l in lines if l["n"] >= 4) or [1]
     colw = widths[int(len(widths) * 0.75)]  # typical full column line width
+    solid = [l for l in lines if l["n"] >= 4] or lines
+    left = sorted(l["x0"] for l in solid)[int(len(solid) * 0.03)]
+    right = sorted(l["x1"] for l in solid)[int(len(solid) * 0.97) - 1 if len(solid) > 1 else 0]
+    outside = [l for l in lines if l["x1"] < left + 0.05 * colw or l["x0"] > right - 0.05 * colw]
+    sliver_words = sum(l["n"] for l in outside)
+    lines = [l for l in lines if l not in outside]
+    if not lines:
+        return "", 0, 0, 100.0, []
     full = [l for l in lines if l["x1"] - l["x0"] > 1.4 * colw]
     body = [l for l in lines if l["x1"] - l["x0"] <= 1.4 * colw]
     # cluster by left edge: a new column starts where sorted left edges jump by > 0.5 column width
@@ -112,7 +120,7 @@ def rebuild(page):
     if cur:
         clusters.append(cur)
     total = sum(l["n"] for l in lines)
-    keep, dropped = [], 0
+    keep, dropped = [], sliver_words
     for i, c in enumerate(clusters):
         words = sum(l["n"] for l in c)
         edge = i == 0 or i == len(clusters) - 1
