@@ -350,9 +350,13 @@ class GlobeSource:
     needs_key = False
     chambers = ("senate", "house")
 
-    def __init__(self, name: str = NAME, collection: str = COLLECTION):
+    def __init__(self, name: str = NAME, collection: str = COLLECTION, *, imported: bool = False):
+        """`imported`: units come from scripts/import_ocr.py (pages OCR'd from Congress.gov's
+        session PDFs), never fetched; their summary names the session, the Appendix and the
+        PDF's address, from the file name."""
         self.name = name
         self.collection = collection
+        self.imported = imported
         self.years = (FIRST_YEAR, LAST_YEAR)
         self.edition = "bound"
         self._items: list[dict] | None = None
@@ -372,6 +376,8 @@ class GlobeSource:
             return self._items
 
     def list_units(self, client: "GovInfo", start: date, end: date) -> Iterator[UnitRef]:
+        if self.imported:
+            return
         found = []
         for item in self.items(client):
             d = _item_date(item)
@@ -385,6 +391,8 @@ class GlobeSource:
 
     # -- fetching --------------------------------------------------------------------------
     def fetch(self, client: "GovInfo", ref: UnitRef) -> RawUnit:
+        if self.imported:
+            raise ValueError(f"{self.name}: imported only (scripts/import_ocr.py), not fetched")
         ident = ref.package_id
         if not _ID.fullmatch(ident):
             raise ValueError(f"not an archive.org identifier: {ident!r}")
@@ -423,6 +431,9 @@ class GlobeSource:
         page's own), text; only leaves with a page and a session (the others are logged when
         `log_skipped`).
 
+        An imported session PDF's summary names its session and whether it is the Appendix
+        (from the file name): those decide for every page.
+
         Item names are no guide to dates (an "index" reel may hold an Appendix, a "1872" reel
         the session of Dec. 1871), so the session is read from the pages. A run of pages is
         numbered on without going back (a new session starts again at 1); title pages before
@@ -459,13 +470,20 @@ class GlobeSource:
         for run in _runs(numbers):
             numbered = [i for i in run if numbers[i] is not None]
             seen = sum(signs[i] for i in numbered)
-            is_app = (seen >= max(1, len(numbered) / 4)) if any_sign else self.appendix(raw.summary)
+            if isinstance(raw.summary.get("appendix"), bool):  # the file name says
+                is_app = raw.summary["appendix"]
+            else:
+                is_app = (seen >= max(1, len(numbered) / 4)) if any_sign else self.appendix(raw.summary)
             for i in run:
                 appendix[i] = is_app
 
         sessions: list[tuple[int, int] | None] = [None] * len(info)
         own: list[tuple[int, int] | None] = [None] * len(info)
-        for run in _runs(numbers):
+        named = raw.summary.get("session")  # the file name's, for imported session PDFs
+        named = tuple(named) if isinstance(named, (list, tuple)) and len(named) == 2 else None
+        if named and session_span(*named):
+            sessions = [named] * len(info)
+        for run in ([] if named and session_span(*named) else _runs(numbers)):
             years = {y for i in run for y in page_years[i]} or ({item_year} if item_year else set())
             for i in run:
                 own[i] = head_session(tops[i], set(page_years[i]) or years)
@@ -552,8 +570,8 @@ class GlobeSource:
         return Unit(source=self.name, unit_id=ident, package_id=ident, date=first["date"],
                     congress=congress, session=session, chamber=first["chamber"] or "unknown",
                     edition="bound", volume=int(vol.group()) if vol else 0,
-                    title=s["title"], pdf_url=f"{ARCHIVE}/details/{ident}",
-                    details_url=f"{ARCHIVE}/details/{ident}", scanned=True,
+                    title=s["title"], pdf_url=s.get("pdf_url") or f"{ARCHIVE}/details/{ident}",
+                    details_url=s.get("pdf_url") or f"{ARCHIVE}/details/{ident}", scanned=True,
                     pages=(str(pages[0]["page"]), str(pages[-1]["page"])),
                     volume_year=listed.year if listed and listed.year != first["date"].year else None)
 
@@ -607,7 +625,9 @@ class GlobeSource:
                     debate_id=debate.debate_id, ordinal=i, text=text, page_start=p0, page_end=p1,
                     citation=cite(start["date"], p0, p1, appendix=start["appendix"],
                                   session=start["session"]),
-                    pdf_url=f"{ARCHIVE}/details/{unit.unit_id}/page/n{start['leaf']}/mode/1up",
+                    pdf_url=(f"{raw.summary['pdf_url']}#page={start['leaf'] + 1}"
+                             if raw.summary.get("pdf_url") else
+                             f"{ARCHIVE}/details/{unit.unit_id}/page/n{start['leaf']}/mode/1up"),
                     scanned=True))
             if passages:
                 out.append((debate, passages))
@@ -746,3 +766,7 @@ def _ranges(leaves: list[int]) -> str:
 
 
 register(GlobeSource())
+# the same pages OCR'd by AI reading models from Congress.gov's session PDFs (the OCR trial), and
+# those PDFs' own text layer; units come from scripts/import_ocr.py
+for _name in ("globe-paddle", "globe-dots", "globe-pdftext"):
+    register(GlobeSource(_name, imported=True))
