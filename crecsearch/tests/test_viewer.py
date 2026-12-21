@@ -628,3 +628,99 @@ def test_inspect_takes_a_pdf_folder(trial_home, tmp_path, capsys):
     assert "globe-pdfs" in capsys.readouterr().out
     assert main(["inspect", "--home", str(trial_home), "--port", "0", "--no-browser",
                  "--pdfs", str(tmp_path / "none")], deps) == 1
+
+
+# ---- Compare: the same printed page from each model and Internet Archive ----------------------
+def _trial_unit(source: str, leaves: int | None = None) -> RawUnit:
+    raw = trial_raw(source)
+    if leaves is None:
+        return raw
+    summary = dict(raw.summary, pages=raw.summary["pages"][:leaves])
+    texts = raw.html.decode().split("\f")[:leaves]
+    return RawUnit(raw.ref, summary, "\f".join(texts).encode())
+
+
+@pytest.fixture
+def compare_homes(tmp_path, globe_home) -> tuple[Path, Path]:
+    h = tmp_path / "CRECSearch-ocrtest"
+    with Progress(h / PROGRESS_NAME) as p:
+        for source, leaves in (("globe-paddle", None), ("globe-dots", 4)):  # dots lacks page 636
+            _write_raw(h, _trial_unit(source, leaves))
+            p.add_listed(source, date(1851, 1, 1), date(1851, 12, 31), [(TRIAL_ID, TRIAL_ID, 1851)])
+            p.mark_downloaded(source, TRIAL_ID)
+    return h, globe_home
+
+
+def _comparer(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Comparer
+
+    h, ia = compare_homes
+    main_v = Viewer(Catalog(h), DEFAULT_REGISTRY, cfg(), PdfCache(tmp_path / "c1"))
+    ia_v = Viewer(Catalog(ia), DEFAULT_REGISTRY, cfg(), PdfCache(tmp_path / "c2"))
+    return Comparer(main_v, ia_v)
+
+
+def test_compare_lines_up_a_printed_page_across_sources(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import PageKey
+
+    cmp = _comparer(compare_homes, tmp_path)
+    keys = cmp.keys()
+    assert keys == [PageKey((32, 1), False, n) for n in (633, 634, 635, 636)]
+    got = cmp.compare(PageKey((32, 1), False, 634))
+    assert got["label"].startswith("Cong. Globe, 32d Cong., 1st Sess. 634")
+    assert [c["source"] for c in got["columns"]] == ["globe-paddle", "globe-dots", "globe"]
+    for c in got["columns"]:
+        assert c["leaf"] == 2 and c["lines"] and 0 <= c["garbled"] <= 1
+        assert any(ln["status"] == "kept" for ln in c["lines"])
+    assert got["columns"][2]["unit_id"] == GLOBE_ID
+    assert got["scan"] == f"/page.png?source=globe-paddle&unit={TRIAL_ID}&page=2"
+    assert got["prev"] == "32-1-g-633" and got["next"] == "32-1-g-635"
+    last = cmp.compare(PageKey.parse("32-1-g-636"))
+    assert last["columns"][1] == {"source": "globe-dots", "missing": True}
+    assert last["next"] is None
+
+
+def test_compare_without_internet_archive_and_by_unit_page(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Comparer, PageKey
+
+    h, _ = compare_homes
+    cmp = Comparer(Viewer(Catalog(h), DEFAULT_REGISTRY, cfg(), PdfCache(tmp_path / "c1")), None)
+    assert cmp.key_of("globe-dots", TRIAL_ID, 1) == PageKey((32, 1), False, 633)
+    assert cmp.key_of("globe-dots", TRIAL_ID, 0) is None  # the title leaf has no page number
+    got = cmp.compare(PageKey((32, 1), False, 633))
+    assert [c["source"] for c in got["columns"]] == ["globe-paddle", "globe-dots"]
+    with pytest.raises(ValueError):
+        PageKey.parse("nonsense")
+
+
+def test_server_compare_api(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Comparer
+
+    cmp = _comparer(compare_homes, tmp_path)
+    server = make_server(cmp.viewer, 0, compare=cmp)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        info = json.loads(get(base + "/api/info")[2])
+        assert info["compare"] is True
+        code, _, body = get(base + f"/api/compare?source=globe-dots&unit={TRIAL_ID}&page=2")
+        got = json.loads(body)
+        assert code == 200 and got["key"] == "32-1-g-634" and len(got["columns"]) == 3
+        got = json.loads(get(base + "/api/compare?key=32-1-g-635")[2])
+        assert got["key"] == "32-1-g-635"
+        assert get(base + "/api/compare?key=bad")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_inspect_compare_option(compare_homes, capsys):
+    h, ia = compare_homes
+    served = []
+    deps = Deps(env={}, open_url=lambda u: None, serve=served.append)
+    assert main(["inspect", "--home", str(h), "--port", "0", "--no-browser", "--compare", str(ia)], deps) == 0
+    cmp = served[0].RequestHandlerClass.viewer.compare
+    assert cmp is not None and cmp.ia is not None
+    assert "Compare view" in capsys.readouterr().out
+    assert main(["inspect", "--home", str(h), "--port", "0", "--no-browser",
+                 "--compare", str(h.parent / "none")], deps) == 1

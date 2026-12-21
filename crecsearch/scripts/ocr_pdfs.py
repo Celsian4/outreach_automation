@@ -14,7 +14,10 @@ skipped, so after a disconnect the same command carries on; a page that fails is
 tried again on the next run. A page that is one scanned image is read at the image's own
 resolution; any other page is rendered at --dpi.
 
-Needs only pypdfium2 and Pillow, plus the engine (nothing from crecsearch):
+Needs only pypdfium2 and Pillow, plus the engine (nothing from crecsearch). The two engines'
+packages clash: give each its own environment. On Colab, whose Python has no ensurepip:
+    python -m venv --without-pip /content/vp && . /content/vp/bin/activate
+    curl -sS https://bootstrap.pypa.io/get-pip.py | python
 
   PaddleOCR-VL (pip, then this script):
     pip install paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/

@@ -665,7 +665,8 @@ def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
     pages: list[PageTrace] = []
     for i, text in enumerate(texts):
         meta = info[i] if i < len(info) else {}
-        lines = [Line(h, "dropped", "running head (word boxes)") for h in meta.get("head") or []]
+        why = "running head (header blocks)" if s.get("pdf_url") else "running head (word boxes)"
+        lines = [Line(h, "dropped", why) for h in meta.get("head") or []]
         body = ocr._lines(text)
         leaf = kept.get(i)
         label = ""
