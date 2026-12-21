@@ -1,4 +1,4 @@
-"""`crecsearch` command line: index, pause, status, sources, config, sync, update.
+"""`crecsearch` command line: index, search, inspect, pause, status, sources, config, sync, update.
 
 Exit codes: 0 ok, 1 error (a message, no traceback), 2 usage, 3 `index` finished incomplete.
 Everything that touches the world (environment, registry, govinfo client, embedder, rsync/ssh,
@@ -121,6 +121,9 @@ class Deps:
     ask: Callable[[str], str] = input
     capture: Callable[[Sequence[str]], tuple[int, str]] = _capture
     read_line: Callable[[str], str] = _read_line
+    open_url: Callable[[str], object] = lambda url: __import__("webbrowser").open(url)
+    # runs the viewer's server until Ctrl+C (tests replace it to return at once)
+    serve: Callable[[object], None] = lambda server: server.serve_forever()
 
 
 def _err(message: str) -> None:
@@ -1037,6 +1040,61 @@ def cmd_swap_in(args, deps: Deps, argv) -> int:
     return 0
 
 
+# ---- inspect -----------------------------------------------------------------------------------
+INSPECT_PORT = 8765
+INSPECT_CACHE = "viewer-cache"
+
+
+def cmd_inspect(args, deps: Deps, argv) -> int:
+    """A local page showing how units go from PDF to OCR text to paragraphs and passages."""
+    from crecsearch.viewer.catalog import Catalog
+    from crecsearch.viewer.pdfcache import PdfCache, can_render
+    from crecsearch.viewer.server import Viewer, load_words, make_server
+
+    home = _home(args, deps)
+    try:
+        catalog = Catalog(home)
+    except FileNotFoundError as exc:
+        raise CliError(str(exc)) from None
+    try:
+        words = load_words(args.words)
+    except OSError as exc:
+        raise CliError(f"Can't read the word list {args.words}: {exc}") from None
+    cache = Path(args.cache).expanduser() if args.cache else home / INSPECT_CACHE
+    viewer = Viewer(catalog, deps.registry, _config(home), PdfCache(cache, limit_mb=args.cache_mb), words)
+    try:
+        server = make_server(viewer, args.port)
+    except OSError:
+        if args.port == 0:
+            raise
+        server = make_server(viewer, 0)  # the usual port is taken: any free one
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    if args.unit:
+        hits = catalog.find(args.unit)
+        if not hits:
+            catalog.close()
+            server.server_close()
+            raise CliError(f"Nothing found for {args.unit!r} (a passage id, unit id, citation or date).")
+        url += f"#{hits[0]['source']}/{hits[0]['unit_id']}/1"
+    print(f"Viewer at {url}")
+    print(f"Index: {home} (read-only). PDFs cached in {cache} (up to {args.cache_mb} MB).")
+    if not can_render():
+        print('Page images need pypdfium2: pip install -e "./crecsearch[viewer]". '
+              "Until then the browser's own PDF viewer shows the page.")
+    if not words:
+        print("No word list found: garbled words are judged by their shape only (--words FILE).")
+    print("Ctrl+C to stop.")
+    if not args.no_browser:
+        deps.open_url(url)
+    try:
+        deps.serve(server)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        catalog.close()
+    return 0
+
 # ---- parser ------------------------------------------------------------------------------------
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
@@ -1112,6 +1170,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--remote-command", metavar="COMMAND", default=DEFAULT_REMOTE_COMMAND,
                     help="command ssh runs on the server to swap the copy in "
                          f"(default: {DEFAULT_REMOTE_COMMAND})")
+    sp = command("inspect", cmd_inspect, "look at how units go from PDF to OCR text to passages "
+                                         "(a page in your browser)")
+    sp.add_argument("unit", nargs="?", help="open this unit at once: a passage id, unit id, "
+                                            "citation (79 Cong. Rec. 3980) or date (1935-03-19)")
+    sp.add_argument("--port", type=int, default=INSPECT_PORT, help=f"port (default {INSPECT_PORT}; 0: any free)")
+    sp.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    sp.add_argument("--cache", metavar="DIR", help=f"where PDFs are kept (default: {INSPECT_CACHE} in the index folder)")
+    sp.add_argument("--cache-mb", type=int, default=2000, metavar="MB", help="PDF cache size (default 2000)")
+    sp.add_argument("--words", metavar="FILE", help="word list for spotting garbled words "
+                                                     "(default /usr/share/dict/words)")
     command("update", cmd_update, "nightly update (server)")
     sp = command("swap-in", cmd_swap_in, argparse.SUPPRESS, home=False)
     sp.add_argument("--incoming", required=True)
@@ -1127,7 +1195,7 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
         if not getattr(args, "func", None):
-            raise CliError("Give a command: index, search, pause, status, sources, config, sync, update.", 2)
+            raise CliError("Give a command: index, search, inspect, pause, status, sources, config, sync, update.", 2)
         if not hasattr(args, "home"):
             args.home = None
         return args.func(args, deps, argv)

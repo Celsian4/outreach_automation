@@ -1,0 +1,109 @@
+"""Granule PDFs for the viewer: downloaded from govinfo's public links on first view (no API key),
+kept in a cache folder of bounded size (oldest viewed removed first), and pages rendered to PNG
+with pypdfium2 when it is installed (`pip install -e "./crecsearch[viewer]"`). Without it the page
+shows the PDF itself in the browser's own viewer.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import threading
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlparse
+
+__all__ = ["PdfCache", "RendererMissing", "can_render"]
+
+ALLOWED_HOSTS = {"www.govinfo.gov"}  # public links only: no API key is ever sent
+DEFAULT_CACHE_MB = 2000
+
+
+class RendererMissing(RuntimeError):
+    """pypdfium2 (or pillow) is not installed."""
+
+
+def can_render() -> bool:
+    try:
+        import pypdfium2  # noqa: F401
+        import PIL  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _download(url: str) -> bytes:
+    import httpx
+
+    from crecsearch.govinfo import tls_verify
+
+    r = httpx.get(url, timeout=120.0, follow_redirects=True, verify=tls_verify())
+    r.raise_for_status()
+    if not r.content.startswith(b"%PDF"):
+        raise ValueError(f"not a PDF at {url}")
+    return r.content
+
+
+class PdfCache:
+    def __init__(self, folder: Path, *, limit_mb: int = DEFAULT_CACHE_MB,
+                 download: Callable[[str], bytes] = _download):
+        self.folder = Path(folder)
+        self.limit = limit_mb * 1024 * 1024
+        self.download = download
+        self._lock = threading.Lock()
+
+    def path(self, url: str) -> Path:
+        host = urlparse(url).hostname or ""
+        if urlparse(url).scheme != "https" or host not in ALLOWED_HOSTS:
+            raise ValueError(f"not a govinfo PDF link: {url}")
+        name = hashlib.sha256(url.encode()).hexdigest()[:24] + ".pdf"
+        return self.folder / name
+
+    def get(self, url: str) -> bytes:
+        """The PDF at `url`, from the cache or downloaded (then kept)."""
+        path = self.path(url)
+        with self._lock:
+            if path.is_file():
+                os.utime(path)
+                return path.read_bytes()
+        data = self.download(url)
+        with self._lock:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+            self._trim(keep=path)
+        return data
+
+    def _trim(self, keep: Path) -> None:
+        files = sorted(self.folder.glob("*.pdf"), key=lambda p: p.stat().st_mtime)
+        total = sum(p.stat().st_size for p in files)
+        for p in files:
+            if total <= self.limit:
+                break
+            if p == keep:
+                continue
+            total -= p.stat().st_size
+            p.unlink(missing_ok=True)
+
+    def page_png(self, url: str, page: int, *, width: int = 1100) -> bytes:
+        """PDF page `page` (from 0) as a PNG about `width` pixels wide."""
+        if not can_render():
+            raise RendererMissing("pypdfium2 and pillow are needed to draw pages: "
+                                  "pip install -e \"./crecsearch[viewer]\"")
+        import pypdfium2 as pdfium
+
+        data = self.get(url)
+        doc = pdfium.PdfDocument(data)
+        try:
+            if not 0 <= page < len(doc):
+                raise IndexError(f"page {page + 1} of a {len(doc)}-page PDF")
+            pg = doc[page]
+            scale = width / max(1.0, pg.get_width())
+            img = pg.render(scale=scale, grayscale=True).to_pil()
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+        finally:
+            doc.close()
+

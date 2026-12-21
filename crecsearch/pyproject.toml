@@ -17,6 +17,8 @@ dependencies = ["httpx", "numpy", "pypdf", "truststore"]
 # fails without pillow and torchvision.
 embed = ["sentence-transformers==6.3.0", "transformers==5.27.1", "pillow==13.0.0",
          "torchvision==0.29.2"]
+# `crecsearch inspect` draws PDF pages with these (without them the browser's PDF viewer is used)
+viewer = ["pypdfium2>=4.30", "pillow"]
 dev = ["pytest"]
 
 [project.scripts]
@@ -24,6 +26,9 @@ crecsearch = "crecsearch.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"crecsearch.viewer" = ["viewer.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

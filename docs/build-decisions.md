@@ -470,3 +470,25 @@ Globe G7: Ruling (after the 39-item sample check, 2026-12-20): a head year count
 Globe G8: Ruling (second sample check, 2026-12-20; supersedes G7's year and session rules): the session is voted per run of pages (numbered without going back; title leaves join the next run): title-page session 10, session line under the head 5 per page (OCR forms like `347TH`, `Q8rH`, `93p` read as candidates, kept only if one fits the run's printed years), item full date 2, month-day in a printed year 1, printed year 0.5; a page whose own session line names another fitting session keeps it. Years count from head lines, or below them only standing alone or after a month, never in running text. Running-head lines (title, session line, lone date, appendix chamber) are dropped from the text before splitting, and debates are cut where an appendix page's own chamber changes. Index-only volumes (e.g. the 1872 item) still fail parse with 'no page with a page number and a session' — expected — cost if wrong: one OCR-misread session line can mis-cite its own page.
 Globe G9: Ruling (third sample check, 2026-12-20: citations 13/13 right, chamber 6/13): App. only from the uppercase running title `APPENDIX TO` (body text mentioning the Appendix falsely flagged 3 main-Globe pages); a head chamber is `Ho./H. of Reps.` in a short line or `Senate.` ending one, never prose; when a debate has no chamber line or own head chamber, its forms of address decide (`Mr. Speaker`/`Mr. Chairman` House, `Mr. President` Senate; one side only or 3x the other) before the carried chamber, and that chamber is carried on — cost if wrong: a quoted address can flip a short debate's chamber.
 Globe G10: Ruling (fourth sample check, 2026-12-20: false App. gone, but App. lost where OCR split the title; chamber 12/20): App. is voted per run of numbered pages (a quarter showing the title, read fuzzily from short head lines: `APPEND`/`1X TO THE`, `DIX TO THE`, `APPRNDIX`); the item name only when no page shows any GLOBE title. Chamber order: chamber line opening the debate > strong address (>=2 and 3x: `Mr. Speaker`/`Mr. Chairman` 1 each vs `Mr. President` 2 + `the Senator from` 1) > the page's own head chamber > weaker address (2x) > carried. Printed laws (`Be it enacted` twice, no one addressed) get no chamber and carry none — cost if wrong: a debate reading two bills aloud with no address loses its chamber.
+
+## Viewer: `crecsearch inspect` (2026-12-21)
+
+- A local page (stdlib `http.server` on 127.0.0.1, one HTML file, no JavaScript libraries), not a
+  terminal tool: the scan has to sit beside the text. Read-only: record.db and progress.db are
+  opened `mode=ro`, raw files only read; the PDF cache is the one thing written.
+- The trace re-runs the parser's own steps (`ocr.trim`, `ocr.edge_marks`, `ocr.clean`,
+  `split_debates`) on the kept raw text; it never re-implements them. `Trim` now reports where
+  the unit's text begins and stops, and `_drop_edges` is `edge_marks` plus the blanking, so the
+  viewer can say why each line went (behaviour unchanged, the suite passes as before).
+- Passages shown are the index's (what search sees); for a unit not in the index, the current
+  code's (a refused unit: a draft cut with PDF-page labels in place of printed pages). When the
+  index and the current code differ, a banner says so.
+- PDFs come from www.govinfo.gov public links only (never api.govinfo.gov: no key is sent), cached
+  in `<home>/viewer-cache`, 2000 MB by default (`--cache-mb`). Pages are drawn with pypdfium2
+  (optional extra `viewer`); without it the browser's own PDF viewer is used.
+- Garbled-word check: shape rules (letters and digits mixed, odd characters) always; with a word
+  list (macOS /usr/share/dict/words by default, `--words`) also lower-case words in neither the
+  list (after common endings) nor repeated 3+ times in the unit. Indicative only: it changes
+  nothing in the index.
+- Joined-columns flag: the to-do list's heuristic (>1/5 of lines longer than 1.6x the page median,
+  pages of 20+ lines). Full-width tables (leader rows) are false hits, as noted there.
