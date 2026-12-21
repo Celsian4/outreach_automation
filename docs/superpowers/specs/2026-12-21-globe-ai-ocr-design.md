@@ -56,6 +56,10 @@ OCR step must stay a **lightweight script built on an OCR library**.
   in reading order; page numbers come from votes over heads, sessions from votes over heads, title pages,
   days and years (rulings G1-G10 in docs/build-decisions.md).
 - Failing test first for every behaviour; keep pytest green.
+- Build on `feature/templatemerge`: it holds the Globe source exactly as it produced the IA baseline
+  (PR 16 merged) and the viewer (PRs 18-20).
+- The compare view's IA column needs the IA Globe embedded in `~/CRECSearch` (done on Colab on
+  2026-12-20 and unpacked by Carter); a page it can't find shows "not found", never an error.
 
 ## Approaches considered
 
@@ -100,12 +104,16 @@ python import_ocr.py OUT --pdfs ~/.../globe-pdfs --home ~/CRECSearch-ocrtest
 - Raw summary in the Globe shape: per page (leaf = PDF page - 1): `head` = the page's `header` blocks
   (and a block above all text blocks that reads like a running head), `ia` = "", body = the other blocks'
   text in reading order (footers and lone page numbers dropped by the existing code). Plus `"session":
-  [congress, session]` and `"appendix"` from the file name (the special-session and appendix file names
-  are read from what Carter downloaded).
+  [congress, session]` and `"appendix"` from the file name. Names are parsed by one pattern
+  (`congress-C-session-S-part-P.pdf` and the appendix and special-session forms, taken from an `ls` of
+  Carter's `globe-pdfs/` before building); a name that doesn't match is refused and listed, never
+  guessed. (Builder's call, marked.)
 - Writes raw files and progress rows (stage `downloaded`) with the indexer's own helpers; no embedding.
 - Links: each unit's PDF link is its Congress.gov URL (`https://www.congress.gov/congressional-globe/<stem>.pdf`,
   page `#page=N`); the viewer's page image comes from the local copy in `--pdfs`.
-- Prints the summary table (Goals, last item).
+- Prints the summary table (Goals, last item). Cost uses Colab pay-as-you-go: compute units per hour
+  for the GPU that ran (read from the run, or `--units-per-hour`) times $0.10 a unit, as the embed
+  notebook does. (Builder's call, marked.)
 
 ### 3. Globe source changes
 
