@@ -683,12 +683,8 @@ def _runs(numbers: list[int | None]) -> list[list[int]]:
     return runs
 
 
-def _drop_head_lines(text: str, page: int, appendix: bool = False) -> str:
-    """The page's text without running-head lines the head strip missed: a line that is only
-    its printed page number (first or last three lines), and in its first `TOP_LINES` lines
-    the title (`APPENDIX TO THE CONGRESSIONAL GLOBE.`), the session line (`35TH Cona....lst
-    Sess.`), a lone date or year, and on appendix pages the chamber (`Ho. of Reps.`,
-    `Senate.`). Left in, they read as debate headings and run one heading over many pages."""
+def head_line_marks(text: str, page: int, appendix: bool = False) -> set[int]:
+    """Indexes of the lines `_drop_head_lines` drops from a page's text."""
     lines = text.split("\n")
     edge = set(range(min(3, len(lines)))) | set(range(max(0, len(lines) - 3), len(lines)))
 
@@ -710,7 +706,17 @@ def _drop_head_lines(text: str, page: int, appendix: bool = False) -> str:
                                             or re.fullmatch(r"\W*Senate\W*", flat, re.IGNORECASE)):
             return True
         return False
-    return "\n".join(x for k, x in enumerate(lines) if not head_line(k, x))
+    return {k for k, x in enumerate(lines) if head_line(k, x)}
+
+
+def _drop_head_lines(text: str, page: int, appendix: bool = False) -> str:
+    """The page's text without running-head lines the head strip missed: a line that is only
+    its printed page number (first or last three lines), and in its first `TOP_LINES` lines
+    the title (`APPENDIX TO THE CONGRESSIONAL GLOBE.`), the session line (`35TH Cona....lst
+    Sess.`), a lone date or year, and on appendix pages the chamber (`Ho. of Reps.`,
+    `Senate.`). Left in, they read as debate headings and run one heading over many pages."""
+    drop = head_line_marks(text, page, appendix)
+    return "\n".join(x for k, x in enumerate(text.split("\n")) if k not in drop)
 
 
 def cite(day: date, first: str, last: str, *, appendix: bool = False,

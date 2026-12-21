@@ -492,3 +492,11 @@ Globe G10: Ruling (fourth sample check, 2026-12-20: false App. gone, but App. lo
   nothing in the index.
 - Joined-columns flag: the to-do list's heuristic (>1/5 of lines longer than 1.6x the page median,
   pages of 20+ lines). Full-width tables (leader rows) are false hits, as noted there.
+- (2026-12-21, fix) Passages are placed by matching their words to the kept OCR lines (5-word
+  openings and endings, each confirmed by the 30 words beside it agreeing at 90%), so a passage
+  shows on every page it covers and each line knows its passages; a passage not found (a table
+  OCR ran together differently, about 1 in 200) stays on its first page. The Globe has its own
+  trace (leaf by leaf: head lines, left-out leaves, page/session/date per leaf, scans from
+  archive.org), and its items are listed by Internet Archive's issue date: `Unit.date` for the
+  Globe is the first page's OCR-read date (sometimes wrong; a parser fix, not the viewer's).
+  The page loads one page at a time (`/api/page`): a reel is 1,300 pages.

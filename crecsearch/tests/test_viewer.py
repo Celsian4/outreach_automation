@@ -105,11 +105,37 @@ def test_chunks_are_the_passages_split_makes(make):
     assert [c.text for c in t.chunks] == [p.text for p in want]
     assert [c.citation for c in t.chunks] == [p.citation for p in want]
     assert all(c.pdf_start is not None for c in t.chunks)
-    # each chunk is listed on the PDF page whose printed number it starts on
-    for page in t.pages:
-        for n in page.chunks:
-            assert t.chunks[n].page_start == page.printed
-    assert sorted(n for p in t.pages for n in p.chunks) == list(range(len(t.chunks)))
+    _check_placed(t)
+    # a passage's first part is on the PDF page of its printed first page (nearly always: a
+    # passage starting with a page's last words can be cited from the page before)
+    same = sum(t.pages[c.pdf_start].printed == c.page_start for c in t.chunks)
+    assert same >= 0.9 * len(t.chunks)
+
+
+def _words(text: str) -> list[str]:
+    import re
+
+    return re.findall(r"[0-9a-z]+", text.lower())
+
+
+def _check_placed(t) -> None:
+    """Every passage found in the OCR lines, split into parts page by page with no word lost,
+    listed on each page it has words on, and named by the lines its words are on."""
+    assert t.chunks and sum(c.aligned for c in t.chunks) >= 0.99 * len(t.chunks)
+    for c in t.chunks:
+        if not c.aligned:  # (a table whose cells OCR ran together differently): its first page
+            assert [part["page"] for part in c.parts] == [c.pdf_start]
+            continue
+        pages = [part["page"] for part in c.parts]
+        assert pages == sorted(set(pages)) and pages[0] == c.pdf_start and pages[-1] == c.pdf_end
+        assert _words(" ".join(part["text"] for part in c.parts)) == _words(c.text)
+        for pg in pages:
+            assert c.number in t.pages[pg].chunks
+            assert any(c.number in ln.chunks for ln in t.pages[pg].lines)
+    for p in t.pages:
+        assert p.chunks == sorted(p.chunks)
+        for ln in p.lines:
+            assert not ln.chunks or ln.status == "kept"
 
 
 def test_paragraph_pieces_cover_every_paragraph_in_order():
@@ -387,3 +413,134 @@ def test_inspect_command_errors(home, tmp_path, capsys):
     assert "no index" in capsys.readouterr().err
     assert main(["inspect", "--home", str(home), "--port", "0", "no-such-unit"], deps) == 1
     assert "Nothing found" in capsys.readouterr().err
+
+
+# ---- the Globe -------------------------------------------------------------------------------
+GLOBE_ID = "sim_congressional-globe_1852-02-25_24_40"
+
+
+_VOCAB = ("tariff wool railroad lands bounty pension canal harbor mail coinage territory treaty "
+          "militia lighthouse revenue customs patent survey claim debt").split()
+
+
+def _sentence(k: int, j: int) -> str:
+    """Sentences that differ in more than their numbers, like real debate."""
+    w = [_VOCAB[(k * 7 + j * 3 + i) % len(_VOCAB)] for i in range(4)]
+    return (f"Mr. SMITH said the {w[0]} and {w[1]} clauses, numbers {k}a{j} {k}b{j} and {k}c{j}, "
+            f"touch the {w[2]} {w[3]} question.")
+
+
+def globe_raw() -> RawUnit:
+    """A Globe issue: a title leaf (no page number: left out), then pages 633-636 whose heads
+    give the page, date and session, each with a stray head line at the top of its text."""
+    texts = ["THE CONGRESSIONAL GLOBE"]
+    info = [{"leaf": 0, "ia": "", "head": [], "columns": 1, "words": 3, "dropped": 0}]
+    for k in range(4):
+        body = ["THE CONGRESSIONAL GLOBE."] + (["IN SENATE."] if k == 0 else []) + \
+            [_sentence(k, j) for j in range(40)]
+        texts.append("\n".join(body))
+        info.append({"leaf": k + 1, "ia": str(633 + k), "columns": 2, "words": 600, "dropped": 2,
+                     "head": [f"{633 + k}", "THE CONGRESSIONAL GLOBE.", "Feb. 25,", "1852."]})
+    summary = {"identifier": GLOBE_ID, "title": "The Congressional Globe 1852-02-25: Vol 24 Iss 40",
+               "date": "1852-02-25", "year": "1852", "volume": "24", "pages": info}
+    return RawUnit(UnitRef("globe", GLOBE_ID, GLOBE_ID), summary, "\f".join(texts).encode())
+
+
+def test_globe_passages_are_placed_on_their_own_leaves():
+    from crecsearch.sources.globe import GlobeSource
+
+    src = GlobeSource()
+    t = trace(globe_raw(), src, cfg())
+    assert t.scan == "archive" and t.date == "1852-02-25" and t.chunks_from == "current code"
+    assert [p.printed for p in t.pages] == [None, "633", "634", "635", "636"]
+    assert t.pages[0].label == "left out" and {ln.status for ln in t.pages[0].lines} == {"cut-before"}
+    assert "32d Cong., 1st Sess." in t.pages[1].label and "1852-02-25" in t.pages[1].label
+    p1 = t.pages[1].lines
+    assert [ln.note for ln in p1[:5]] == ["running head (word boxes)"] * 4 + ["running head line"]
+    _check_placed(t)
+    assert len({c.pdf_start for c in t.chunks}) == 4  # passages start on every page, not page 1
+    # each passage starts on the leaf its stored link names
+    unit = src.parse(globe_raw())
+    for c, p in zip(t.chunks, [p for _, ps in src.split(unit, globe_raw(), cfg()) for p in ps]):
+        assert p.pdf_url.endswith(f"/page/n{c.pdf_start}/mode/1up")
+
+
+def test_head_and_page_json():
+    t = trace(globe_raw(), DEFAULT_REGISTRY.get("globe"), cfg())
+    head = t.head_json()
+    assert "lines" not in head["pages"][1] and "text" not in head["chunks"][0]
+    page = t.page_json(2)
+    assert page["index"] == 2 and page["lines"] and page["pieces"]
+    assert {part["chunk"] for part in page["parts"]} == set(t.pages[2].chunks)
+    assert all(part["page"] == 2 for part in page["parts"])
+    json.dumps(head), json.dumps(page)
+
+
+def test_statute_xml_is_shown_as_text():
+    from crecsearch.testing import factories as f
+
+    raw = RawUnit(UnitRef("statutes", "STATUTE-68", "STATUTE-68-PgA1"), {"title": "x"},
+                  b"<pLaw><heading>AN ACT</heading><section><num>Sec. 1.</num>That the &amp; "
+                  b"board shall</section></pLaw>")
+
+    class Plain:
+        def parse(self, raw):
+            return f.unit("STATUTE-68-PgA1")
+
+        def split(self, unit, raw, cfg):
+            return f.unit_with(unit, ["That the board shall"])[1]
+
+    t = trace(raw, Plain(), cfg())
+    text = "\n".join(ln.text for ln in t.pages[0].lines)
+    assert "<" not in text and "AN ACT" in text and "That the & board shall" in text
+
+
+@pytest.fixture
+def globe_home(tmp_path) -> Path:
+    from crecsearch.sources.globe import GlobeSource
+
+    h = tmp_path / "CRECSearch"
+    raw = globe_raw()
+    src = GlobeSource()
+    with Index(h) as idx:
+        unit = src.parse(raw)
+        unit = replace(unit, date=date(1852, 2, 20))  # an OCR-read first date, not the issue's
+        dps = src.split(unit, raw, idx.config)
+        n = sum(len(ps) for _, ps in dps)
+        idx.add(unit, dps, np.zeros((n, 8), dtype=np.int8))
+        idx.flush_shards()
+    _write_raw(h, raw)
+    return h
+
+
+def test_globe_items_are_listed_by_their_issue_date_and_title(globe_home):
+    cat = Catalog(globe_home)
+    (part,) = cat.packages("globe", 1852)
+    assert part["label"] == "The Congressional Globe 1852-02-25: Vol 24 Iss 40"
+    (row,) = cat.units("globe", GLOBE_ID)
+    assert row["date"] == "1852-02-25" and row["dates"] == ["1852-02-25", "1852-02-25"]
+    cat.close()
+
+
+def test_server_globe_page_and_leaf_image(globe_home, tmp_path):
+    jpeg = b"\xff\xd8\xff\xe0 fake"
+    fetched = []
+    cat = Catalog(globe_home)
+    pdfs = PdfCache(tmp_path / "cache", fetch=lambda u: fetched.append(u) or jpeg)
+    server = make_server(Viewer(cat, DEFAULT_REGISTRY, cfg(), pdfs), 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        head = json.loads(get(base + f"/api/unit?source=globe&unit={GLOBE_ID}")[2])
+        assert head["scan"] == "archive" and len(head["pages"]) == 5
+        page = json.loads(get(base + f"/api/page?source=globe&unit={GLOBE_ID}&page=3")[2])
+        assert page["parts"] and page["lines"]
+        code, ctype, body = get(base + f"/page.png?source=globe&unit={GLOBE_ID}&page=3")
+        assert code == 200 and ctype == "image/jpeg" and body == jpeg
+        get(base + f"/page.png?source=globe&unit={GLOBE_ID}&page=3")
+        assert fetched == [f"https://archive.org/download/{GLOBE_ID}/page/n3.jpg"]  # cached
+        assert get(base + f"/pdf?source=globe&unit={GLOBE_ID}")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        cat.close()

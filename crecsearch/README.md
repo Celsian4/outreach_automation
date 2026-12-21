@@ -157,8 +157,13 @@ crecsearch inspect "79 Cong. Rec. 3980"               # citation or date (1935-0
   dropped (running head, page number, signature mark, debris) or kept; line-end hyphens joined
   (green) or kept (red); words that look garbled (wavy red). A word list makes that check
   sharper; macOS has one at /usr/share/dict/words, used by default (`--words FILE` for another).
-- The passages column shows the passages as the index holds them, the part repeated from the
-  passage before (overlap) shaded. A refused unit shows a draft of what the current code would
+- The passages column shows every passage with words on the page (the part on that page), as
+  the index holds them, the part repeated from the passage before (overlap) shaded. Each
+  passage's words are matched to the OCR lines: kept lines carry a coloured bar and the
+  passage's number where it starts; hovering a passage highlights its lines.
+- The Globe is shown leaf by leaf, with each leaf's printed page, session and date, its running
+  head, and leaves left out (no agreed page number or session) greyed. Its scans come from
+  Internet Archive. Items are listed by their issue date, with the sittings they report beside it. A refused unit shows a draft of what the current code would
   cut. If the code has changed since the unit was indexed, a banner says how.
 - The page strip colours each PDF page by its share of garbled words; red pages look like two
   columns read across (the to-do list's joined-columns check).
@@ -167,7 +172,7 @@ crecsearch inspect "79 Cong. Rec. 3980"               # citation or date (1935-0
 
 It only reads the index (a running build is not disturbed). The one thing it writes is the PDF
 cache, `viewer-cache` in the index folder (2000 MB at most; `--cache-mb`). PDFs come from
-govinfo's public links, so no key is used. Ctrl+C stops it.
+govinfo's public links (Globe leaves from archive.org), so no key is used. Ctrl+C stops it.
 
 ## 4. Sources
 
