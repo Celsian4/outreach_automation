@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>crecsearch inspect</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #fff; --ink: #1d1d1b; --muted: #77756e; --line: #e3e0d8;
+  --accent: #2f5d8a; --bad: #b3261e; --warn: #a3620a; --ok: #2e7d4f;
+  --cut: #b9b6ad; --drop: #c77d16; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --c0: #e8f0fa; --c1: #fbeee0; --e0: #4f7fb3; --e1: #c98a3a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+       color: var(--ink); background: var(--bg); display: grid; grid-template-columns: 300px 1fr; }
+aside { border-right: 1px solid var(--line); background: var(--panel); overflow: auto; height: 100vh; }
+main { overflow: hidden; height: 100vh; display: flex; flex-direction: column; min-width: 0; }
+h1 { font-size: 15px; margin: 0; padding: 14px 14px 6px; letter-spacing: .02em; }
+h1 small { color: var(--muted); font-weight: normal; }
+.find { padding: 6px 14px 10px; border-bottom: 1px solid var(--line); }
+.find input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.find .hint { color: var(--muted); font-size: 12px; margin: 4px 0 6px; }
+button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.results div { padding: 3px 0; cursor: pointer; color: var(--accent); font-size: 13px; }
+.tree { padding: 6px 4px 30px 8px; font-size: 13px; }
+.node > .row { display: flex; gap: 6px; align-items: baseline; padding: 2px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.node > .row:hover { background: #f0eee8; }
+.node > .row.sel { background: #dde7f2; }
+.node > .kids { margin-left: 14px; }
+.tw { width: 10px; color: var(--muted); display: inline-block; }
+.cnt { color: var(--muted); font-size: 12px; margin-left: auto; }
+.cnt .f { color: var(--bad); }
+.day { color: var(--muted); font-size: 12px; padding: 4px 6px 0; }
+.stage-failed { color: var(--bad); }
+.stage-downloaded, .stage-listed { color: var(--warn); }
+header.unit { padding: 12px 18px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header.unit h2 { margin: 0 0 2px; font-size: 16px; }
+.meta { color: var(--muted); font-size: 12.5px; }
+.meta code { font-family: var(--mono); font-size: 12px; }
+.banner { margin-top: 6px; padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+.banner.bad { background: #fbe9e7; color: var(--bad); }
+.banner.warn { background: #fdf3e1; color: var(--warn); }
+.banner.info { background: #eef3f8; color: #284b6e; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { background: #f1efe9; border-radius: 12px; padding: 2px 10px; font-size: 12.5px; }
+.chip a { color: var(--accent); cursor: pointer; text-decoration: underline; margin-left: 3px; }
+.strip { display: flex; gap: 2px; padding: 8px 18px; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); align-items: center; }
+.strip .pg { min-width: 26px; height: 24px; font-size: 11px; display: flex; align-items: center; justify-content: center;
+             border-radius: 3px; cursor: pointer; border: 1px solid transparent; flex: none; }
+.strip .pg.cur { border-color: var(--ink); font-weight: 600; }
+.strip .lab { color: var(--muted); font-size: 12px; margin-right: 8px; white-space: nowrap; }
+.toolbar { display: flex; gap: 14px; align-items: center; padding: 6px 18px; font-size: 13px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.toolbar label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+.cols { flex: 1; display: grid; grid-template-columns: 1fr 1fr 1fr; min-height: 0; }
+.cols.wide { grid-template-columns: 2fr 1fr 1fr; }
+.cols.xwide { grid-template-columns: 4fr 1fr 1fr; }
+.scan img { cursor: zoom-in; }
+.col { overflow: auto; border-right: 1px solid var(--line); min-width: 0; }
+.col:last-child { border-right: 0; }
+.col h3 { position: sticky; top: 0; margin: 0; padding: 8px 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+          color: var(--muted); background: var(--bg); border-bottom: 1px solid var(--line); z-index: 1; display: flex; gap: 8px; }
+.col h3 .r { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.scan img { width: 100%; display: block; background: #fff; }
+.scan iframe { width: 100%; height: calc(100% - 34px); border: 0; }
+.scan .msg { padding: 20px; color: var(--muted); }
+.ocr { font-family: var(--mono); font-size: 12px; line-height: 1.5; padding: 6px 0 40px; }
+.ln { display: grid; grid-template-columns: 34px 1fr auto; padding: 0 10px 0 0; white-space: pre-wrap; word-break: break-word; }
+.ln .n { color: #c4c1b8; text-align: right; padding-right: 8px; user-select: none; }
+.ln .tag { font-family: -apple-system, sans-serif; font-size: 10.5px; color: var(--drop); padding-left: 6px; white-space: nowrap; }
+.ln.cut-before, .ln.cut-after { color: var(--cut); }
+.ln.cut-before .t, .ln.cut-after .t { text-decoration: line-through; text-decoration-color: #d6d3ca; }
+.ln.cut-before .tag, .ln.cut-after .tag { color: var(--cut); }
+.ln.dropped { color: var(--drop); background: #fdf6ea; }
+.ln.hidden { display: none; }
+.ln .hy-joined { background: #e0efe4; color: var(--ok); }
+.ln .hy-kept { background: #fde2dc; color: var(--bad); }
+.ln .hy-soft { background: #e0efe4; color: var(--ok); }
+.bad { text-decoration: underline wavy var(--bad); text-underline-offset: 3px; }
+.nobad .bad { text-decoration: none; }
+.chunks { padding: 8px 10px 40px; }
+.pc { border-radius: 6px; margin: 0 0 10px; padding: 8px 10px 8px 12px; border-left: 4px solid; font-size: 13px; line-height: 1.5; }
+.pc.k0 { background: var(--c0); border-color: var(--e0); }
+.pc.k1 { background: var(--c1); border-color: var(--e1); }
+.pc .h { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
+.pc .h b { color: var(--ink); }
+.pc .hd { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.pc .tx { white-space: pre-wrap; }
+.pc .ov { color: var(--muted); background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0,0,0,.035) 6px 12px); }
+.pc.cont { opacity: .75; }
+.pc.small .h b.w { color: var(--bad); }
+.para { padding: 6px 8px; margin: 0 0 6px; background: #fff; border: 1px solid var(--line); border-radius: 5px; font-size: 13px; white-space: pre-wrap; }
+.para.heading { font-weight: 600; background: #f2f6fa; border-color: #cfdceb; }
+.para .pn { font-size: 11px; color: var(--muted); display: block; margin-bottom: 2px; font-weight: normal; }
+.empty { padding: 40px; color: var(--muted); }
+.legend span { margin-right: 10px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 3px; }
+kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; background: #fff; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>crecsearch inspect <small id="home"></small></h1>
+  <div class="find">
+    <input id="q" placeholder="Passage id, unit id, 79 Cong. Rec. 3980, 1935-03-19" autocomplete="off">
+    <div class="hint">Enter to find · or pick from the tree below</div>
+    <button id="rnd">Random unit</button> <button id="rndf">Random refused</button>
+    <div class="results" id="results"></div>
+  </div>
+  <div class="tree" id="tree"></div>
+</aside>
+<main id="main">
+  <div class="empty">Pick a unit from the tree on the left, or search for one.<br><br>
+    Keys: <kbd>←</kbd> <kbd>→</kbd> page · <kbd>c</kbd> show cut lines · <kbd>w</kbd> mark garbled words · <kbd>p</kbd> passages / paragraphs · <kbd>z</kbd> larger scan</div>
+</main>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const api = async (path, params = {}) => {
+  const r = await fetch(path + "?" + new URLSearchParams(params));
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const state = { info: null, unit: null, page: 0, showCut: true, markBad: true, view: "passages", zoom: 0 };
+function setZoom(z) { state.zoom = z % 3; const c = $("#cols"); if (c) c.className = "cols " + ["", "wide", "xwide"][state.zoom]; }
+
+// ---- tree ------------------------------------------------------------------------------------
+function counts(c) {
+  const f = c.failed ? ` · <span class="f">${c.failed} refused/failed</span>` : "";
+  return `<span class="cnt">${c.units}${f}</span>`;
+}
+function node(label, cnt, load, opts = {}) {
+  const el = document.createElement("div");
+  el.className = "node";
+  el.innerHTML = `<div class="row"><span class="tw">${opts.leaf ? "" : "▸"}</span><span>${label}</span>${cnt || ""}</div><div class="kids" hidden></div>`;
+  const row = $(".row", el), kids = $(".kids", el);
+  let loaded = false;
+  row.onclick = async () => {
+    if (opts.leaf) return load();
+    kids.hidden = !kids.hidden;
+    $(".tw", row).textContent = kids.hidden ? "▸" : "▾";
+    if (!loaded) { loaded = true; kids.innerHTML = '<div class="day">loading…</div>';
+      try { await load(kids); } catch (e) { kids.innerHTML = `<div class="day stage-failed">${esc(e.message)}</div>`; } }
+  };
+  if (opts.key) el.dataset.key = opts.key;
+  el.open = async () => { if (!opts.leaf && kids.hidden) await row.onclick(); };
+  return el;
+}
+async function loadTree() {
+  const tree = $("#tree");
+  const sources = await api("/api/sources");
+  tree.innerHTML = sources.length ? "" : '<div class="day">Nothing indexed yet.</div>';
+  for (const s of sources) {
+    tree.append(node(`<b>${esc(s.source)}</b>`, counts(s), async kids => {
+      const years = await api("/api/years", {source: s.source});
+      kids.innerHTML = "";
+      for (const y of years) kids.append(node(y.year, counts(y), async k2 => {
+        const parts = await api("/api/packages", {source: s.source, year: y.year});
+        k2.innerHTML = "";
+        for (const p of parts) k2.append(node(esc(p.label), counts(p), async k3 => {
+          const units = await api("/api/units", {source: s.source, package: p.package_id});
+          k3.innerHTML = "";
+          let day = null;
+          for (const u of units) {
+            if (u.date !== day) { day = u.date; const d = document.createElement("div"); d.className = "day"; d.textContent = day || "date unknown"; k3.append(d); }
+            const label = `<span class="stage-${u.stage}">${esc(u.chamber || u.title)}</span>`;
+            const cnt = u.stage === "indexed" ? `<span class="cnt">${u.passages} passages</span>`
+                      : `<span class="cnt stage-${u.stage}">${esc(u.stage)}</span>`;
+            const el = node(label, cnt, () => openUnit(s.source, u.unit_id), {leaf: true, key: s.source + "|" + u.unit_id});
+            el.title = u.unit_id + (u.error ? "\n" + u.error : "");
+            k3.append(el);
+          }
+        }, {key: `p|${s.source}|${p.package_id}`}));
+      }, {key: `y|${s.source}|${y.year}`}));
+    }, {key: `s|${s.source}`}));
+  }
+}
+async function reveal(u) {
+  // open the tree down to the unit: source, its year, its part
+  const year = (u.date || "").slice(0, 4);
+  for (const key of [`s|${u.source}`, `y|${u.source}|${year}`, `p|${u.source}|${u.package_id}`]) {
+    const el = document.querySelector(`.node[data-key="${CSS.escape(key)}"]`);
+    if (!el) return;
+    await el.open();
+  }
+  markSelected();
+  const sel = $(".row.sel"); if (sel) sel.scrollIntoView({block: "center"});
+}
+function markSelected() {
+  document.querySelectorAll(".row.sel").forEach(r => r.classList.remove("sel"));
+  if (!state.unit) return;
+  const el = document.querySelector(`.node[data-key="${CSS.escape(state.unit.source + "|" + state.unit.unit_id)}"] > .row`);
+  if (el) el.classList.add("sel");
+}
+
+// ---- finding ---------------------------------------------------------------------------------
+$("#q").addEventListener("keydown", async e => {
+  if (e.key !== "Enter") return;
+  const box = $("#results");
+  box.innerHTML = "searching…";
+  try {
+    const hits = await api("/api/find", {q: e.target.value});
+    if (hits.length === 1) { box.innerHTML = ""; return openUnit(hits[0].source, hits[0].unit_id); }
+    box.innerHTML = hits.length ? "" : '<span class="hint">Nothing found.</span>';
+    for (const h of hits.slice(0, 50)) {
+      const d = document.createElement("div");
+      d.textContent = `${h.date || ""} ${h.chamber || ""} · ${h.unit_id}`;
+      d.onclick = () => openUnit(h.source, h.unit_id);
+      box.append(d);
+    }
+  } catch (err) { box.textContent = err.message; }
+});
+$("#rnd").onclick = () => randomUnit({});
+$("#rndf").onclick = () => randomUnit({stage: "failed"});
+async function randomUnit(params) {
+  const u = await api("/api/random", params);
+  if (!u) { $("#results").textContent = "No such unit."; return; }
+  openUnit(u.source, u.unit_id);
+}
+
+// ---- a unit ----------------------------------------------------------------------------------
+async function openUnit(source, unitId, page = 0) {
+  const main = $("#main");
+  main.innerHTML = '<div class="empty">Reading the unit…</div>';
+  try {
+    state.unit = await api("/api/unit", {source, unit: unitId});
+  } catch (e) { main.innerHTML = `<div class="empty stage-failed">${esc(e.message)}</div>`; return; }
+  state.page = Math.min(page, state.unit.pages.length - 1);
+  history.replaceState(null, "", `#${encodeURIComponent(source)}/${encodeURIComponent(unitId)}/${state.page + 1}`);
+  renderUnit();
+  reveal(state.unit);
+}
+function pageColor(p) {
+  const g = p.flags.garbled_share || 0;
+  if (p.flags.joined_columns) return "#e9b8b3";
+  if (p.flags.short) return "#e6e3da";
+  const t = Math.min(1, g / 0.08);           // 0% green .. 8%+ red
+  const r = Math.round(214 + (233 - 214) * t), gg = Math.round(236 - (236 - 184) * t), b = Math.round(220 - (220 - 179) * t);
+  return `rgb(${r},${gg},${b})`;
+}
+function pct(x) { return (100 * x).toFixed(1) + "%"; }
+function pageLinks(list) { return list.map(i => `<a data-page="${i}">${i + 1}</a>`).join(""); }
+
+function renderUnit() {
+  const u = state.unit, s = u.summary;
+  const banners = [];
+  if (u.refused) banners.push(`<div class="banner bad">Refused: ${esc(u.refused)}. Not in the index; the passages shown are a draft of what the current code would cut.</div>`);
+  else if (u.error) banners.push(`<div class="banner bad">${esc(u.stage || "")}: ${esc(u.error)}</div>`);
+  if (u.drift) banners.push(`<div class="banner warn">${esc(u.drift)}</div>`);
+  for (const n of u.notes) banners.push(`<div class="banner info">${esc(n)}</div>`);
+  const chips = [
+    `<span class="chip">${s.pages} PDF pages</span>`,
+    `<span class="chip">${s.passages} passages (${esc(u.chunks_from)}), ${s.passage_words.min}–${s.passage_words.max} words, median ${s.passage_words.median}</span>`,
+    `<span class="chip">garbled words ${pct(s.garbled_share)}${u.word_list ? "" : " (shape only: no word list)"}</span>`,
+  ];
+  if (s.worst_pages.length) chips.push(`<span class="chip">worst OCR: ${pageLinks(s.worst_pages)}</span>`);
+  if (s.joined_pages.length) chips.push(`<span class="chip">columns joined?${pageLinks(s.joined_pages)}</span>`);
+  if (s.short_pages.length) chips.push(`<span class="chip">little text:${pageLinks(s.short_pages)}</span>`);
+  const set = state.info.settings;
+  $("#main").innerHTML = `
+    <header class="unit">
+      <h2>${esc(u.title)}</h2>
+      <div class="meta"><code>${esc(u.unit_id)}</code> · ${esc(u.source)} · ${esc(u.date || "")} · ${esc(u.chamber || "")}${u.volume ? " · vol. " + esc(u.volume) : ""}
+        · stage ${esc(u.stage || "unknown")}${u.pdf_url ? ` · <a href="${esc(u.pdf_url)}" target="_blank">PDF on govinfo</a>` : ""}</div>
+      ${banners.join("")}
+      <div class="chips">${chips.join("")}</div>
+    </header>
+    <div class="strip" id="strip"><span class="lab">PDF page</span></div>
+    <div class="toolbar">
+      <label><input type="checkbox" id="cut" ${state.showCut ? "checked" : ""}> show cut lines</label>
+      <label><input type="checkbox" id="bad" ${state.markBad ? "checked" : ""}> mark garbled words</label>
+      <span><button id="vp" class="${state.view === "passages" ? "on" : ""}">passages</button>
+            <button id="vg" class="${state.view === "paragraphs" ? "on" : ""}">paragraphs</button></span>
+      <span class="legend"><span><span class="sw" style="background:#d6ecdc"></span>clean</span><span><span class="sw" style="background:#e9b8b3"></span>garbled / joined</span>
+        <span><span class="sw" style="background:#fdf6ea;border:1px solid #c77d16"></span>dropped</span>
+        <span><span class="sw" style="background:#e0efe4"></span>hyphen joined</span><span><span class="sw" style="background:#fde2dc"></span>hyphen kept</span></span>
+      <span style="margin-left:auto">passage size ${esc(set.passage_min_words)}–${esc(set.passage_max_words)} words, aim ${esc(set.passage_words)}, overlap ${esc(set.overlap_paragraphs)} para.</span>
+    </div>
+    <div class="cols ${["", "wide", "xwide"][state.zoom]}" id="cols">
+      <div class="col scan" id="scan"></div>
+      <div class="col" id="ocrcol"></div>
+      <div class="col" id="chunkcol"></div>
+    </div>`;
+  const strip = $("#strip");
+  u.pages.forEach(p => {
+    const b = document.createElement("div");
+    b.className = "pg"; b.textContent = p.index + 1; b.style.background = pageColor(p);
+    b.title = `PDF ${p.index + 1}${p.printed ? " · printed page " + p.printed : ""} · garbled ${pct(p.flags.garbled_share)}${p.flags.joined_columns ? " · columns look joined" : ""}`;
+    b.onclick = () => goPage(p.index);
+    strip.append(b);
+  });
+  document.querySelectorAll("[data-page]").forEach(a => a.onclick = () => goPage(+a.dataset.page));
+  $("#cut").onchange = e => { state.showCut = e.target.checked; renderPage(); };
+  $("#bad").onchange = e => { state.markBad = e.target.checked; renderPage(); };
+  $("#vp").onclick = () => { state.view = "passages"; renderUnit(); };
+  $("#vg").onclick = () => { state.view = "paragraphs"; renderUnit(); };
+  renderPage();
+}
+function goPage(i) {
+  const u = state.unit;
+  if (!u || i < 0 || i >= u.pages.length) return;
+  state.page = i;
+  history.replaceState(null, "", `#${encodeURIComponent(u.source)}/${encodeURIComponent(u.unit_id)}/${i + 1}`);
+  renderPage();
+}
+function lineHtml(ln) {
+  // classes per character (garbled words, the hyphenated last word), then runs of equal class
+  const t = ln.text, cls = new Array(t.length).fill("");
+  for (const [a, b] of ln.bad) for (let i = a; i < b; i++) cls[i] = "bad";
+  if (ln.hyphen) {
+    const m = /(\S+)\s*$/.exec(t);
+    if (m) for (let i = m.index; i < m.index + m[1].length; i++) cls[i] = (cls[i] ? cls[i] + " " : "") + "hy-" + ln.hyphen;
+  }
+  let out = "", i = 0;
+  while (i < t.length) {
+    let j = i; while (j < t.length && cls[j] === cls[i]) j++;
+    const seg = esc(t.slice(i, j));
+    out += cls[i] ? `<span class="${cls[i]}"${ln.hyphen && cls[i].includes("hy-") ? ` title="line-end hyphen ${ln.hyphen}"` : ""}>${seg}</span>` : seg;
+    i = j;
+  }
+  return out;
+}
+function renderPage() {
+  const u = state.unit, p = u.pages[state.page];
+  document.querySelectorAll("#strip .pg").forEach((b, i) => b.classList.toggle("cur", i === state.page));
+  const cur = $("#strip .pg.cur"); if (cur) cur.scrollIntoView({block: "nearest", inline: "nearest"});
+  // scan
+  const scan = $("#scan");
+  const head = `<h3>Scan <span class="r">PDF page ${p.index + 1} of ${u.pages.length}${p.printed ? " · printed " + esc(p.printed) : " · page number not read"}</span></h3>`;
+  if (!u.pdf_url) scan.innerHTML = head + '<div class="msg">No PDF for this unit.</div>';
+  else if (state.info.can_render) {
+    scan.innerHTML = head + '<div class="msg" id="imgmsg">Loading the page (the first view of a unit downloads its PDF from govinfo)…</div>';
+    const img = new Image();
+    img.onload = () => { const m = $("#imgmsg"); if (m) m.replaceWith(img); };
+    img.title = "Click to make the scan larger (or press z)";
+    img.onclick = () => setZoom(state.zoom + 1);
+    img.onerror = () => { const m = $("#imgmsg"); if (m) m.textContent = "Couldn't load the page image (offline, or govinfo didn't answer)."; };
+    img.src = "/page.png?" + new URLSearchParams({source: u.source, unit: u.unit_id, page: p.index, width: 1800});
+  } else {
+    scan.innerHTML = head + `<iframe src="/pdf?${new URLSearchParams({source: u.source, unit: u.unit_id})}#page=${p.index + 1}"></iframe>`;
+  }
+  // OCR text
+  const f = p.flags;
+  const ocrHead = `<h3>OCR text <span class="r">${f.kept_lines} kept · ${f.dropped_lines} dropped · ${f.cut_lines} cut · garbled ${pct(f.garbled_share)}${f.joined_columns ? ' · <b style="color:var(--bad)">columns look joined (' + pct(f.long_line_share) + " long lines)</b>" : ""}</span></h3>`;
+  const lines = p.lines.map((ln, i) => {
+    const hide = !state.showCut && ln.status.startsWith("cut") ? " hidden" : "";
+    const tag = ln.note ? `<span class="tag">${esc(ln.note)}</span>` : "<span></span>";
+    return `<div class="ln ${ln.status}${hide}"><span class="n">${i + 1}</span><span class="t">${lineHtml(ln) || " "}</span>${tag}</div>`;
+  }).join("");
+  $("#ocrcol").innerHTML = ocrHead + `<div class="ocr ${state.markBad ? "" : "nobad"}">${lines}</div>`;
+  // chunks
+  const col = $("#chunkcol");
+  if (state.view === "paragraphs") {
+    col.innerHTML = `<h3>Paragraphs <span class="r">${p.pieces.length} on this page</span></h3><div class="chunks">` +
+      (p.pieces.map(x => `<div class="para${x.heading ? " heading" : ""}"><span class="pn">¶ ${x.paragraph + 1}${x.continued ? " (continued from the page before)" : ""}${x.heading ? " · heading: starts a debate" : ""} · ${x.text.split(/\s+/).length} words</span>${esc(x.text)}</div>`).join("")
+       || '<div class="empty">No paragraphs on this page.</div>') + "</div>";
+    return;
+  }
+  const starting = p.chunks.map(n => u.chunks[n]);
+  const running = u.chunks.filter(c => c.pdf_start !== null && c.pdf_start < p.index && c.pdf_end !== null && c.pdf_end >= p.index);
+  const min = +state.info.settings.passage_min_words;
+  const card = (c, cont) => {
+    const ov = c.overlap ? `<span class="ov" title="repeated from the passage before (overlap)">${esc(c.text.slice(0, c.overlap))}</span>` : "";
+    const body = cont ? esc(c.text.slice(0, 280)) + (c.text.length > 280 ? " …" : "") : ov + esc(c.text.slice(c.overlap));
+    const pages = c.page_start === c.page_end ? `p. ${esc(c.page_start)}` : `pp. ${esc(c.page_start)}–${esc(c.page_end)}`;
+    return `<div class="pc k${c.number % 2}${cont ? " cont" : ""}${c.words < min ? " small" : ""}">
+      <div class="h"><b>#${c.number + 1}</b><b class="w">${c.words} words</b><span>${pages}</span>${c.overlap ? `<span>overlap ${c.text.slice(0, c.overlap).split(/\s+/).length} words</span>` : ""}
+        ${cont ? "<span>· started on an earlier page</span>" : ""}<span title="${esc(c.passage_id)}">${esc(c.citation)}</span></div>
+      ${c.ordinal === 0 && !cont ? `<div class="hd">${esc(c.heading)}</div>` : ""}
+      ${c.context ? `<div class="h">context: ${esc(c.context)}</div>` : ""}
+      <div class="tx">${body}</div></div>`;
+  };
+  col.innerHTML = `<h3>Passages <span class="r">${starting.length} start here${running.length ? " · " + running.length + " running over" : ""}</span></h3><div class="chunks">` +
+    running.map(c => card(c, true)).join("") + starting.map(c => card(c, false)).join("") +
+    (starting.length + running.length ? "" : '<div class="empty">No passage starts on this page.</div>') + "</div>";
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") goPage(state.page + 1);
+  else if (e.key === "ArrowLeft") goPage(state.page - 1);
+  else if (e.key === "c" && state.unit) { state.showCut = !state.showCut; $("#cut").checked = state.showCut; renderPage(); }
+  else if (e.key === "w" && state.unit) { state.markBad = !state.markBad; $("#bad").checked = state.markBad; renderPage(); }
+  else if (e.key === "z" && state.unit) setZoom(state.zoom + 1);
+  else if (e.key === "p" && state.unit) { state.view = state.view === "passages" ? "paragraphs" : "passages"; renderUnit(); }
+});
+
+(async () => {
+  state.info = await api("/api/info");
+  $("#home").textContent = state.info.home;
+  await loadTree();
+  const m = location.hash.slice(1).split("/");
+  if (m.length >= 2 && m[1]) openUnit(decodeURIComponent(m[0]), decodeURIComponent(m[1]), Math.max(0, (+m[2] || 1) - 1));
+})();
+</script>
+</body>
+</html>

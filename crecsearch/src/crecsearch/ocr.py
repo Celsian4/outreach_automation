@@ -36,7 +36,7 @@ from typing import Collection, Sequence
 
 from crecsearch.passages import Para
 
-__all__ = ["PageMap", "Trim", "clean", "is_heading", "is_speaker", "page_map", "page_numbers", "page_offset",
+__all__ = ["PageMap", "Trim", "clean", "edge_marks", "is_heading", "is_speaker", "page_map", "page_numbers", "page_offset",
            "split_debates", "trim", "vocabulary"]
 
 SOFT_HYPHEN = "­"
@@ -462,6 +462,10 @@ class Trim:
     end_lines: int = 0          # lines carrying text cut at the end (the next unit's)
     end_page: int | None = None  # the PDF page (from 0) the end cut starts on
     notes: tuple[str, ...] = ()  # what couldn't be decided (all text kept), for the log
+    # where the unit's own text runs, as (PDF page, line) from 0: from `begin` up to `stop`
+    # (excluded; None: to the end), for a viewer showing what was cut
+    begin: tuple[int, int] = (0, 0)
+    stop: tuple[int, int] | None = None
 
 
 def _norm(line: str) -> str:
@@ -608,7 +612,8 @@ def trim(text: str, chamber: str | None, day: date) -> Trim:
     bounds = [b for b, _ in segments[1:]] + [stop]
     return Trim(_region(pages, begin, stop), start is not None, end is not None, found_chamber,
                 tuple((ch, _region(pages, b, nxt)) for (b, ch), nxt in zip(segments, bounds)),
-                end_lines, end.page if end is not None else None, tuple(notes))
+                end_lines, end.page if end is not None else None, tuple(notes), begin,
+                (end.page, end.line) if end is not None else None)
 
 
 # ---- paragraphs ------------------------------------------------------------------------------
@@ -640,19 +645,35 @@ def is_heading(text: str) -> bool:
     return sum(1 for w in words if re.search(r"[A-Za-z]{3}", w)) >= 2
 
 
+def edge_marks(lines: list[str], printed: str | None) -> dict[int, str]:
+    """{line index: why it is dropped} for the lines `clean` drops from a page: its running
+    header ("running head"), page-number line ("page number"), signature mark ("signature
+    mark") and the OCR debris (lines with no letter or digit, "debris") at its top and bottom."""
+    marks: dict[int, str] = {}
+    for k in _edge_lines(lines):
+        line = lines[k].strip()
+        m = _BARE_NUMBER.match(line)
+        if _is_running_header(line):
+            marks[k] = "running head"
+        elif m and printed is not None and m.group(1) == printed:
+            marks[k] = "page number"
+    tail = [i for i, line in enumerate(lines) if _has_alnum(line) and i not in marks][-2:]
+    for k in tail:
+        if _SIGNATURE.match(lines[k].strip()):
+            marks[k] = "signature mark"
+    body = [i for i, line in enumerate(lines) if _has_alnum(line) and i not in marks]
+    first, last = (body[0], body[-1]) if body else (len(lines), -1)
+    for i, line in enumerate(lines):
+        if (i < first or i > last) and i not in marks and line.strip():
+            marks[i] = "debris"
+    return marks
+
+
 def _drop_edges(lines: list[str], printed: str | None) -> list[str]:
     """A page's lines without its running header, page-number line, signature mark and the
     OCR debris (lines with no letter or digit) at its top and bottom."""
-    keep = list(lines)
-    for k in _edge_lines(keep):
-        line = keep[k].strip()
-        m = _BARE_NUMBER.match(line)
-        if _is_running_header(line) or (m and printed is not None and m.group(1) == printed):
-            keep[k] = ""
-    tail = [i for i, line in enumerate(keep) if _has_alnum(line)][-2:]
-    for k in tail:
-        if _SIGNATURE.match(keep[k].strip()):
-            keep[k] = ""
+    marks = edge_marks(lines, printed)
+    keep = ["" if i in marks else line for i, line in enumerate(lines)]
     first = next((i for i, line in enumerate(keep) if _has_alnum(line)), len(keep))
     last = max((i for i, line in enumerate(keep) if _has_alnum(line)), default=-1)
     return [line for line in keep[first:last + 1]]

@@ -1,0 +1,389 @@
+"""`crecsearch inspect`: the trace of a unit (PDF page -> OCR lines -> paragraphs -> passages), the
+source tree, the PDF cache, the local server and the command."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import urllib.error
+import urllib.request
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from crecsearch import ocr
+from crecsearch.cli import Deps, main
+from crecsearch.config import Config
+from crecsearch.index import Index
+from crecsearch.indexer import PROGRESS_NAME, _write_raw
+from crecsearch.progress import Progress
+from crecsearch.sources import DEFAULT_REGISTRY, RawUnit, UnitRef
+from crecsearch.sources.crecb_scanned import ScannedSource
+from crecsearch.testing.fakes import make_pdf
+from crecsearch.viewer.catalog import Catalog, package_label
+from crecsearch.viewer.pdfcache import PdfCache, can_render
+from crecsearch.viewer.server import Viewer, load_words, make_server
+from crecsearch.viewer.trace import WordCheck, joined_columns, trace
+
+from crecsearch.testing.worlds import G73, P73
+
+SRC = ScannedSource()
+FIX = Path(__file__).parent / "fixtures"
+P35, G35 = "GPO-CRECB-1935-pt4-v79", "GPO-CRECB-1935-pt4-v79-6-2"
+
+
+def _raw(era: str, package: str, granule: str) -> RawUnit:
+    """A real scanned unit as the indexer keeps it (fixtures/CRECB-1873, CRECB-1935)."""
+    s = json.loads((FIX / era / f"{granule}.summary.json").read_text())
+    p = json.loads((FIX / era / "package-summary.json").read_text())
+    fields = {f["name"]: f["value"] for f in p["fields"]}
+    s["_package"] = {"volume": fields["volume"], "congress": p["congress"], "session": p["session"]}
+    return RawUnit(UnitRef("CRECB-scanned", package, granule), s,
+                   (FIX / era / f"{granule}.pdf.txt").read_bytes())
+
+
+def raw73() -> RawUnit:
+    return _raw("CRECB-1873", P73, G73)
+
+
+def raw35() -> RawUnit:
+    return _raw("CRECB-1935", P35, G35)
+
+
+def cfg(**settings) -> Config:
+    c = Config(sqlite3.connect(":memory:", check_same_thread=False))
+    for k, v in settings.items():
+        c.set(k, v)
+    return c
+
+
+# ---- ocr: what the viewer needs to know about cuts and drops ---------------------------------
+def test_edge_marks_say_why_each_line_is_dropped():
+    lines = ["•", "4 CONGRESSIONAL RECORD. MARCH 6,", "text of the page", "more text",
+             "LXXIX--255", "~"]
+    assert ocr.edge_marks(lines, "4") == {0: "debris", 1: "running head", 4: "signature mark",
+                                         5: "debris"}
+    assert ocr.edge_marks(["12", "body"], "12") == {0: "page number"}
+    assert ocr.edge_marks(["12", "body"], None) == {}
+
+
+def test_trim_reports_where_the_units_text_begins_and_stops():
+    raw = raw73()
+    text = raw.html.decode()
+    cut = ocr.trim(text, "senate", date(1873, 3, 6))
+    pages = text.split("\f")
+    begin_page, begin_line = cut.begin
+    assert pages[begin_page].split("\n")[begin_line].strip().upper().startswith("IN THE SENATE")
+    if cut.stop is not None:
+        assert cut.end_found and cut.stop[0] == cut.end_page
+
+
+# ---- the trace -------------------------------------------------------------------------------
+@pytest.mark.parametrize("make", [raw73, raw35])
+def test_kept_and_dropped_lines_are_exactly_the_trimmed_text(make):
+    raw = make()
+    t = trace(raw, SRC, cfg())
+    own = SRC._read(raw, SRC._title_and_chamber(raw.summary)[1], date.fromisoformat(t.date))
+    trimmed = ocr._strip_controls(own.cut.text).split("\f")
+    assert len(t.pages) == len(trimmed) == own.n_pages
+    for page, want in zip(t.pages, trimmed):
+        got = [ln.text for ln in page.lines if ln.status in ("kept", "dropped")]
+        assert got == (want.split("\n") if want else [])
+        assert page.printed == own.numbers[page.index]
+
+
+@pytest.mark.parametrize("make", [raw73, raw35])
+def test_chunks_are_the_passages_split_makes(make):
+    raw = make()
+    t = trace(raw, SRC, cfg())
+    unit = SRC.parse(raw)
+    want = [p for _, ps in SRC.split(unit, raw, cfg()) for p in ps]
+    assert t.chunks_from == "current code" and t.drift is None and t.error is None
+    assert [c.text for c in t.chunks] == [p.text for p in want]
+    assert [c.citation for c in t.chunks] == [p.citation for p in want]
+    assert all(c.pdf_start is not None for c in t.chunks)
+    # each chunk is listed on the PDF page whose printed number it starts on
+    for page in t.pages:
+        for n in page.chunks:
+            assert t.chunks[n].page_start == page.printed
+    assert sorted(n for p in t.pages for n in p.chunks) == list(range(len(t.chunks)))
+
+
+def test_paragraph_pieces_cover_every_paragraph_in_order():
+    raw = raw73()
+    t = trace(raw, SRC, cfg())
+    seen = [x.paragraph for p in t.pages for x in p.pieces if not x.continued]
+    assert seen == sorted(seen) and seen == list(range(len(seen)))
+    assert any(x.heading for p in t.pages for x in p.pieces)
+
+
+def test_overlap_marks_paragraphs_repeated_from_the_passage_before():
+    t = trace(raw73(), SRC, cfg(overlap_paragraphs="1"))
+    overlapping = [c for c in t.chunks if c.overlap]
+    assert overlapping
+    for c in overlapping:
+        prev = t.chunks[c.number - 1]
+        assert prev.debate_id == c.debate_id
+        assert prev.text.endswith(c.text[:c.overlap])
+    assert all(c.overlap == 0 for c in trace(raw73(), SRC, cfg(overlap_paragraphs="0")).chunks)
+
+
+def test_stored_passages_are_shown_and_drift_from_current_code_is_reported():
+    raw = raw73()
+    unit = SRC.parse(raw)
+    current = SRC.split(unit, raw, cfg())
+    same = trace(raw, SRC, cfg(), stored=current)
+    assert same.chunks_from == "index" and same.drift is None
+    d, ps = current[0]
+    older = [(d, [replace(ps[0], text="older text")] + list(ps[1:]))] + current[1:]
+    t = trace(raw, SRC, cfg(), stored=older)
+    assert t.chunks[0].text == "older text"
+    assert t.drift and "older code" in t.drift
+
+
+def test_a_refused_unit_still_shows_its_lines_and_a_draft_of_its_passages():
+    masthead = "CONGRESSIONAL RECORD\nPROCEEDINGS AND DEBATES OF THE SEVENTY-FOURTH CONGRESS\n" \
+               "The Senate met at 12 o'clock meridian.\nMr. ROBINSON. Mr. President, I move that " \
+               "the Senate proceed to the consideration of executive business."
+    raw = RawUnit(raw73().ref, raw73().summary, masthead.encode())
+    t = trace(raw, SRC, cfg(), stage="failed", error="refused")
+    assert t.refused and t.error == "refused"
+    assert t.chunks_from.startswith("current code (draft")
+    assert t.chunks and t.chunks[0].pdf_start == 0
+    assert t.pages[0].printed is None and t.pages[0].pieces
+
+
+def test_hyphens_joined_and_kept_are_marked():
+    t = trace(raw73(), SRC, cfg())
+    kinds = {ln.hyphen for p in t.pages for ln in p.lines}
+    assert {"joined", "soft"} & kinds
+    assert all(ln.status == "kept" for p in t.pages for ln in p.lines if ln.hyphen)
+
+
+def test_summary_and_json():
+    t = trace(raw35(), SRC, cfg())
+    s = t.summary
+    assert s["pages"] == len(t.pages) and s["passages"] == len(t.chunks)
+    assert s["passage_words"]["max"] <= 400
+    assert set(s["joined_pages"]) <= set(range(len(t.pages)))
+    json.dumps(t.to_json())
+
+
+def test_a_text_source_unit_is_traced_without_ocr():
+    from crecsearch.testing import factories as f
+
+    raw = RawUnit(UnitRef("CREC", "PKG", "U1"), {"title": "A daily article"}, b"one\ntwo\fthree")
+
+    class Plain:
+        def parse(self, raw):
+            return f.unit("U1")
+
+        def split(self, unit, raw, cfg):
+            return f.unit_with(unit, ["first passage", "second passage"])[1]
+
+    t = trace(raw, Plain(), cfg())
+    assert not t.scanned and len(t.pages) == 2 and len(t.chunks) == 2
+    assert t.pages[0].chunks == [0, 1]
+
+
+# ---- quality checks --------------------------------------------------------------------------
+def test_joined_columns_heuristic():
+    normal = ["a line of ordinary width here"] * 30
+    assert joined_columns(normal) == (False, 0.0)
+    joined = normal[:20] + ["a line of ordinary width here and another column beside it"] * 10
+    looks, share = joined_columns(joined)
+    assert looks and share == pytest.approx(10 / 30, abs=1e-3)
+    assert joined_columns(joined[:15]) == (False, 0.0)  # too few lines to judge
+
+
+def test_word_check_shapes_and_word_list():
+    shape = WordCheck()
+    assert shape.suspicious("req11") and shape.suspicious("·man's") and shape.suspicious("1l")
+    for fine in ("1873.", "$5,000", "H.R.1234", "2d", "73d", "S.5", "(Mr.", "Grant", "to-day"):
+        assert not shape.suspicious(fine), fine
+    listed = WordCheck({"consider", "suggest", "carry", "stop", "the"})
+    assert not listed.suspicious("considered") and not listed.suspicious("suggesting")
+    assert not listed.suspicious("carried") and not listed.suspicious("stopped")
+    assert listed.suspicious("tbe") and not listed.suspicious("Tbe")  # capitals: names pass
+    listed.extra = {"tbe"}
+    assert not listed.suspicious("tbe")
+
+
+def test_leader_rows_are_not_garbled_words():
+    from crecsearch.viewer.trace import _bad_spans
+
+    assert _bad_spans("Grant __________ -------------Iberia ______ •", WordCheck()) == []
+
+
+def test_load_words(tmp_path):
+    p = tmp_path / "w.txt"
+    p.write_text("Apple\nbanana\n")
+    assert load_words(str(p)) == {"apple", "banana"}
+    with pytest.raises(OSError):
+        load_words(str(tmp_path / "missing"))
+
+
+# ---- the catalog -----------------------------------------------------------------------------
+@pytest.fixture
+def home(tmp_path) -> Path:
+    """An index holding the 1873 unit (indexed) and the 1935 unit (failed, raw kept)."""
+    h = tmp_path / "CRECSearch"
+    r73, r35 = raw73(), raw35()
+    with Index(h) as idx:
+        unit = SRC.parse(r73)
+        dps = SRC.split(unit, r73, idx.config)
+        n = sum(len(ps) for _, ps in dps)
+        idx.add(unit, dps, np.zeros((n, 8), dtype=np.int8))
+        idx.flush_shards()
+    for r in (r73, r35):
+        _write_raw(h, r)
+    with Progress(h / PROGRESS_NAME) as pr:
+        pr.add_listed("CRECB-scanned", date(1873, 1, 1), date(1935, 12, 31),
+                      [(G73, P73, 1873), (r35.ref.granule_id, r35.ref.package_id, 1935)])
+        pr.mark_indexed([("CRECB-scanned", G73)], passages=n)
+        for _ in range(5):
+            pr.mark_failure("CRECB-scanned", r35.ref.granule_id, "refused: pages unreadable")
+    return h
+
+
+def test_package_labels():
+    assert package_label("GPO-CRECB-1935-pt4-v79") == "Volume 79, Part 4"
+    assert package_label("GPO-CRECB-1945-pt8", 91) == "Volume 91, Part 8"
+    assert package_label("GPO-CRECB-1945-pt8") == "Part 8"
+    assert package_label("STATUTE-36") == "Volume 36"
+    assert package_label("CREC-2005-03-04") == "Daily issue 2005-03-04"
+
+
+def test_tree_follows_source_year_part_day(home):
+    cat = Catalog(home)
+    assert cat.sources() == [{"source": "CRECB-scanned", "units": 2, "indexed": 1, "failed": 1}]
+    assert [y["year"] for y in cat.years("CRECB-scanned")] == [1873, 1935]
+    parts = cat.packages("CRECB-scanned", 1935)
+    assert parts == [{"package_id": "GPO-CRECB-1935-pt4-v79", "label": "Volume 79, Part 4",
+                      "units": 1, "indexed": 0, "failed": 1}]
+    (failed,) = cat.units("CRECB-scanned", "GPO-CRECB-1935-pt4-v79")
+    assert failed["stage"] == "failed" and failed["error"].startswith("refused")
+    assert failed["date"] == "1935-03-19" and failed["chamber"] == "house"
+    (ok,) = cat.units("CRECB-scanned", P73)
+    assert ok["stage"] == "indexed" and ok["passages"] > 0 and ok["date"] == "1873-03-06"
+    cat.close()
+
+
+def test_find_by_passage_unit_citation_and_date(home):
+    cat = Catalog(home)
+    stored = cat.stored("CRECB-scanned", G73)
+    p = stored[0][1][0]
+    for q in (p.passage_id, stored[0][0].debate_id, G73, "1873-03-06",
+              f"1 Cong. Rec. {p.page_start}"):
+        assert [h["unit_id"] for h in cat.find(q)] == [G73], q
+    assert [h["unit_id"] for h in cat.find(G35)] == [G35]
+    assert cat.find("nothing like this") == []
+    assert cat.random(stage="failed")["unit_id"] == G35
+    assert cat.stored("CRECB-scanned", G35) is None
+    cat.close()
+
+
+def test_catalog_needs_an_index(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        Catalog(tmp_path)
+
+
+# ---- the PDF cache ---------------------------------------------------------------------------
+URL = f"https://www.govinfo.gov/content/pkg/{P73}/pdf/{G73}.pdf"
+
+
+def test_pdf_cache_downloads_once_and_refuses_other_hosts(tmp_path):
+    calls = []
+    pdf = make_pdf(["page one", "page two"])
+    cache = PdfCache(tmp_path, download=lambda u: calls.append(u) or pdf)
+    assert cache.get(URL) == pdf and cache.get(URL) == pdf
+    assert calls == [URL]
+    for bad in ("https://api.govinfo.gov/packages/x/pdf", "http://www.govinfo.gov/x.pdf",
+                "https://example.com/x.pdf"):
+        with pytest.raises(ValueError):
+            cache.get(bad)
+
+
+def test_pdf_cache_keeps_to_its_size(tmp_path):
+    big = b"%PDF" + b"x" * 700_000
+    cache = PdfCache(tmp_path, limit_mb=1, download=lambda u: big)
+    cache.get(URL)
+    cache.get(URL.replace(".pdf", "-b.pdf"))
+    assert len(list(tmp_path.glob("*.pdf"))) == 1  # the older one went
+
+
+@pytest.mark.skipif(not can_render(), reason="pypdfium2/pillow not installed")
+def test_page_png(tmp_path):
+    cache = PdfCache(tmp_path, download=lambda u: make_pdf(["page one", "page two"]))
+    png = cache.page_png(URL, 1, width=300)
+    assert png.startswith(b"\x89PNG")
+    with pytest.raises(IndexError):
+        cache.page_png(URL, 5)
+
+
+# ---- the server ------------------------------------------------------------------------------
+@pytest.fixture
+def served(home, tmp_path):
+    cat = Catalog(home)
+    pdfs = PdfCache(tmp_path / "cache", download=lambda u: make_pdf(["p"] * 20))
+    server = make_server(Viewer(cat, DEFAULT_REGISTRY, cfg(), pdfs), 0)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    yield base
+    server.shutdown()
+    server.server_close()
+    cat.close()
+
+
+def get(url: str):
+    try:
+        with urllib.request.urlopen(url) as r:
+            return r.status, r.headers["Content-Type"], r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers["Content-Type"], e.read()
+
+
+def test_server_page_and_api(served):
+    code, ctype, body = get(served + "/")
+    assert code == 200 and ctype.startswith("text/html") and b"crecsearch inspect" in body
+    assert json.loads(get(served + "/api/sources")[2])[0]["source"] == "CRECB-scanned"
+    years = json.loads(get(served + "/api/years?source=CRECB-scanned")[2])
+    assert [y["year"] for y in years] == [1873, 1935]
+    unit = json.loads(get(served + f"/api/unit?source=CRECB-scanned&unit={G73}")[2])
+    assert unit["chunks_from"] == "index" and unit["pages"] and unit["chunks"]
+    failed = json.loads(get(served + "/api/unit?source=CRECB-scanned&unit=GPO-CRECB-1935-pt4-v79-6-2")[2])
+    assert failed["stage"] == "failed" and failed["chunks_from"] == "current code"
+    code, ctype, body = get(served + f"/pdf?source=CRECB-scanned&unit={G73}")
+    assert code == 200 and body.startswith(b"%PDF")
+    code, _, body = get(served + "/api/unit?source=CRECB-scanned&unit=nope")
+    assert code == 404 and "no unit" in json.loads(body)["error"]
+    assert get(served + "/nothing")[0] == 404
+
+
+@pytest.mark.skipif(not can_render(), reason="pypdfium2/pillow not installed")
+def test_server_page_image(served):
+    code, ctype, body = get(served + f"/page.png?source=CRECB-scanned&unit={G73}&page=2")
+    assert code == 200 and ctype == "image/png" and body.startswith(b"\x89PNG")
+
+
+# ---- the command -----------------------------------------------------------------------------
+def test_inspect_command_opens_the_page(home, capsys):
+    opened, served = [], []
+    deps = Deps(env={}, open_url=opened.append, serve=served.append)
+    assert main(["inspect", "--home", str(home), "--port", "0", G73], deps) == 0
+    out = capsys.readouterr().out
+    assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:")
+    assert opened[0].endswith(f"#CRECB-scanned/{G73}/1") and "read-only" in out
+    assert len(served) == 1
+
+
+def test_inspect_command_errors(home, tmp_path, capsys):
+    deps = Deps(env={}, open_url=lambda u: None, serve=lambda s: None)
+    assert main(["inspect", "--home", str(tmp_path / "none"), "--no-browser"], deps) == 1
+    assert "no index" in capsys.readouterr().err
+    assert main(["inspect", "--home", str(home), "--port", "0", "no-such-unit"], deps) == 1
+    assert "Nothing found" in capsys.readouterr().err

@@ -139,6 +139,36 @@ session. Each search reads the index afresh, so units a running build adds show 
 To run a list of searches in one go, put one per line in a file and feed it in:
 `crecsearch search < queries.txt > results.txt`.
 
+## Look at how a unit was read (PDF, OCR text, passages)
+
+`crecsearch inspect` opens a page in your browser that shows, one PDF page at a time, the scan,
+the OCR text as it was kept, and the paragraphs and passages made from it:
+
+```
+pip install -e "./crecsearch[viewer]"        # once: draws the PDF pages
+crecsearch inspect                           # pick a unit from the tree
+crecsearch inspect GPO-CRECB-1935-pt4-v79-6-2-d3-p1   # or open one: passage id, unit id,
+crecsearch inspect "79 Cong. Rec. 3980"               # citation or date (1935-03-19)
+```
+
+- The tree on the left follows the index: source, year, volume and part, sitting day, chamber.
+  Counts show units and how many were refused or failed; "Random refused" opens one of those.
+- The OCR column marks every line: cut (before the unit's opening, or the next unit's text),
+  dropped (running head, page number, signature mark, debris) or kept; line-end hyphens joined
+  (green) or kept (red); words that look garbled (wavy red). A word list makes that check
+  sharper; macOS has one at /usr/share/dict/words, used by default (`--words FILE` for another).
+- The passages column shows the passages as the index holds them, the part repeated from the
+  passage before (overlap) shaded. A refused unit shows a draft of what the current code would
+  cut. If the code has changed since the unit was indexed, a banner says how.
+- The page strip colours each PDF page by its share of garbled words; red pages look like two
+  columns read across (the to-do list's joined-columns check).
+- Keys: left/right arrows change page, `c` shows or hides cut lines, `w` garbled-word marks,
+  `p` passages or paragraphs, `z` a larger scan.
+
+It only reads the index (a running build is not disturbed). The one thing it writes is the PDF
+cache, `viewer-cache` in the index folder (2000 MB at most; `--cache-mb`). PDFs come from
+govinfo's public links, so no key is used. Ctrl+C stops it.
+
 ## 4. Sources
 
 * `crecsearch sources` lists the sources and the years each covers.
