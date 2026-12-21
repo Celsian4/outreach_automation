@@ -283,7 +283,7 @@ function renderUnit() {
     <header class="unit">
       <h2>${esc(u.title)}</h2>
       <div class="meta"><code>${esc(u.unit_id)}</code> · ${esc(u.source)} · ${esc(u.date || "")} · ${esc(u.chamber || "")}${u.volume ? " · vol. " + esc(u.volume) : ""}
-        · stage ${esc(u.stage || "unknown")}${u.pdf_url ? ` · <a href="${esc(u.pdf_url)}" target="_blank">${u.scan === "archive" ? "item on Internet Archive" : "PDF on govinfo"}</a>` : ""}</div>
+        · stage ${esc(u.stage || "unknown")}${u.pdf_url ? ` · <a href="${esc(u.pdf_url)}" target="_blank">${u.scan === "archive" ? "item on Internet Archive" : u.scan === "local" ? "PDF on Congress.gov" : "PDF on govinfo"}</a>` : ""}</div>
       ${banners.join("")}
       <div class="chips">${chips.join("")}</div>
     </header>
@@ -361,7 +361,7 @@ async function renderPage() {
   const head = `<h3>Scan <span class="r">${where}</span></h3>${p.label ? `<div class="plabel">${esc(p.label)}</div>` : ""}`;
   if (!u.scan) scan.innerHTML = head + '<div class="msg">No scan for this unit.</div>';
   else if (u.scan === "archive" || state.info.can_render) {
-    scan.innerHTML = head + `<div class="msg" id="imgmsg">Loading the page (the first view downloads it from ${u.scan === "archive" ? "Internet Archive" : "govinfo"})…</div>`;
+    scan.innerHTML = head + `<div class="msg" id="imgmsg">${u.scan === "local" ? "Loading the page from your PDF folder…" : `Loading the page (the first view downloads it from ${u.scan === "archive" ? "Internet Archive" : "govinfo"})…`}</div>`;
     const img = new Image();
     img.onload = () => { const m = $("#imgmsg"); if (m) m.replaceWith(img); };
     img.onerror = () => { const m = $("#imgmsg"); if (m) m.textContent = "Couldn't load the page image (offline, or the site didn't answer)."; };

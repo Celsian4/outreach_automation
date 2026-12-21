@@ -172,7 +172,8 @@ class UnitTrace:
     chunks: list[Chunk]
     summary: dict
     word_list: bool
-    scan: str | None = None     # "pdf" (govinfo PDF pages) or "archive" (Internet Archive leaves)
+    scan: str | None = None     # "pdf" (govinfo PDF pages), "archive" (Internet Archive leaves)
+    #                             or "local" (an imported unit's PDF, from inspect --pdfs DIR)
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -643,7 +644,7 @@ def t_pdf(unit) -> bool:
     return bool(unit and unit.pdf_url.startswith(PUBLIC))
 
 
-_LEAF_LINK = re.compile(r"/page/n(\d+)\b")
+_LEAF_LINK = re.compile(r"/page/n(\d+)\b|#page=(\d+)$")  # an IA leaf, or an imported PDF's page
 
 
 def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
@@ -713,7 +714,8 @@ def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
     for c in chunks:
         m = _LEAF_LINK.search(next((p.pdf_url for _, ps in debates for p in ps
                                     if p.passage_id == c.passage_id), "") or "")
-        c.pdf_start = c.pdf_end = int(m.group(1)) if m and int(m.group(1)) < len(pages) else None
+        leaf = (int(m.group(1)) if m.group(1) else int(m.group(2)) - 1) if m else None
+        c.pdf_start = c.pdf_end = leaf if leaf is not None and 0 <= leaf < len(pages) else None
     _place(pages, chunks)
     for p in pages:
         p.flags = _flags(p, [ln.text for ln in p.lines if ln.status != "dropped"])
@@ -728,10 +730,10 @@ def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
         date=(days[0].isoformat() if days and days[0] == days[-1]
               else f"{days[0].isoformat()} to {days[-1].isoformat()}" if days else None),
         chamber=unit.chamber if unit else None, volume=str(s.get("volume") or "") or None,
-        pdf_url=f"https://archive.org/details/{raw.ref.granule_id}",
+        pdf_url=s.get("pdf_url") or f"https://archive.org/details/{raw.ref.granule_id}",
         scanned=True, stage=stage, error=error, refused=None,
         chunks_from="index" if stored else ("current code" if current else "none"),
         drift=_drift(stored, current) if stored and current is not None else None,
         notes=notes, pages=pages, chunks=chunks, summary={}, word_list=check.has_list,
-        scan="archive")
+        scan="local" if s.get("pdf_url") else "archive")
     return _finish(t)

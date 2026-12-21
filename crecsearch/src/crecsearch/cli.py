@@ -1061,7 +1061,12 @@ def cmd_inspect(args, deps: Deps, argv) -> int:
     except OSError as exc:
         raise CliError(f"Can't read the word list {args.words}: {exc}") from None
     cache = Path(args.cache).expanduser() if args.cache else home / INSPECT_CACHE
-    viewer = Viewer(catalog, deps.registry, _config(home), PdfCache(cache, limit_mb=args.cache_mb), words)
+    local = Path(args.pdfs).expanduser() if args.pdfs else None
+    if local is not None and not local.is_dir():
+        catalog.close()
+        raise CliError(f"No folder of PDFs at {local}.")
+    viewer = Viewer(catalog, deps.registry, _config(home),
+                    PdfCache(cache, limit_mb=args.cache_mb, local=local), words)
     try:
         server = make_server(viewer, args.port)
     except OSError:
@@ -1078,6 +1083,8 @@ def cmd_inspect(args, deps: Deps, argv) -> int:
         url += f"#{hits[0]['source']}/{hits[0]['unit_id']}/1"
     print(f"Viewer at {url}")
     print(f"Index: {home} (read-only). PDFs cached in {cache} (up to {args.cache_mb} MB).")
+    if local is not None:
+        print(f"Imported units' pages from {local}.")
     if not can_render():
         print('Page images need pypdfium2: pip install -e "./crecsearch[viewer]". '
               "Until then the browser's own PDF viewer shows the page.")
@@ -1178,6 +1185,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-browser", action="store_true", help="don't open the browser")
     sp.add_argument("--cache", metavar="DIR", help=f"where PDFs are kept (default: {INSPECT_CACHE} in the index folder)")
     sp.add_argument("--cache-mb", type=int, default=2000, metavar="MB", help="PDF cache size (default 2000)")
+    sp.add_argument("--pdfs", metavar="DIR", help="folder of the PDFs imported units came from "
+                    "(<unit>.pdf; the AI OCR trial's Congress.gov session PDFs)")
     sp.add_argument("--words", metavar="FILE", help="word list for spotting garbled words "
                                                      "(default /usr/share/dict/words)")
     command("update", cmd_update, "nightly update (server)")

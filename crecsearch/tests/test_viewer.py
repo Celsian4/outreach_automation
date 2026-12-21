@@ -544,3 +544,87 @@ def test_server_globe_page_and_leaf_image(globe_home, tmp_path):
         server.shutdown()
         server.server_close()
         cat.close()
+
+
+# ---- the AI OCR trial: imported Globe units, pages from a local folder of PDFs ----------------
+TRIAL_ID = "congress-32-session-1-part-1"
+TRIAL_URL = f"https://www.congress.gov/congressional-globe/{TRIAL_ID}.pdf"
+
+
+def trial_raw(source: str = "globe-dots") -> RawUnit:
+    """globe_raw's pages as import_ocr.py writes them: session, Appendix and PDF link named."""
+    g = globe_raw()
+    summary = dict(g.summary, identifier=TRIAL_ID, title="Congressional Globe, 32th Congress, session 1, part 1",
+                   date="1851-12-01", year="1851", volume="", session=[32, 1], appendix=False,
+                   pdf_url=TRIAL_URL)
+    return RawUnit(UnitRef(source, TRIAL_ID, TRIAL_ID), summary, g.html)
+
+
+def test_an_imported_globe_unit_gets_the_leaf_trace_and_local_scans():
+    src = DEFAULT_REGISTRY.get("globe-dots")
+    t = trace(trial_raw(), src, cfg())
+    assert t.scan == "local" and t.pdf_url == TRIAL_URL
+    assert [p.printed for p in t.pages] == [None, "633", "634", "635", "636"]
+    assert "32d Cong., 1st Sess." in t.pages[1].label
+    _check_placed(t)
+    assert len({c.pdf_start for c in t.chunks}) == 4  # placed by the #page= links
+
+
+@pytest.fixture
+def trial_home(tmp_path) -> Path:
+    h = tmp_path / "CRECSearch-ocrtest"
+    raw = trial_raw()
+    _write_raw(h, raw)
+    with Progress(h / PROGRESS_NAME) as p:
+        p.add_listed("globe-dots", date(1851, 1, 1), date(1851, 12, 31), [(TRIAL_ID, TRIAL_ID, 1851)])
+        p.mark_downloaded("globe-dots", TRIAL_ID)
+    return h
+
+
+@pytest.mark.skipif(not can_render(), reason="needs pypdfium2 and pillow")
+def test_server_draws_imported_pages_from_the_local_pdf_folder(trial_home, tmp_path):
+    pdfs_dir = tmp_path / "globe-pdfs"
+    pdfs_dir.mkdir()
+    (pdfs_dir / f"{TRIAL_ID}.pdf").write_bytes(make_pdf(["p"] * 5))
+    cat = Catalog(trial_home)
+    pdfs = PdfCache(tmp_path / "cache", local=pdfs_dir,
+                    download=lambda u: pytest.fail("never downloaded"))
+    server = make_server(Viewer(cat, DEFAULT_REGISTRY, cfg(), pdfs), 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        head = json.loads(get(base + f"/api/unit?source=globe-dots&unit={TRIAL_ID}")[2])
+        assert head["scan"] == "local" and len(head["pages"]) == 5
+        code, ctype, body = get(base + f"/page.png?source=globe-dots&unit={TRIAL_ID}&page=3&width=300")
+        assert code == 200 and ctype == "image/png" and body[:4] == b"\x89PNG"
+        assert get(base + f"/page.png?source=globe-dots&unit={TRIAL_ID}&page=9")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        cat.close()
+
+
+def test_local_pdfs_only_from_the_folder(tmp_path):
+    pdfs_dir = tmp_path / "globe-pdfs"
+    pdfs_dir.mkdir()
+    (tmp_path / "secret.pdf").write_bytes(make_pdf(["p"]))
+    cache = PdfCache(tmp_path / "cache", local=pdfs_dir)
+    for bad in ("../secret", "/etc/passwd", "a/b", ""):
+        with pytest.raises(ValueError):
+            cache.local_path(bad)
+    with pytest.raises(FileNotFoundError, match="globe-pdfs"):
+        cache.local_path("congress-33-session-1-part-1")
+    with pytest.raises(ValueError, match="--pdfs"):
+        PdfCache(tmp_path / "cache").local_path("congress-33-session-1-part-1")
+
+
+def test_inspect_takes_a_pdf_folder(trial_home, tmp_path, capsys):
+    served = []
+    deps = Deps(env={}, open_url=lambda u: None, serve=served.append)
+    (tmp_path / "globe-pdfs").mkdir()
+    assert main(["inspect", "--home", str(trial_home), "--port", "0", "--no-browser",
+                 "--pdfs", str(tmp_path / "globe-pdfs")], deps) == 0
+    assert served[0].RequestHandlerClass.viewer.pdfs.local == tmp_path / "globe-pdfs"
+    assert "globe-pdfs" in capsys.readouterr().out
+    assert main(["inspect", "--home", str(trial_home), "--port", "0", "--no-browser",
+                 "--pdfs", str(tmp_path / "none")], deps) == 1

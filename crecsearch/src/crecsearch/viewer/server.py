@@ -127,6 +127,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(t.page_json(int(q.get("page", 0))))
             if url.path in ("/pdf", "/page.png"):
                 t = v.unit(q["source"], q["unit"])
+                if t.scan == "local":
+                    if url.path == "/pdf":
+                        path = v.pdfs.local_path(t.unit_id)
+                        return self._send(200, path.read_bytes(), "application/pdf")
+                    png = v.pdfs.local_png(t.unit_id, int(q.get("page", 0)),
+                                           width=max(200, min(2400, int(q.get("width", 1100)))))
+                    return self._send(200, png, "image/png")
                 if t.scan == "archive" and url.path == "/page.png":
                     data = v.pdfs.leaf_image(t.unit_id, int(q.get("page", 0)))
                     return self._send(200, data, "image/jpeg")
@@ -139,7 +146,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
         except RendererMissing as e:
             return self._json({"error": str(e)}, 501)
-        except (KeyError, ValueError, IndexError) as e:
+        except (KeyError, ValueError, IndexError, FileNotFoundError) as e:
             return self._json({"error": str(e).strip("'\"")}, 404)
         except Exception as e:  # shown on the page; the server keeps running
             traceback.print_exc()
