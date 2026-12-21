@@ -374,7 +374,9 @@ async function renderPage() {
   $("#ocrcol").innerHTML = '<h3>OCR text</h3><div class="msg" style="padding:12px">loading…</div>';
   $("#chunkcol").innerHTML = "";
   let d;
-  try { d = await pageData(p.index); } catch (e) { $("#ocrcol").innerHTML = `<div class="empty stage-failed">${esc(e.message)}</div>`; return; }
+  try { d = await pageData(p.index); } catch (e) {
+    const hint = e.message === "not found" ? " The viewer running is older than this page: stop it (Ctrl+C) and start crecsearch inspect again." : "";
+    $("#ocrcol").innerHTML = `<div class="empty stage-failed">${esc(e.message)}.${hint}</div>`; return; }
   if (state.page !== want || state.unit !== u) return;  // the reader moved on meanwhile
   // OCR text: each kept line coloured by the passage it belongs to
   const f = p.flags;
