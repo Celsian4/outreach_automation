@@ -373,6 +373,12 @@ def get(url: str):
         return e.code, e.headers["Content-Type"], e.read()
 
 
+def test_the_page_is_never_cached(served):
+    """An updated viewer must not run an hour-old copy of the page against its new API."""
+    with urllib.request.urlopen(served + "/") as r:
+        assert r.headers["Cache-Control"] == "no-store"
+
+
 def test_server_page_and_api(served):
     code, ctype, body = get(served + "/")
     assert code == 200 and ctype.startswith("text/html") and b"crecsearch inspect" in body
