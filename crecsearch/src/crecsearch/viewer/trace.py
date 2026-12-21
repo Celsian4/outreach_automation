@@ -13,11 +13,17 @@ For a scanned bound unit (CRECB-scanned) each PDF page shows:
 - quality flags: lines that look like two columns joined, the share of garbled words, the
   hyphens kept, a page with little or no text.
 
-Other sources (text from govinfo, not OCR) get the raw text split at form feeds and the passages
-only. Nothing here touches the network, the index or the raw files: the caller passes them in.
+The Globe (Internet Archive scans) gets the same, page by page (leaf by leaf): the running head
+the word boxes gave, the head lines dropped from the text, leaves left out (no agreed page number
+or session), and each leaf's printed page, date and session.
+
+Passages are placed by matching their words against the kept OCR lines (`_align`), so each page
+shows the part of every passage that lies on it, and each kept line knows its passages. Other
+sources (text from govinfo, not OCR) get the raw text split at form feeds and the passages only. Nothing here touches the network, the index or the raw files: the caller passes them in.
 """
 from __future__ import annotations
 
+import bisect
 import re
 import statistics
 from dataclasses import asdict, dataclass, field
@@ -102,6 +108,7 @@ class Line:
     note: str = ""              # why it was dropped or cut
     hyphen: str = ""            # "joined", "kept" (a line-end hyphen), "soft"
     bad: list[tuple[int, int]] = field(default_factory=list)  # garbled words: (start, end)
+    chunks: list[int] = field(default_factory=list)  # passages holding words of this line
 
 
 @dataclass
@@ -129,6 +136,8 @@ class Chunk:
     pdf_end: int | None
     overlap: int = 0            # characters at its start repeated from the passage before
     context: str = ""
+    aligned: bool = False       # its words were found in the OCR lines
+    parts: list[dict] = field(default_factory=list)  # [{page, text, first, last}] per PDF page
 
 
 @dataclass
@@ -137,8 +146,9 @@ class PageTrace:
     printed: str | None         # the printed page read from its running header
     lines: list[Line]
     pieces: list[Piece]
-    chunks: list[int]           # numbers of the chunks starting on it
+    chunks: list[int]           # numbers of the chunks with words on it, in order
     flags: dict
+    label: str = ""             # what else is known of the page (Globe: session, date)
 
 
 @dataclass
@@ -162,9 +172,31 @@ class UnitTrace:
     chunks: list[Chunk]
     summary: dict
     word_list: bool
+    scan: str | None = None     # "pdf" (govinfo PDF pages) or "archive" (Internet Archive leaves)
 
     def to_json(self) -> dict:
         return asdict(self)
+
+    def head_json(self) -> dict:
+        """The unit without its lines, paragraphs and passage texts (a reel holds 1,300 pages:
+        the page asks for one page at a time, `page_json`)."""
+        out = {k: v for k, v in asdict(self).items() if k not in ("pages", "chunks")}
+        out["pages"] = [{"index": p.index, "printed": p.printed, "label": p.label,
+                         "flags": p.flags, "chunks": p.chunks} for p in self.pages]
+        out["chunks"] = [{**{k: v for k, v in asdict(c).items() if k not in ("text", "parts")},
+                          "overlap_words": len(c.text[:c.overlap].split())} for c in self.chunks]
+        return out
+
+    def page_json(self, index: int) -> dict:
+        p = self.pages[index]
+        parts = []
+        for n in p.chunks:
+            c = self.chunks[n]
+            for part in c.parts:
+                if part["page"] == index:
+                    parts.append({"chunk": n, **part})
+        return {"index": index, "lines": [asdict(ln) for ln in p.lines],
+                "pieces": [asdict(x) for x in p.pieces], "parts": parts}
 
 
 # ---- per-page checks ---------------------------------------------------------------------------
@@ -257,6 +289,169 @@ def _drift(stored: list[tuple[Debate, Sequence[Passage]]],
             f"{len(b)} ({same} identical). The index was built with older code or settings.")
 
 
+# ---- placing passages on the OCR lines -------------------------------------------------------
+ALIGN_GRAM = 5     # words matched to find where a passage starts and ends
+ALIGN_TRIES = 40   # word positions tried at each end of a passage
+ALIGN_CHECK = 30   # words compared to confirm a match ...
+ALIGN_SHARE = 0.9  # ... of which this share must agree (OCR and passage text differ a little)
+ALIGN_CANDIDATES = 400  # matches of one opening tried before giving up
+
+
+_TOK = re.compile(r"[0-9a-z]+")
+_TOK_ANY = re.compile(r"[0-9A-Za-z]+")
+
+
+def _norm(token: str) -> str:
+    return re.sub(r"[^0-9a-z]", "", token.lower())
+
+
+def _stream(pages: list["PageTrace"]) -> list[tuple[str, int, int]]:
+    """The kept lines' words (runs of letters and digits, lower case) in reading order, as
+    (word, page, line); a word broken at a line end and joined is one word, on the line it
+    starts on."""
+    out: list[tuple[str, int, int]] = []
+    carry: tuple[str, int, int] | None = None
+    for p in pages:
+        for i, ln in enumerate(p.lines):
+            if ln.status != "kept" or not ln.text.strip():
+                continue
+            toks = _TOK.findall(ln.text.lower())
+            if carry is not None and toks:
+                toks[0] = carry[0] + toks[0]
+                out.append((toks.pop(0), carry[1], carry[2]))
+                carry = None
+            elif carry is not None:
+                out.append(carry)
+                carry = None
+            out += [(t, p.index, i) for t in toks]
+            if ln.hyphen in ("joined", "soft") and out and out[-1][1:] == (p.index, i):
+                carry = out.pop()
+    if carry is not None:
+        out.append(carry)
+    return out
+
+
+def _align(pages: list["PageTrace"], chunks: list["Chunk"]) -> None:
+    """Find each passage's words among the kept OCR lines: its parts per page (the passage's
+    words split where its matched span crosses a page) and, on each line, its passages. A
+    passage not found keeps one part, on the page its first printed page maps to."""
+    stream = _stream(pages)
+    if not stream or not chunks:
+        for c in chunks:
+            c.parts = [{"page": c.pdf_start, "text": c.text, "first": None, "last": None}] \
+                if c.pdf_start is not None else []
+        return
+    flat = " " + " ".join(w for w, _, _ in stream) + " "
+    starts, at = [], 1
+    for w, _, _ in stream:
+        starts.append(at)
+        at += len(w) + 1
+
+    seq = [w for w, _, _ in stream]
+
+    def find(toks: list[str], k: int, frm: int, back: bool = False) -> int | None:
+        """Where toks[k:k+g] is in the stream at or after `frm`, checked against the ALIGN_CHECK
+        words after it (or before it, `back`), so a common opening (`Mr. SMITH said that`) is
+        not taken for the passage."""
+        gram = " " + " ".join(toks[k:k + g]) + " "
+        at = starts[frm] - 1 if frm < len(starts) else len(flat)
+        for _ in range(ALIGN_CANDIDATES):
+            pos = flat.find(gram, at)
+            if pos < 0:
+                return None
+            hit = bisect.bisect_left(starts, pos + 1)
+            if back:
+                a, b = max(0, k + g - ALIGN_CHECK), k + g
+                mine, theirs = toks[a:b], seq[max(0, hit + g - (b - a)):hit + g]
+            else:
+                mine, theirs = toks[k:k + ALIGN_CHECK], seq[hit:hit + ALIGN_CHECK]
+            same = sum(x == y for x, y in zip(mine, theirs))
+            if same >= ALIGN_SHARE * len(mine):
+                return hit
+            at = pos + 1
+        return None
+
+    cursor = 0
+    for c in chunks:
+        words = [(m.start(), m.end(), m.group(0).lower()) for m in _TOK_ANY.finditer(c.text)]
+        toks = [w[2] for w in words]
+        g = min(ALIGN_GRAM, len(toks))
+        begin = end = None
+        for k in range(0, min(ALIGN_TRIES, len(toks) - g + 1)):
+            hit = find(toks, k, cursor)
+            if hit is not None:
+                begin = max(0, hit - k)
+                break
+        if begin is not None:
+            for k in range(len(toks) - g, max(-1, len(toks) - g - ALIGN_TRIES), -1):
+                hit = find(toks, k, begin, back=True)
+                if hit is not None:
+                    end = min(len(stream), hit + (len(toks) - k))
+                    break
+        if begin is None or end is None or end <= begin:
+            c.parts = [{"page": c.pdf_start, "text": c.text, "first": None, "last": None}] \
+                if c.pdf_start is not None else []
+            continue
+        c.aligned = True
+        cursor = begin
+        span = stream[begin:end]
+        by_page: list[list] = []  # [page, first line, last line, words]
+        for _, pg, ln in span:
+            if by_page and by_page[-1][0] == pg:
+                by_page[-1][2] = ln
+                by_page[-1][3] += 1
+            else:
+                by_page.append([pg, ln, ln, 1])
+            line = pages[pg].lines[ln]
+            if not line.chunks or line.chunks[-1] != c.number:
+                line.chunks.append(c.number)
+        total, done, parts = len(span), 0, []
+        for pg, first, last, n in by_page:
+            a = round(done / total * len(words))
+            done += n
+            b = round(done / total * len(words))
+            if b <= a and pg != by_page[-1][0]:
+                continue
+            lo = words[a][0] if a < len(words) else len(c.text)
+            hi = words[b - 1][1] if b >= 1 and b <= len(words) else len(c.text)
+            parts.append({"page": pg, "text": c.text[lo:hi], "first": first, "last": last})
+        parts[-1]["text"] = c.text[(words[round((total - by_page[-1][3]) / total * len(words))][0]
+                                    if len(by_page) > 1 else 0):]
+        c.parts = parts
+        c.pdf_start, c.pdf_end = by_page[0][0], by_page[-1][0]
+
+
+def _place(pages: list["PageTrace"], chunks: list["Chunk"]) -> None:
+    """Align, then list on each page the passages with words on it."""
+    _align(pages, chunks)
+    for p in pages:
+        p.chunks = []
+    for c in chunks:
+        for part in c.parts:
+            if part["page"] is not None and c.number not in pages[part["page"]].chunks:
+                pages[part["page"]].chunks.append(c.number)
+
+
+def _mark_hyphens(kept: list["Line"], words: Collection[str]) -> None:
+    """A kept line ending in a hyphen before a lower-case word: joined or kept (Ruling I)."""
+    for ln, nxt in zip(kept, kept[1:]):
+        body, after = ln.text.strip(), nxt.text.strip()
+        if body.endswith(ocr.SOFT_HYPHEN):
+            ln.hyphen = "soft"
+        elif body.endswith("-") and len(body) > 1 and body[-2].isalpha() and after[:1].islower():
+            left = re.search(r"[A-Za-z]*-$", body).group(0)[:-1]
+            right = re.match(r"[A-Za-z]*", after).group(0)
+            ln.hyphen = "kept" if ocr._keep_hyphen(left, right, words) else "joined"
+
+
+def _repeated(text: str) -> set[str]:
+    """Words seen often in the unit (names, terms of art): taken as real words."""
+    counts: dict[str, int] = {}
+    for m in re.finditer(r"[a-z]+", text):
+        counts[m.group(0)] = counts.get(m.group(0), 0) + 1
+    return {w for w, n in counts.items() if n >= REPEATED_WORD}
+
+
 # ---- the trace -------------------------------------------------------------------------------
 def trace(raw: RawUnit, src, cfg: "Config", *,
           stored: list[tuple[Debate, Sequence[Passage]]] | None = None,
@@ -266,9 +461,12 @@ def trace(raw: RawUnit, src, cfg: "Config", *,
     (None: not indexed)."""
     check = check or WordCheck()
     from crecsearch.sources.crecb_scanned import ScannedSource
+    from crecsearch.sources.globe import GlobeSource
 
     if isinstance(src, ScannedSource):
         return _trace_scanned(raw, src, cfg, stored, check, stage, error)
+    if isinstance(src, GlobeSource):
+        return _trace_globe(raw, src, cfg, stored, check, stage, error)
     return _trace_text(raw, src, cfg, stored, check, stage, error)
 
 
@@ -318,11 +516,7 @@ def _trace_scanned(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
     text = ocr._strip_controls(own.text)
     raw_pages = [ocr._lines(p) for p in text.split("\f")]
 
-    # words seen often in the unit count as real (names, terms of art)
-    counts: dict[str, int] = {}
-    for m in re.finditer(r"[a-z]+", text):
-        counts[m.group(0)] = counts.get(m.group(0), 0) + 1
-    check.extra = {w for w, n in counts.items() if n >= REPEATED_WORD}
+    check.extra = _repeated(text)
 
     words = ocr.vocabulary(cut.text, numbers)
     stop = cut.stop or (len(raw_pages), 0)
@@ -347,14 +541,7 @@ def _trace_scanned(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
                 if line.strip():
                     kept_seq.append(ln)
         pages.append(PageTrace(p, numbers[p], out, [], [], {}))
-    for ln, nxt in zip(kept_seq, kept_seq[1:]):
-        body, after = ln.text.strip(), nxt.text.strip()
-        if body.endswith(ocr.SOFT_HYPHEN):
-            ln.hyphen = "soft"
-        elif body.endswith("-") and len(body) > 1 and body[-2].isalpha() and after[:1].islower():
-            left = re.search(r"[A-Za-z]*-$", body).group(0)[:-1]
-            right = re.match(r"[A-Za-z]*", after).group(0)
-            ln.hyphen = "kept" if ocr._keep_hyphen(left, right, words) else "joined"
+    _mark_hyphens(kept_seq, words)
 
     # paragraphs, placed on PDF pages through their printed page (or a PDF label if refused)
     labels = list(numbers) if own.refused is None else [f"PDF {i + 1}" for i in range(len(raw_pages))]
@@ -389,9 +576,7 @@ def _trace_scanned(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
     else:
         chunks_from, debates = "none", []
     chunks = _chunks(debates, where)
-    for c in chunks:
-        if c.pdf_start is not None:
-            pages[c.pdf_start].chunks.append(c.number)
+    _place(pages, chunks)
     for p in pages:
         p.flags = _flags(p, raw_pages[p.index])
 
@@ -409,14 +594,20 @@ def _trace_scanned(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
         pdf_url=f"{PUBLIC}/content/pkg/{raw.ref.package_id}/pdf/{raw.ref.granule_id}.pdf",
         scanned=True, stage=stage, error=error, refused=own.refused, chunks_from=chunks_from,
         drift=_drift(stored, current) if stored and current is not None else None,
-        notes=notes, pages=pages, chunks=chunks, summary={}, word_list=check.has_list)
+        notes=notes, pages=pages, chunks=chunks, summary={}, word_list=check.has_list, scan="pdf")
     return _finish(t)
 
 
 def _trace_text(raw, src, cfg, stored, check, stage, error, *, notes=None) -> UnitTrace:
-    """A unit whose text came from govinfo as text (no OCR): its body split at form feeds, the
-    passages placed by their page labels where those can be found, else on the first page."""
+    """A unit whose text came from govinfo as text (no OCR): its body (tags removed) split at
+    form feeds, every passage on the first page."""
     body = raw.html.decode("utf-8", errors="replace")
+    if body.lstrip().startswith("<"):  # XML (Statutes) or HTML (daily Record): its text only
+        import html as _html
+
+        body = re.sub(r"<(?:br|p|section|paragraph|subsection|heading|num|pre|/pre)\b[^>]*>", "\n", body)
+        body = _html.unescape(re.sub(r"<[^>]+>", "", body))
+        body = re.sub(r"\n\s*\n+", "\n\n", body).strip()
     chunks_pages = body.split("\f")
     unit, current, why = _parse(src, raw, cfg)
     if why and not error:
@@ -429,6 +620,7 @@ def _trace_text(raw, src, cfg, stored, check, stage, error, *, notes=None) -> Un
         pages.append(PageTrace(i, None, lines, [], [], {}))
     for c in chunks:
         c.pdf_start = c.pdf_end = 0
+        c.parts = [{"page": 0, "text": c.text, "first": None, "last": None}]
         pages[0].chunks.append(c.number)
     for p in pages:
         p.flags = _flags(p, [ln.text for ln in p.lines])
@@ -442,5 +634,104 @@ def _trace_text(raw, src, cfg, stored, check, stage, error, *, notes=None) -> Un
         scanned=False, stage=stage, error=error, refused=None,
         chunks_from="index" if stored else ("current code" if current else "none"),
         drift=_drift(stored, current) if stored and current is not None else None,
-        notes=list(notes or []), pages=pages, chunks=chunks, summary={}, word_list=check.has_list)
+        notes=list(notes or []), pages=pages, chunks=chunks, summary={}, word_list=check.has_list,
+        scan="pdf" if t_pdf(unit) else None)
+    return _finish(t)
+
+
+def t_pdf(unit) -> bool:
+    return bool(unit and unit.pdf_url.startswith(PUBLIC))
+
+
+_LEAF_LINK = re.compile(r"/page/n(\d+)\b")
+
+
+def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
+    """A Globe item, leaf by leaf (see the module's docstring)."""
+    from crecsearch.sessions import session_label
+    from crecsearch.sources.globe import head_line_marks
+
+    s = raw.summary
+    info = s.get("pages") or []
+    texts = ocr._strip_controls(raw.html.decode("utf-8", errors="replace")).split("\f")
+    notes: list[str] = []
+    try:
+        kept = {p["leaf"]: p for p in src._pages(raw)}
+    except Exception as e:
+        kept = {}
+        notes.append(f"Its leaves could not be read: {e}")
+    check.extra = _repeated("\n".join(texts))
+    pages: list[PageTrace] = []
+    for i, text in enumerate(texts):
+        meta = info[i] if i < len(info) else {}
+        lines = [Line(h, "dropped", "running head (word boxes)") for h in meta.get("head") or []]
+        body = ocr._lines(text)
+        leaf = kept.get(i)
+        label = ""
+        if leaf is None:
+            lines += [Line(x, "cut-before", "leaf left out: no agreed page number or session")
+                      for x in body]
+            printed = None
+            label = "left out"
+        else:
+            heads = head_line_marks(text, leaf["page"], leaf["appendix"])
+            rest = [k for k in range(len(body)) if k not in heads]
+            edges = ocr.edge_marks([body[k] for k in rest], str(i))
+            edge_at = {rest[j]: why for j, why in edges.items()}
+            for k, x in enumerate(body):
+                if k in heads:
+                    lines.append(Line(x, "dropped", "running head line"))
+                elif k in edge_at:
+                    lines.append(Line(x, "dropped", edge_at[k]))
+                else:
+                    lines.append(Line(x, "kept", bad=_bad_spans(x, check)))
+            printed = str(leaf["page"])
+            c, n = leaf["session"]
+            label = (f"{session_label(c, n)}{' Appendix' if leaf['appendix'] else ''} · "
+                     f"{leaf['date'].isoformat()} · {leaf['chamber'] or 'chamber unknown'}")
+            if meta.get("dropped"):
+                label += f" · {meta['dropped']} sliver words dropped"
+        pages.append(PageTrace(i, printed, lines, [], [], {}, label))
+    kept_lines = [ln for p in pages for ln in p.lines if ln.status == "kept" and ln.text.strip()]
+    labels = [str(p["leaf"]) for p in kept.values()]
+    from crecsearch.sources.globe import _drop_head_lines
+
+    joined = "\f".join(_drop_head_lines(p["text"], p["page"], p["appendix"]) for p in kept.values())
+    words = ocr.vocabulary(joined, labels) if kept else set()
+    _mark_hyphens(kept_lines, words)
+    paras = ocr.clean(joined, labels, words=words) if kept else []
+    for n, para in enumerate(paras):
+        for k, piece in enumerate(ocr._split_at_pages(para)):
+            idx = int(piece.page) if piece.page is not None and piece.page.isdigit() else 0
+            pages[idx].pieces.append(Piece(piece.text, n, k > 0, ocr.is_heading(para.text)))
+
+    unit, current, why = _parse(src, raw, cfg)
+    if why and not error:
+        error = why
+    debates = stored or current or []
+    chunks = _chunks(debates, {})
+    for c in chunks:
+        m = _LEAF_LINK.search(next((p.pdf_url for _, ps in debates for p in ps
+                                    if p.passage_id == c.passage_id), "") or "")
+        c.pdf_start = c.pdf_end = int(m.group(1)) if m and int(m.group(1)) < len(pages) else None
+    _place(pages, chunks)
+    for p in pages:
+        p.flags = _flags(p, [ln.text for ln in p.lines if ln.status != "dropped"])
+    days = sorted(p["date"] for p in kept.values())
+    left_out = [i for i in range(len(pages)) if i not in kept and texts[i].strip()]
+    if left_out:
+        notes.append(f"{len(left_out)} of {len(pages)} leaves left out (no agreed page number or "
+                     f"session); they are greyed out.")
+    t = UnitTrace(
+        source=raw.ref.source, unit_id=raw.ref.granule_id, package_id=raw.ref.package_id,
+        title=str(s.get("title") or raw.ref.granule_id),
+        date=(days[0].isoformat() if days and days[0] == days[-1]
+              else f"{days[0].isoformat()} to {days[-1].isoformat()}" if days else None),
+        chamber=unit.chamber if unit else None, volume=str(s.get("volume") or "") or None,
+        pdf_url=f"https://archive.org/details/{raw.ref.granule_id}",
+        scanned=True, stage=stage, error=error, refused=None,
+        chunks_from="index" if stored else ("current code" if current else "none"),
+        drift=_drift(stored, current) if stored and current is not None else None,
+        notes=notes, pages=pages, chunks=chunks, summary={}, word_list=check.has_list,
+        scan="archive")
     return _finish(t)

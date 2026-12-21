@@ -121,10 +121,16 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path == "/api/random":
                 return self._json(v.catalog.random(q.get("stage") or None, q.get("source") or None))
             if url.path == "/api/unit":
-                return self._json(v.unit(q["source"], q["unit"]).to_json())
+                return self._json(v.unit(q["source"], q["unit"]).head_json())
+            if url.path == "/api/page":
+                t = v.unit(q["source"], q["unit"])
+                return self._json(t.page_json(int(q.get("page", 0))))
             if url.path in ("/pdf", "/page.png"):
                 t = v.unit(q["source"], q["unit"])
-                if not t.pdf_url:
+                if t.scan == "archive" and url.path == "/page.png":
+                    data = v.pdfs.leaf_image(t.unit_id, int(q.get("page", 0)))
+                    return self._send(200, data, "image/jpeg")
+                if t.scan != "pdf" or not t.pdf_url:
                     return self._json({"error": "this unit has no PDF link"}, 404)
                 if url.path == "/pdf":
                     return self._send(200, v.pdfs.get(t.pdf_url), "application/pdf")

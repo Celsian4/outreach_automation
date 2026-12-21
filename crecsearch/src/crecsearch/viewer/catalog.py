@@ -30,6 +30,7 @@ _ISO = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})\s*$")
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
            "september", "october", "november", "december")
 _DATE = re.compile(r"\b(" + "|".join(_MONTHS) + r")\s+(\d{1,2}),\s*(\d{4})\b", re.IGNORECASE)
+GLOBE = "globe"
 _CHAMBER_WORDS = {"senate": "senate", "house": "house", "extensions": "extensions"}
 
 
@@ -103,12 +104,19 @@ class Catalog:
 
     def packages(self, source: str, year: int) -> list[dict]:
         counts = self._counts("source=? AND year=?", (source, year), "package_id")
-        volumes: dict[str, int] = {}
+        volumes: dict[str, tuple[int, str, int]] = {}
         if self.record is not None:
-            volumes = dict(self.record.execute(
-                "SELECT package_id, max(volume) FROM units WHERE source=? AND year=? GROUP BY package_id",
-                (source, year)).fetchall())
-        return [{"package_id": k, "label": package_label(k, volumes.get(k)), **counts[k]}
+            volumes = {k: (v, t, n) for k, v, t, n in self.record.execute(
+                "SELECT package_id, max(volume), max(title), count(*) FROM units "
+                "WHERE source=? AND year=? GROUP BY package_id", (source, year))}
+
+        def label(k: str) -> str:
+            vol, title, n = volumes.get(k, (None, None, 0))
+            found = package_label(k, vol)
+            if found == k and n == 1 and title:  # an item that is its own unit (the Globe)
+                return " ".join(str(title).split())
+            return found
+        return [{"package_id": k, "label": label(k), **counts[k]}
                 for k in sorted(counts, key=_sort_key)]
 
     def units(self, source: str, package_id: str) -> list[dict]:
@@ -116,12 +124,15 @@ class Catalog:
         passages."""
         rows: dict[str, dict] = {}
         if self.record is not None:
-            for unit_id, day, chamber, title, n in self.record.execute(
+            for unit_id, day, chamber, title, n, first, last in self.record.execute(
                     "SELECT u.unit_id, u.date, u.chamber, u.title, "
-                    "(SELECT count(*) FROM passages p WHERE p.unit = u.id) "
+                    "(SELECT count(*) FROM passages p WHERE p.unit = u.id), "
+                    "(SELECT min(d.date) FROM debates d WHERE d.unit = u.id), "
+                    "(SELECT max(d.date) FROM debates d WHERE d.unit = u.id) "
                     "FROM units u WHERE u.source=? AND u.package_id=?", (source, package_id)):
                 rows[unit_id] = {"unit_id": unit_id, "date": day, "chamber": chamber,
-                                 "title": title, "stage": "indexed", "error": None, "passages": n}
+                                 "title": title, "stage": "indexed", "error": None, "passages": n,
+                                 "dates": [first or day, last or day]}
         if self.progress is not None:
             for unit_id, stage, error in self.progress.execute(
                     "SELECT unit_id, stage, last_error FROM units WHERE source=? AND package_id=?",
@@ -131,8 +142,22 @@ class Catalog:
                     row = rows[unit_id] = {"unit_id": unit_id, "passages": 0,
                                            **self._from_raw(source, package_id, unit_id)}
                 row["stage"], row["error"] = stage, error
+        for row in rows.values():
+            issue = self._issue_date(source, package_id, row["unit_id"]) if source == GLOBE else None
+            if issue:  # an issue's own date; its pages are dated by the sittings they report
+                row["date"] = issue
+            row.setdefault("dates", [row["date"], row["date"]])
         return sorted(rows.values(), key=lambda r: (r["date"] or "9999", r["chamber"] or "",
                                                     r["unit_id"]))
+
+    def _issue_date(self, source: str, package_id: str, unit_id: str) -> str | None:
+        """A Globe item's own date (Internet Archive's `date`), from its kept raw summary."""
+        try:
+            js, _ = raw_paths(self.home, UnitRef(source, package_id, unit_id))
+            value = str(json.loads(gzip.decompress(js.read_bytes())).get("date") or "")
+        except (OSError, ValueError):
+            return None
+        return value[:10] if re.match(r"\d{4}-\d\d-\d\d", value) else None
 
     def _from_raw(self, source: str, package_id: str, unit_id: str) -> dict:
         """date, chamber, title from a unit's kept raw summary (none known if it isn't kept)."""
@@ -144,6 +169,9 @@ class Catalog:
             return out
         title = " ".join(str(s.get("title") or unit_id).split())
         out.update(title=title, raw=True)
+        if re.match(r"\d{4}-\d\d-\d\d", str(s.get("date") or "")):  # a Globe item's date
+            out["date"] = str(s["date"])[:10]
+            return out
         m = _DATE.search(title)
         if m:
             try:

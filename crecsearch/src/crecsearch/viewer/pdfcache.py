@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Callable
@@ -16,6 +17,7 @@ from urllib.parse import urlparse
 __all__ = ["PdfCache", "RendererMissing", "can_render"]
 
 ALLOWED_HOSTS = {"www.govinfo.gov"}  # public links only: no API key is ever sent
+IMAGE_HOSTS = {"archive.org"}        # Internet Archive leaf images (the Globe)
 DEFAULT_CACHE_MB = 2000
 
 
@@ -32,6 +34,16 @@ def can_render() -> bool:
     return True
 
 
+def _fetch(url: str) -> bytes:
+    import httpx
+
+    from crecsearch.govinfo import tls_verify
+
+    r = httpx.get(url, timeout=120.0, follow_redirects=True, verify=tls_verify())
+    r.raise_for_status()
+    return r.content
+
+
 def _download(url: str) -> bytes:
     import httpx
 
@@ -46,10 +58,12 @@ def _download(url: str) -> bytes:
 
 class PdfCache:
     def __init__(self, folder: Path, *, limit_mb: int = DEFAULT_CACHE_MB,
-                 download: Callable[[str], bytes] = _download):
+                 download: Callable[[str], bytes] = _download,
+                 fetch: Callable[[str], bytes] = _fetch):
         self.folder = Path(folder)
         self.limit = limit_mb * 1024 * 1024
         self.download = download
+        self.fetch = fetch
         self._lock = threading.Lock()
 
     def path(self, url: str) -> Path:
@@ -75,8 +89,30 @@ class PdfCache:
             self._trim(keep=path)
         return data
 
+    def leaf_image(self, ident: str, leaf: int) -> bytes:
+        """An Internet Archive item's leaf `leaf` (from 0) as JPEG, cached like the PDFs."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", ident or "") or leaf < 0:
+            raise ValueError(f"not an archive.org item and leaf: {ident!r} {leaf}")
+        url = f"https://archive.org/download/{ident}/page/n{leaf}.jpg"
+        path = self.folder / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".jpg")
+        with self._lock:
+            if path.is_file():
+                os.utime(path)
+                return path.read_bytes()
+        data = self.fetch(url)
+        if not data.startswith(b"\xff\xd8"):
+            raise ValueError(f"not a JPEG at {url}")
+        with self._lock:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+            self._trim(keep=path)
+        return data
+
     def _trim(self, keep: Path) -> None:
-        files = sorted(self.folder.glob("*.pdf"), key=lambda p: p.stat().st_mtime)
+        files = sorted([*self.folder.glob("*.pdf"), *self.folder.glob("*.jpg")],
+                       key=lambda p: p.stat().st_mtime)
         total = sum(p.stat().st_size for p in files)
         for p in files:
             if total <= self.limit:
