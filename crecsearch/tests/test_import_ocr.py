@@ -1,0 +1,110 @@
+"""scripts/import_ocr.py: the AI OCR trial's page JSON into a test index home."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+from crecsearch.config import Config
+from crecsearch.indexer import _read_raw
+from crecsearch.sources import UnitRef, get
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+spec = importlib.util.spec_from_file_location("import_ocr", SCRIPTS / "import_ocr.py")
+imp = importlib.util.module_from_spec(spec)
+sys.modules["import_ocr"] = imp
+spec.loader.exec_module(imp)
+
+SPEECH = ("Mr. SMITH said that the bill for the relief of the settlers upon the public lands "
+          "ought to pass, for the reasons which he had stated to the Senate at some length. ")
+
+
+@pytest.mark.parametrize("stem,want", [
+    ("congress-33-session-1-part-1", (33, 1, 1, False)),
+    ("congress-25-session-2", (25, 2, None, False)),
+    ("congress-33-session-1-appendix", (33, 1, None, True)),
+    ("congress-33-session-1-appendix-part-2", (33, 1, 2, True)),
+    ("congress-33-session-1-part-3-appendix", (33, 1, 3, True)),
+    ("congress-35-special-session", (35, 0, None, False)),
+    ("congress-35-senate-special-session-1", (35, 0, None, False)),
+    ("congress-33-session-1-part-1 (1)", None),
+    ("globe-index", None),
+])
+def test_file_names(stem, want):
+    assert imp.parse_name(stem) == want
+
+
+def test_page_record_puts_header_blocks_in_the_head_and_drops_footers():
+    page = {"blocks": [
+        {"label": "header", "bbox": [0, 0, 1, 1], "text": "633 THE CONGRESSIONAL GLOBE. February 25,"},
+        {"label": "header", "bbox": [0, 0, 1, 1], "text": "1854."},
+        {"label": "title", "bbox": [0, 0, 1, 1], "text": "IN SENATE."},
+        {"label": "text", "bbox": [0, 0, 1, 1], "text": "Mr. CLAY said that the"},
+        {"label": "text", "bbox": [0, 0, 1, 1], "text": "bill ought to pass."},
+        {"label": "text", "bbox": [0, 0, 1, 1], "text": "Mr. CASS replied."},
+        {"label": "footer", "bbox": [0, 0, 1, 1], "text": "40"},
+    ]}
+    head, body = imp.page_record(page)
+    # a page number at either end of a head line stands on its own (the Globe reads it so)
+    assert head == ["633", "THE CONGRESSIONAL GLOBE. February 25,", "1854."]
+    # blocks are paragraphs, but a block ending mid-sentence runs on into a lower-case next one
+    assert body == "IN SENATE.\n\nMr. CLAY said that the\nbill ought to pass.\n\nMr. CASS replied."
+    assert "40" not in body
+
+
+def _write_pages(out: Path, stem: str, engine: str, pages: dict[int, dict]) -> None:
+    d = out / stem / engine
+    d.mkdir(parents=True, exist_ok=True)
+    for n, page in pages.items():
+        (d / f"p{n:04d}.json").write_text(json.dumps({"page": n, "seconds": 2.0, **page}))
+
+
+def _globe_page(number: int) -> dict:
+    return {"blocks": [{"label": "header", "bbox": [0, 0, 1, 1], "text": f"{number}"},
+                       {"label": "header", "bbox": [0, 0, 1, 1], "text": "THE CONGRESSIONAL GLOBE."},
+                       {"label": "header", "bbox": [0, 0, 1, 1], "text": "Feb. 27, 1863."},
+                       {"label": "text", "bbox": [0, 0, 1, 1], "text": SPEECH * 30}]}
+
+
+def test_import_writes_downloaded_units_that_parse_with_the_session_from_the_name(tmp_path):
+    out, home = tmp_path / "out", tmp_path / "home"
+    stem = "congress-37-session-3-part-1"
+    # page 3 failed on Colab: the unit still has a leaf for it, so leaves stay PDF pages
+    _write_pages(out, stem, "paddle", {1: _globe_page(1301), 2: _globe_page(1302),
+                                       4: _globe_page(1304), 5: _globe_page(1305)})
+    _write_pages(out, "not-a-globe-file", "paddle", {1: _globe_page(1)})
+    rows, refused = imp.import_engine(out, "paddle", home)
+    assert refused == ["not-a-globe-file"]
+    (row,) = rows
+    assert row["file"] == stem and row["pages"] == 5 and row["ocr_pages"] == 4
+    assert row["seconds_per_page"] == 2.0
+    con = sqlite3.connect(home / "progress.db")
+    assert con.execute("SELECT source, unit_id, package_id, year, stage FROM units").fetchall() == [
+        ("globe-paddle", stem, stem, 1862, "downloaded")]
+    raw = _read_raw(home, UnitRef("globe-paddle", stem, stem))
+    assert raw.summary["session"] == [37, 3] and raw.summary["appendix"] is False
+    assert raw.summary["pdf_url"] == f"https://www.congress.gov/congressional-globe/{stem}.pdf"
+    assert len(raw.summary["pages"]) == 5 and len(raw.html.decode().split("\f")) == 5
+    src = get("globe-paddle")
+    unit = src.parse(raw)
+    passages = [p for _, ps in src.split(unit, raw, Config(sqlite3.connect(":memory:"))) for p in ps]
+    assert passages and all(p.citation.startswith("Cong. Globe, 37th Cong., 3d Sess. 130")
+                            for p in passages)
+    assert row["numbered_pages"] == 4 and 0 <= row["garbled_share"] < 0.5
+    # running it again changes nothing and keeps one unit
+    imp.import_engine(out, "paddle", home)
+    assert con.execute("SELECT count(*) FROM units").fetchone() == (1,)
+
+
+def test_the_summary_estimates_the_full_globe(tmp_path):
+    out, home = tmp_path / "out", tmp_path / "home"
+    _write_pages(out, "congress-37-session-3-part-1", "dots", {1: _globe_page(1301)})
+    rows, _ = imp.import_engine(out, "dots", home)
+    line = imp.estimate(rows, units_per_hour=2.0, pages=115_000)
+    # 2 s a page, 115,000 pages: ~63.9 hours, 2 units an hour at $0.10 a unit
+    assert line["hours"] == pytest.approx(63.9, abs=0.1)
+    assert line["dollars"] == pytest.approx(12.78, abs=0.01)
