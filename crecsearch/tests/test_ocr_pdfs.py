@@ -290,3 +290,11 @@ def test_a_batch_engine_gets_pages_in_batches_and_a_bad_page_fails_alone(tmp_pat
     got = ocr.run(eng, pdfs, tmp_path / "out2", files=None, pages=None, dpi=200, batch=4)
     assert got["congress-33-session-1-part-1"]["failed"] == [3]
     assert got["congress-33-session-1-part-1"]["done"] == 4
+
+
+def test_run_shows_a_progress_bar(tmp_path, capsys):
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    _image_pdf(pdfs / "congress-33-session-1-part-1.pdf", 2)
+    ocr.run(FakeEngine(), pdfs, tmp_path / "out", files=None, pages=None, progress=True)
+    assert "2/2" in capsys.readouterr().err

@@ -25,6 +25,7 @@ import html
 import json
 import re
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -33,6 +34,40 @@ from crecsearch.index import DB_NAME
 from crecsearch.progress import Progress
 from crecsearch.sources import RawUnit, UnitRef, get
 from crecsearch.sources.globe import session_span
+
+
+class _Bar:
+    """tqdm when it is installed, else a plain line every few seconds (stderr)."""
+
+    def __init__(self, total: int, desc: str, initial: int = 0, enabled: bool = True):
+        self.total, self.desc, self.n, self.enabled = total, desc, initial, enabled
+        self._tq, self._last = None, 0.0
+        if not enabled:
+            return
+        try:
+            from tqdm import tqdm
+            self._tq = tqdm(total=total, initial=initial, desc=desc, unit="page", dynamic_ncols=True)
+        except ImportError:
+            pass
+
+    def update(self, k: int = 1) -> None:
+        self.n += k
+        if self._tq is not None:
+            self._tq.update(k)
+        elif self.enabled and (time.time() - self._last > 3 or self.n >= self.total):
+            self._last = time.time()
+            print(f"{self.desc}: {self.n}/{self.total} pages", file=sys.stderr, flush=True)
+
+    def write(self, text: str) -> None:
+        if self._tq is not None:
+            self._tq.write(text)
+        else:
+            print(text, flush=True)
+
+    def close(self) -> None:
+        if self._tq is not None:
+            self._tq.close()
+
 
 PDF_URL = "https://www.congress.gov/congressional-globe/{stem}.pdf"
 UNIT_DOLLARS = 0.10
@@ -128,7 +163,8 @@ def _garbled_share(texts: list[str]) -> float | None:
     return round(bad / words, 4) if words else None
 
 
-def import_engine(out: Path, engine: str, home: Path) -> tuple[list[dict], list[str]]:
+def import_engine(out: Path, engine: str, home: Path, *, progress: bool = False
+                  ) -> tuple[list[dict], list[str]]:
     """Write each PDF's pages for `engine` as a unit of globe-<engine> in `home`; returns
     (one summary row per file, the file names refused)."""
     out, home = Path(out).expanduser(), Path(home).expanduser()
@@ -151,7 +187,9 @@ def import_engine(out: Path, engine: str, home: Path) -> tuple[list[dict], list[
             continue
         last = max(pages)
         info, texts = [], []
+        bar = _Bar(last, f"{engine} {stem}", enabled=progress)
         for n in range(1, last + 1):
+            bar.update()
             head, body, boxes = page_layout(pages[n]) if n in pages else ([], "", [])
             offset = sum(len(t) + 1 for t in texts)  # spans in the unit's whole text ("\f" joined)
             for box in boxes:
@@ -171,6 +209,7 @@ def import_engine(out: Path, engine: str, home: Path) -> tuple[list[dict], list[
                    "session": [congress, session], "appendix": appendix,
                    "pdf_url": PDF_URL.format(stem=stem), "engine": engine,
                    "model": next(iter(pages.values())).get("model", "")}
+        bar.close()
         ref = UnitRef(source, stem, stem)
         raw = RawUnit(ref, summary, "\f".join(texts).encode("utf-8"))
         indexer._write_raw(home, raw)
@@ -218,7 +257,7 @@ def main(argv=None) -> int:
         print(f"note: {home} has an index (record.db); the units are added beside it", file=sys.stderr)
     refused_all = set()
     for engine in args.engine:
-        rows, refused = import_engine(args.out, engine, home)
+        rows, refused = import_engine(args.out, engine, home, progress=True)
         refused_all.update(refused)
         if not rows:
             print(f"{engine}: no pages found")

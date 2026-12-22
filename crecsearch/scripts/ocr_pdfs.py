@@ -361,6 +361,40 @@ class PdfTextEngine:
                  for t in text_layer(pdf, index)], False, size)
 
 
+
+class _Bar:
+    """tqdm when it is installed, else a plain line every few seconds (stderr)."""
+
+    def __init__(self, total: int, desc: str, initial: int = 0, enabled: bool = True):
+        self.total, self.desc, self.n, self.enabled = total, desc, initial, enabled
+        self._tq, self._last = None, 0.0
+        if not enabled:
+            return
+        try:
+            from tqdm import tqdm
+            self._tq = tqdm(total=total, initial=initial, desc=desc, unit="page", dynamic_ncols=True)
+        except ImportError:
+            pass
+
+    def update(self, k: int = 1) -> None:
+        self.n += k
+        if self._tq is not None:
+            self._tq.update(k)
+        elif self.enabled and (time.time() - self._last > 3 or self.n >= self.total):
+            self._last = time.time()
+            print(f"{self.desc}: {self.n}/{self.total} pages", file=sys.stderr, flush=True)
+
+    def write(self, text: str) -> None:
+        if self._tq is not None:
+            self._tq.write(text)
+        else:
+            print(text, flush=True)
+
+    def close(self) -> None:
+        if self._tq is not None:
+            self._tq.close()
+
+
 # ---- the run -----------------------------------------------------------------------------------
 def _write_bytes(path: Path, data: bytes) -> None:
     tmp = path.with_name(path.name + ".tmp")
@@ -407,7 +441,8 @@ def _read_chunk(engine, images: list, workers: int, batch: int) -> list:
 
 
 def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | None,
-        dpi: int = 200, log=print, *, workers: int = 1, batch: int = 1) -> dict:
+        dpi: int = 200, log=print, *, workers: int = 1, batch: int = 1,
+        progress: bool = False) -> dict:
     """OCR every page (or the first `pages`) of each PDF in `pdfs` (or just `files`); per PDF:
     {"pages", "done", "failed": [page numbers], "seconds"}. `workers`: pages sent to the model
     at once (a server, such as dots on vLLM, batches them on the GPU); `batch`: pages per call
@@ -429,6 +464,8 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
         dest.mkdir(parents=True, exist_ok=True)
         todo = [i for i in range(last) if not (dest / f"p{i + 1:04d}.json").exists()]
         done, failed, spent = last - len(todo), [], 0.0
+        bar = _Bar(last, pdf.stem, initial=done, enabled=progress)
+        say = bar.write if progress else log
         for k in range(0, len(todo), group):
             chunk = todo[k:k + group]
             t = time.time()
@@ -456,10 +493,11 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
                     sizes.append((0, 0) if isinstance(im, Exception) else im.size)
             seconds = (time.time() - t) / len(chunk)
             for i, res, (width, height) in zip(chunk, results, sizes):
+                bar.update()
                 if isinstance(res, Exception):  # one bad page never stops the run
                     failed.append(i + 1)
-                    log(f"{pdf.name} page {i + 1}: FAILED {type(res).__name__}: {res}")
-                    log("".join(traceback.format_exception(type(res), res, res.__traceback__, limit=2)).rstrip())
+                    say(f"{pdf.name} page {i + 1}: FAILED {type(res).__name__}: {res}")
+                    say("".join(traceback.format_exception(type(res), res, res.__traceback__, limit=2)).rstrip())
                     continue
                 spent += seconds
                 if res.get("raw") is not None:  # the model's own reply, for anything the blocks lost
@@ -473,7 +511,9 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
                     "seconds": round(seconds, 2), "truncated": bool(res.get("truncated")),
                     "unparsed": bool(res.get("unparsed")), "blocks": res["blocks"]})
                 done += 1
-            log(f"{pdf.name}: {done}/{last} pages ({seconds:.1f} s a page lately)")
+            if not progress:
+                log(f"{pdf.name}: {done}/{last} pages ({seconds:.1f} s a page lately)")
+        bar.close()
         summary[pdf.stem] = {"pages": last, "done": done, "failed": failed, "seconds": round(spent, 1)}
         log(f"{pdf.name}: done {done}/{last}, failed {len(failed)}, {spent:.0f} s")
     return summary
@@ -504,7 +544,8 @@ def main(argv=None) -> int:
         engine = PdfTextEngine()
     workers = a.workers or (16 if a.engine == "dots" else 1)
     batch = a.batch or (8 if a.engine == "paddle" and a.paddle_server else 1)
-    summary = run(engine, a.pdfs, a.out, a.files, a.pages, a.dpi, workers=workers, batch=batch)
+    summary = run(engine, a.pdfs, a.out, a.files, a.pages, a.dpi, workers=workers, batch=batch,
+                  progress=True)
     (a.out / f"summary-{a.engine}.json").write_text(json.dumps(summary, indent=1))
     failed = sum(len(s["failed"]) for s in summary.values())
     print(f"Finished: {sum(s['done'] for s in summary.values())} pages, {failed} failed"

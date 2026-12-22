@@ -142,3 +142,10 @@ def test_the_unit_keeps_each_pages_boxes_and_size(tmp_path):
     text = raw.html.decode()
     s, e = leaf["boxes"][3]["span"]
     assert text[s:e].startswith("Mr. SMITH said")
+
+
+def test_progress_bar_counts_the_pages(tmp_path, capsys):
+    out, home = tmp_path / "out", tmp_path / "home"
+    _write_pages(out, "congress-37-session-3-part-1", "paddle", {1: _globe_page(1301), 2: _globe_page(1302)})
+    imp.import_engine(out, "paddle", home, progress=True)
+    assert "2/2" in capsys.readouterr().err
