@@ -9,7 +9,9 @@ globe-<engine> at stage downloaded, its raw files written as the Globe source re
 header blocks are each page's head, the other blocks (footers left out) its text. The session
 and the Appendix come from the file name (congress-33-session-1-part-1, ...-appendix, ...); a
 name it can't read is refused and listed, never guessed. A page that failed on Colab is kept as
-an empty leaf, so leaf n is always PDF page n + 1. Running it again rewrites the same units.
+an empty leaf, so leaf n is always PDF page n + 1. Each leaf keeps every block's box and where its
+text sits in the unit's text (for highlighting on the scan later). Running it again rewrites
+the same units.
 
 Prints, per file and engine, the pages, the pages that got a printed page number and a session,
 the share of words that look garbled, seconds a page, and what OCR'ing the whole Globe would
@@ -75,13 +77,20 @@ def _head_lines(text: str) -> list[str]:
     return out
 
 
-def page_record(page: dict) -> tuple[list[str], str]:
-    """(head lines, body text) of one page's JSON: header blocks are the head; the other blocks
-    in reading order are the text, a blank line between blocks unless one ends mid-sentence and
-    the next starts in lower case (a paragraph running on into the next column)."""
-    head, body = [], ""
+def page_layout(page: dict) -> tuple[list[str], str, list[dict]]:
+    """(head lines, body text, boxes) of one page's JSON: header blocks are the head; the other
+    blocks in reading order are the text, a blank line between blocks unless one ends
+    mid-sentence and the next starts in lower case (a paragraph running on into the next
+    column). Every block keeps its box (page-image pixels), label, Paddle merge group and
+    `span`, where its text sits in the body ([start, end), None for head, footer and empty
+    blocks), so a passage can later be shown as a highlight on the scan."""
+    head, body, boxes = [], "", []
     for b in page.get("blocks") or []:
         text = str(b.get("text") or "").strip()
+        box = {"label": b.get("label"), "bbox": b.get("bbox"), "span": None}
+        if b.get("group") is not None:
+            box["group"] = b["group"]
+        boxes.append(box)
         if not text:
             continue
         if b.get("label") == "header":
@@ -92,7 +101,14 @@ def page_record(page: dict) -> tuple[list[str], str]:
             if body:
                 runs_on = body[-1] not in _ENDS and text[:1].islower()
                 body += "\n" if runs_on else "\n\n"
+            box["span"] = [len(body), len(body) + len(text)]
             body += text
+    return head, body, boxes
+
+
+def page_record(page: dict) -> tuple[list[str], str]:
+    """(head lines, body text): page_layout without the boxes."""
+    head, body, _ = page_layout(page)
     return head, body
 
 
@@ -136,8 +152,13 @@ def import_engine(out: Path, engine: str, home: Path) -> tuple[list[dict], list[
         last = max(pages)
         info, texts = [], []
         for n in range(1, last + 1):
-            head, body = page_record(pages[n]) if n in pages else ([], "")
-            info.append({"leaf": n - 1, "ia": "", "head": head, "columns": 0,
+            head, body, boxes = page_layout(pages[n]) if n in pages else ([], "", [])
+            offset = sum(len(t) + 1 for t in texts)  # spans in the unit's whole text ("\f" joined)
+            for box in boxes:
+                if box["span"]:
+                    box["span"] = [box["span"][0] + offset, box["span"][1] + offset]
+            info.append({"leaf": n - 1, "ia": "", "head": head, "columns": 0, "boxes": boxes,
+                         "size": [pages.get(n, {}).get("width"), pages.get(n, {}).get("height")],
                          "words": len(body.split()), "dropped": 0,
                          "ocr": n in pages, "truncated": bool(pages.get(n, {}).get("truncated"))})
             texts.append(body)

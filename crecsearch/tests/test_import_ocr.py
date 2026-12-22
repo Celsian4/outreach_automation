@@ -108,3 +108,37 @@ def test_the_summary_estimates_the_full_globe(tmp_path):
     # 2 s a page, 115,000 pages: ~63.9 hours, 2 units an hour at $0.10 a unit
     assert line["hours"] == pytest.approx(63.9, abs=0.1)
     assert line["dollars"] == pytest.approx(12.78, abs=0.01)
+
+
+def test_every_block_box_is_kept_with_where_its_text_sits_in_the_page_text():
+    page = {"width": 2000, "height": 3000, "blocks": [
+        {"label": "header", "bbox": [10, 5, 900, 40], "text": "633 THE CONGRESSIONAL GLOBE."},
+        {"label": "text", "bbox": [10, 50, 900, 800], "text": "Mr. CLAY said that the", "group": 4},
+        {"label": "text", "bbox": [1000, 50, 1900, 800], "text": "", "group": 4},  # merged away
+        {"label": "text", "bbox": [1000, 820, 1900, 900], "text": "bill ought to pass."},
+        {"label": "footer", "bbox": [900, 2950, 1000, 2990], "text": "40"},
+    ]}
+    head, body, boxes = imp.page_layout(page)
+    assert (head, body) == imp.page_record(page)
+    assert [b["label"] for b in boxes] == ["header", "text", "text", "text", "footer"]
+    assert boxes[0]["span"] is None and boxes[0]["bbox"] == [10, 5, 900, 40]
+    s, e = boxes[1]["span"]
+    assert body[s:e] == "Mr. CLAY said that the" and boxes[1]["group"] == 4
+    assert boxes[2]["span"] is None and boxes[2]["group"] == 4
+    s, e = boxes[3]["span"]
+    assert body[s:e] == "bill ought to pass."
+
+
+def test_the_unit_keeps_each_pages_boxes_and_size(tmp_path):
+    out, home = tmp_path / "out", tmp_path / "home"
+    stem = "congress-37-session-3-part-1"
+    page = _globe_page(1301)
+    page.update(width=2000, height=3000)
+    _write_pages(out, stem, "paddle", {1: page})
+    imp.import_engine(out, "paddle", home)
+    raw = _read_raw(home, UnitRef("globe-paddle", stem, stem))
+    leaf = raw.summary["pages"][0]
+    assert leaf["size"] == [2000, 3000] and len(leaf["boxes"]) == 4
+    text = raw.html.decode()
+    s, e = leaf["boxes"][3]["span"]
+    assert text[s:e].startswith("Mr. SMITH said")
