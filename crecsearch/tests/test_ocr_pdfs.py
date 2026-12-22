@@ -218,3 +218,75 @@ def test_a_truncated_dots_object_reply_keeps_its_complete_elements():
     whole = json.dumps({"layout": [one, two]})
     blocks, truncated = ocr.dots_blocks(whole[: whole.index('"two"')])
     assert truncated and [b["text"] for b in blocks] == ["one {braced}"]
+
+
+class ConcurrentEngine:
+    """read() for one page at a time, from several threads."""
+    name, model, version = "conc", "conc-model", "1"
+
+    def __init__(self):
+        import threading
+        self.lock, self.active, self.most, self.calls = threading.Lock(), 0, 0, 0
+
+    def read(self, image):
+        import time as _t
+        with self.lock:
+            self.active += 1
+            self.calls += 1
+            self.most = max(self.most, self.active)
+        _t.sleep(0.05)
+        with self.lock:
+            self.active -= 1
+        shade = image.getpixel((0, 0))
+        return {"blocks": [{"label": "text", "bbox": [0, 0, 1, 1], "text": str(shade)}],
+                "truncated": False, "raw": {"shade": shade}, "unparsed": False}
+
+
+def test_workers_send_pages_at_once_and_each_page_keeps_its_own_result(tmp_path):
+    import gzip
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    _image_pdf(pdfs / "congress-33-session-1-part-1.pdf", 6)
+    out = tmp_path / "out"
+    eng = ConcurrentEngine()
+    got = ocr.run(eng, pdfs, out, files=None, pages=None, dpi=200, workers=3)
+    assert got["congress-33-session-1-part-1"]["done"] == 6 and eng.most == 3
+    base = out / "congress-33-session-1-part-1"
+    for n in range(1, 7):
+        page = json.loads((base / "conc" / f"p{n:04d}.json").read_text())
+        shade = 255 - 20 * (n - 1)
+        assert page["page"] == n and page["blocks"][0]["text"] == str(shade)
+        raw = json.loads(gzip.decompress((base / "conc-raw" / f"p{n:04d}.json.gz").read_bytes()))
+        assert raw == {"shade": shade}
+
+
+class BatchEngine(ConcurrentEngine):
+    name = "batch"
+
+    def __init__(self, bad_shade=None):
+        super().__init__()
+        self.sizes, self.bad = [], bad_shade
+
+    def read_many(self, images):
+        self.sizes.append(len(images))
+        if self.bad is not None and any(im.getpixel((0, 0)) == self.bad for im in images):
+            raise RuntimeError("one page in the batch is bad")
+        return [self.read(im) for im in images]
+
+    def read(self, image):
+        if image.getpixel((0, 0)) == self.bad:
+            raise RuntimeError("bad page")
+        return super().read(image)
+
+
+def test_a_batch_engine_gets_pages_in_batches_and_a_bad_page_fails_alone(tmp_path):
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    _image_pdf(pdfs / "congress-33-session-1-part-1.pdf", 5)
+    eng = BatchEngine()
+    ocr.run(eng, pdfs, tmp_path / "out", files=None, pages=None, dpi=200, batch=2)
+    assert eng.sizes == [2, 2, 1]
+    eng = BatchEngine(bad_shade=255 - 20 * 2)  # page 3
+    got = ocr.run(eng, pdfs, tmp_path / "out2", files=None, pages=None, dpi=200, batch=4)
+    assert got["congress-33-session-1-part-1"]["failed"] == [3]
+    assert got["congress-33-session-1-part-1"]["done"] == 4

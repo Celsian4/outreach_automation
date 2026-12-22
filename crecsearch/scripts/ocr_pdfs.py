@@ -19,7 +19,11 @@ packages clash: give each its own environment. On Colab, whose Python has no ens
     python -m venv --without-pip /content/vp && . /content/vp/bin/activate
     curl -sS https://bootstrap.pypa.io/get-pip.py | python
 
-  PaddleOCR-VL (pip, then this script):
+  PaddleOCR-VL: run alone, its model reads one block at a time and the GPU sits mostly idle.
+  Faster: its vLLM server in its own environment (paddleocr install_genai_server_deps vllm;
+  paddleocr genai_server --model_name PaddleOCR-VL-1.8-0.9B --backend vllm --port 8118), then
+  this script with --paddle-server http://127.0.0.1:8118/v1 (8 pages a call by default).
+  The pipeline itself (pip, then this script):
     pip install paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
     pip install -U "paddleocr[doc-parser]>=3.4.0" pypdfium2 pillow
   dots.mocr (a vLLM server in a second terminal, then this script):
@@ -41,6 +45,7 @@ import sys
 import tempfile
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 LABELS = ("header", "title", "text", "footnote", "footer", "table", "other")
@@ -244,30 +249,61 @@ def text_layer(pdf: Path, index: int) -> list[str]:
 class PaddleEngine:
     name, model = "paddle", "PaddleOCR-VL"
 
-    def __init__(self):
+    def __init__(self, server: str | None = None, concurrency: int | None = None):
+        """`server`: a PaddleOCR-VL vLLM server (`paddleocr genai_server ... --backend vllm`),
+        e.g. http://127.0.0.1:8118/v1; without one the model runs in this process, a page at a
+        time, and the GPU sits mostly idle."""
         import paddleocr
         from paddleocr import PaddleOCRVL
         self.version = str(getattr(paddleocr, "__version__", ""))
-        self.pipe = PaddleOCRVL()
+        kw = {}
+        if server:
+            kw = {"vl_rec_backend": "vllm-server", "vl_rec_server_url": server}
+            if concurrency:
+                kw["vl_rec_max_concurrency"] = concurrency
+        self.pipe = PaddleOCRVL(**kw)
+
+    def _predict(self, paths: list[str]) -> list:
+        try:  # merging can join blocks across columns and leave boxes without text
+            return list(self.pipe.predict(paths, merge_layout_blocks=False))
+        except TypeError:
+            return list(self.pipe.predict(paths))
+
+    @staticmethod
+    def _data(res, tmp: str) -> dict:
+        data = getattr(res, "json", None)
+        if not isinstance(data, dict):
+            sub = tempfile.mkdtemp(dir=tmp)
+            res.save_to_json(save_path=sub)
+            found = sorted(Path(sub).glob("*.json"))
+            data = json.loads(found[0].read_text()) if found else {}
+        return data
+
+    def read_many(self, images: list) -> list[dict]:
+        """Several pages in one call: Paddle sends their blocks to the model together."""
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for k, image in enumerate(images):
+                path = os.path.join(tmp, f"page{k:03d}.png")
+                image.convert("RGB").save(path)
+                paths.append(path)
+            results = self._predict(paths)
+            if len(results) != len(images):
+                raise RuntimeError(f"{len(results)} results for {len(images)} pages")
+            out = []
+            for image, res in zip(images, results):
+                data = self._data(res, tmp)
+                out.append({"blocks": paddle_blocks(data, image.height), "truncated": False,
+                            "raw": data, "unparsed": False})
+            return out
+
+    def read(self, image) -> dict:
+        return self.read_many([image])[0]
 
     def blocks(self, image) -> tuple[list[dict], bool]:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "page.png")
-            image.convert("RGB").save(path)
-            try:  # merging can join blocks across columns and leave boxes without text
-                results = list(self.pipe.predict(path, merge_layout_blocks=False))
-            except TypeError:
-                results = list(self.pipe.predict(path))
-            if not results:
-                return [], False
-            res = results[0]
-            data = getattr(res, "json", None)
-            if not isinstance(data, dict):
-                res.save_to_json(save_path=tmp)
-                found = sorted(Path(tmp).glob("*.json"))
-                data = json.loads(found[0].read_text()) if found else {}
-        self.last_raw = data
-        return paddle_blocks(data, image.height), False
+        r = self.read(image)
+        self.last_raw = r["raw"]
+        return r["blocks"], False
 
 
 class DotsEngine:
@@ -279,7 +315,8 @@ class DotsEngine:
         self.server, self.max_tokens = server.rstrip("/"), max_tokens
         self.version = "vllm-server"
 
-    def blocks(self, image) -> tuple[list[dict], bool]:
+    def read(self, image) -> dict:
+        """One page; safe from several threads at once (vLLM batches them on the GPU)."""
         h, w = smart_resize(image.height, image.width)
         img = image.convert("RGB").resize((w, h))
         buf = io.BytesIO()
@@ -293,15 +330,19 @@ class DotsEngine:
         r.raise_for_status()
         choice = r.json()["choices"][0]
         reply = choice["message"]["content"] or ""
-        self.last_raw = {"reply": reply, "finish_reason": choice.get("finish_reason"),
-                         "image_size": [w, h]}
+        raw = {"reply": reply, "finish_reason": choice.get("finish_reason"), "image_size": [w, h]}
         blocks, truncated = dots_blocks(reply)
-        self.last_unparsed = bool(reply.strip()) and not blocks
         # boxes are in the resized image's pixels: back to the page image's
         sx, sy = image.width / w, image.height / h
         for b in blocks:
             b["bbox"] = [b["bbox"][0] * sx, b["bbox"][1] * sy, b["bbox"][2] * sx, b["bbox"][3] * sy]
-        return blocks, truncated or choice.get("finish_reason") == "length"
+        return {"blocks": blocks, "truncated": truncated or choice.get("finish_reason") == "length",
+                "raw": raw, "unparsed": bool(reply.strip()) and not blocks}
+
+    def blocks(self, image) -> tuple[list[dict], bool]:
+        r = self.read(image)
+        self.last_raw, self.last_unparsed = r["raw"], r["unparsed"]
+        return r["blocks"], r["truncated"]
 
 
 class PdfTextEngine:
@@ -333,10 +374,44 @@ def _write(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _read_one(engine, image) -> dict:
+    """{"blocks", "truncated", "raw", "unparsed"} for one page image, from engine.read() (safe
+    across threads), else engine.blocks() and its last_raw / last_unparsed."""
+    if hasattr(engine, "read"):
+        return engine.read(image)
+    engine.last_raw, engine.last_unparsed = None, False
+    blocks, truncated = engine.blocks(image)
+    return {"blocks": blocks, "truncated": truncated, "raw": getattr(engine, "last_raw", None),
+            "unparsed": getattr(engine, "last_unparsed", False)}
+
+
+def _read_chunk(engine, images: list, workers: int, batch: int) -> list:
+    """One result (or the exception) per image, in order: a batch engine's read_many for the
+    lot (a failing batch is read again page by page, so one bad page fails alone), else
+    `workers` pages at a time."""
+    if batch > 1 and hasattr(engine, "read_many"):
+        try:
+            return list(engine.read_many(images))
+        except Exception:
+            pass
+
+    def one(image):
+        try:
+            return _read_one(engine, image)
+        except Exception as exc:  # noqa: BLE001 - reported per page
+            return exc
+    if workers > 1 and len(images) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(one, images))
+    return [one(im) for im in images]
+
+
 def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | None,
-        dpi: int = 200, log=print) -> dict:
+        dpi: int = 200, log=print, *, workers: int = 1, batch: int = 1) -> dict:
     """OCR every page (or the first `pages`) of each PDF in `pdfs` (or just `files`); per PDF:
-    {"pages", "done", "failed": [page numbers], "seconds"}."""
+    {"pages", "done", "failed": [page numbers], "seconds"}. `workers`: pages sent to the model
+    at once (a server, such as dots on vLLM, batches them on the GPU); `batch`: pages per call
+    of an engine that takes several (Paddle). A page's "seconds" is its share of its group's."""
     pdfs, out = Path(pdfs), Path(out)
     if files:
         paths = [pdfs / f for f in files]
@@ -345,49 +420,60 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
             raise SystemExit(f"not in {pdfs}: {', '.join(missing)}")
     else:
         paths = sorted(pdfs.glob("*.pdf"))
+    group = max(1, workers, batch)
     summary = {}
     for pdf in paths:
         n = page_count(pdf)
         last = min(n, pages) if pages else n
         dest = out / pdf.stem / engine.name
         dest.mkdir(parents=True, exist_ok=True)
-        done, failed, spent = 0, [], 0.0
-        for i in range(last):
-            target = dest / f"p{i + 1:04d}.json"
-            if target.exists():
-                done += 1
-                continue
+        todo = [i for i in range(last) if not (dest / f"p{i + 1:04d}.json").exists()]
+        done, failed, spent = last - len(todo), [], 0.0
+        for k in range(0, len(todo), group):
+            chunk = todo[k:k + group]
             t = time.time()
-            engine.last_raw, engine.last_unparsed = None, False
-            try:
-                if getattr(engine, "reads_pdf", False):
-                    blocks, truncated, (width, height) = engine.page(pdf, i)
-                else:
-                    image = page_image(pdf, i, dpi)
-                    width, height = image.size
-                    blocks, truncated = engine.blocks(image)
-            except Exception as exc:  # one bad page never stops the run
-                failed.append(i + 1)
-                log(f"{pdf.name} page {i + 1}: FAILED {type(exc).__name__}: {exc}")
-                log(traceback.format_exc(limit=2).rstrip())
-                continue
-            seconds = time.time() - t
-            spent += seconds
-            raw = getattr(engine, "last_raw", None)
-            if raw is not None:  # the model's own reply, for anything the blocks lost
-                raw_dir = dest.with_name(engine.name + "-raw")
-                raw_dir.mkdir(exist_ok=True)
-                _write_bytes(raw_dir / f"p{i + 1:04d}.json.gz",
-                             gzip.compress(json.dumps(raw, ensure_ascii=False, default=str).encode()))
-            _write(target, {"pdf": pdf.name, "page": i + 1, "engine": engine.name,
-                            "model": engine.model, "model_version": engine.version,
-                            "width": width, "height": height, "seconds": round(seconds, 2),
-                            "truncated": bool(truncated),
-                            "unparsed": bool(getattr(engine, "last_unparsed", False)),
-                            "blocks": blocks})
-            done += 1
-            if done % 10 == 0 or i + 1 == last:
-                log(f"{pdf.name}: {done}/{last} pages ({seconds:.1f} s for the last)")
+            results, sizes = [], []
+            if getattr(engine, "reads_pdf", False):
+                for i in chunk:
+                    try:
+                        blocks, truncated, size = engine.page(pdf, i)
+                        results.append({"blocks": blocks, "truncated": truncated})
+                        sizes.append(size)
+                    except Exception as exc:  # noqa: BLE001
+                        results.append(exc)
+                        sizes.append((0, 0))
+            else:
+                images = []
+                for i in chunk:
+                    try:
+                        images.append(page_image(pdf, i, dpi))
+                    except Exception as exc:  # noqa: BLE001
+                        images.append(exc)
+                ok = [im for im in images if not isinstance(im, Exception)]
+                read = iter(_read_chunk(engine, ok, workers, batch))
+                for im in images:
+                    results.append(im if isinstance(im, Exception) else next(read))
+                    sizes.append((0, 0) if isinstance(im, Exception) else im.size)
+            seconds = (time.time() - t) / len(chunk)
+            for i, res, (width, height) in zip(chunk, results, sizes):
+                if isinstance(res, Exception):  # one bad page never stops the run
+                    failed.append(i + 1)
+                    log(f"{pdf.name} page {i + 1}: FAILED {type(res).__name__}: {res}")
+                    log("".join(traceback.format_exception(type(res), res, res.__traceback__, limit=2)).rstrip())
+                    continue
+                spent += seconds
+                if res.get("raw") is not None:  # the model's own reply, for anything the blocks lost
+                    raw_dir = dest.with_name(engine.name + "-raw")
+                    raw_dir.mkdir(exist_ok=True)
+                    _write_bytes(raw_dir / f"p{i + 1:04d}.json.gz", gzip.compress(
+                        json.dumps(res["raw"], ensure_ascii=False, default=str).encode()))
+                _write(dest / f"p{i + 1:04d}.json", {
+                    "pdf": pdf.name, "page": i + 1, "engine": engine.name, "model": engine.model,
+                    "model_version": engine.version, "width": width, "height": height,
+                    "seconds": round(seconds, 2), "truncated": bool(res.get("truncated")),
+                    "unparsed": bool(res.get("unparsed")), "blocks": res["blocks"]})
+                done += 1
+            log(f"{pdf.name}: {done}/{last} pages ({seconds:.1f} s a page lately)")
         summary[pdf.stem] = {"pages": last, "done": done, "failed": failed, "seconds": round(spent, 1)}
         log(f"{pdf.name}: done {done}/{last}, failed {len(failed)}, {spent:.0f} s")
     return summary
@@ -402,10 +488,23 @@ def main(argv=None) -> int:
     p.add_argument("--pages", type=int, help="only the first N pages of each PDF")
     p.add_argument("--dpi", type=int, default=200, help="for pages that aren't one scan image (default 200)")
     p.add_argument("--server", default="http://127.0.0.1:8000", help="dots: the vLLM server")
+    p.add_argument("--paddle-server", help="paddle: a PaddleOCR-VL vLLM server, e.g. "
+                   "http://127.0.0.1:8118/v1 (without one the GPU sits mostly idle)")
+    p.add_argument("--paddle-concurrency", type=int, help="paddle: requests to its server at once")
+    p.add_argument("--workers", type=int, default=None,
+                   help="pages sent at once (default: dots 16, others 1)")
+    p.add_argument("--batch", type=int, default=None, help="pages per Paddle call (default: 8 with "
+                   "--paddle-server, else 1)")
     a = p.parse_args(argv)
-    engine = {"paddle": PaddleEngine, "pdftext": PdfTextEngine}.get(a.engine)
-    engine = engine() if engine else DotsEngine(a.server)
-    summary = run(engine, a.pdfs, a.out, a.files, a.pages, a.dpi)
+    if a.engine == "paddle":
+        engine = PaddleEngine(a.paddle_server, a.paddle_concurrency)
+    elif a.engine == "dots":
+        engine = DotsEngine(a.server)
+    else:
+        engine = PdfTextEngine()
+    workers = a.workers or (16 if a.engine == "dots" else 1)
+    batch = a.batch or (8 if a.engine == "paddle" and a.paddle_server else 1)
+    summary = run(engine, a.pdfs, a.out, a.files, a.pages, a.dpi, workers=workers, batch=batch)
     (a.out / f"summary-{a.engine}.json").write_text(json.dumps(summary, indent=1))
     failed = sum(len(s["failed"]) for s in summary.values())
     print(f"Finished: {sum(s['done'] for s in summary.values())} pages, {failed} failed"
