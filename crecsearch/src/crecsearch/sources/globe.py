@@ -118,9 +118,11 @@ def head_numbers(head: list[str]) -> list[int]:
 
 
 def page_numbers(ia: list[str | None], heads: list[list[str]], *, window: int = PAGE_WINDOW,
-                 need: int = PAGE_VOTES) -> list[int | None]:
+                 need: int = PAGE_VOTES, lost_heads: bool = False) -> list[int | None]:
     """The printed page of each leaf, by offset votes (see the module docstring); None where
-    fewer than `need` leaves within `window` agree."""
+    fewer than `need` leaves within `window` agree. `lost_heads` (imported session PDFs, whose
+    first leaves are front matter, not an issue's masthead page): a leaf before the numbered
+    ones whose head is the Globe's own but lost its number is numbered too."""
     n = len(ia)
     votes: list[set[int]] = []
     for i in range(n):
@@ -142,11 +144,13 @@ def page_numbers(ia: list[str | None], heads: list[list[str]], *, window: int = 
             continue
         off = max(good, key=lambda ok: (ok[0] in votes[i], ok[1]))[0]
         # a leaf with no reading of its own needs readings on both sides (a title page before
-        # the first numbered page gets none), or to be one of the last two leaves after them
+        # the first numbered page gets none), or to be one of the last two leaves after them,
+        # or readings after it and a head of the Globe's own (a page whose number OCR lost)
         before = any(off in votes[j] for j in range(max(0, i - window), i))
         after = any(off in votes[j] for j in range(i + 1, min(n, i + window + 1)))
         last = max((j for j in range(n) if off in votes[j]), default=-1)
-        if off in votes[i] or (before and (after or i - last <= 2)):
+        globe_head = lost_heads and i < len(heads) and bool(_GLOBE.search(" ".join(heads[i])))
+        if off in votes[i] or (before and (after or i - last <= 2)) or (after and globe_head):
             out.append(i + off)
         else:
             out.append(None)
@@ -431,8 +435,9 @@ class GlobeSource:
         page's own), text; only leaves with a page and a session (the others are logged when
         `log_skipped`).
 
-        An imported session PDF's summary names its session and whether it is the Appendix
-        (from the file name): those decide for every page.
+        An imported session PDF's summary names its session (from the file name), which
+        decides for every page, and whether its name says Appendix: if it does, every page is;
+        if not, the heads decide as for any item (Congress.gov's names don't always say).
 
         Item names are no guide to dates (an "index" reel may hold an Appendix, a "1872" reel
         the session of Dec. 1871), so the session is read from the pages. A run of pages is
@@ -450,7 +455,7 @@ class GlobeSource:
         if len(texts) != len(info):
             raise ValueError(f"{raw.ref.granule_id}: {len(texts)} pages of text for {len(info)}")
         heads = [p["head"] for p in info]
-        numbers = page_numbers([p["ia"] for p in info], heads)
+        numbers = page_numbers([p["ia"] for p in info], heads, lost_heads=self.imported)
         tops = [h + t.split("\n")[:TOP_LINES] for h, t in zip(heads, texts)]
         item_day = _item_date(raw.summary)
         full_day = item_day if item_day and _FULL_DATE.match(str(raw.summary.get("date") or "")) else None
@@ -470,8 +475,8 @@ class GlobeSource:
         for run in _runs(numbers):
             numbered = [i for i in run if numbers[i] is not None]
             seen = sum(signs[i] for i in numbered)
-            if isinstance(raw.summary.get("appendix"), bool):  # the file name says
-                is_app = raw.summary["appendix"]
+            if raw.summary.get("appendix") is True:  # the file name says so
+                is_app = True
             else:
                 is_app = (seen >= max(1, len(numbered) / 4)) if any_sign else self.appendix(raw.summary)
             for i in run:

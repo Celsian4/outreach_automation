@@ -615,3 +615,18 @@ def test_imported_passages_link_to_the_pdf_page():
     assert passages and all(p.pdf_url.startswith(url + "#page=") for p in passages)
     first = passages[0]
     assert first.pdf_url == f"{url}#page=1"
+
+
+def test_a_globe_page_whose_head_lost_its_number_before_the_numbered_ones_gets_one():
+    # leaf 0 a title page (no head), leaf 1 a Globe page whose number OCR lost, then 2, 3, 4...
+    heads = [[], ["THE CONGRESSIONAL GLOBE."]] + [[f"{k}", "THE CONGRESSIONAL GLOBE."] for k in range(2, 8)]
+    assert page_numbers([""] * 8, heads, lost_heads=True) == [None, 1, 2, 3, 4, 5, 6, 7]
+    assert page_numbers([""] * 8, heads)[:2] == [None, None]  # an IA issue's masthead leaf: as before
+
+
+def test_an_imported_file_not_named_appendix_still_reads_the_appendix_from_its_heads():
+    heads = [[f"{101 + k}", "APPENDIX TO THE CONGRESSIONAL GLOBE."] for k in range(5)]
+    _, passages = _imported_cites(_imported(heads, session=[37, 3], appendix=False,
+                                            date="1862-12-01"))
+    assert passages and all(p.citation.startswith("Cong. Globe App., 37th Cong., 3d Sess.")
+                            for p in passages)
