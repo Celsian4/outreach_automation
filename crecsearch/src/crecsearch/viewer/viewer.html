@@ -333,16 +333,17 @@ async function openCompare(params) {
   state.compare = c;
   history.replaceState(null, "", `#compare/${encodeURIComponent(c.key)}`);
   const cols = c.columns.map(col => {
-    if (col.missing) return `<div class="col"><h3>${esc(col.source)}</h3><div class="missing">This source has no page with this number in this session${c.key.includes("-app-") ? " (Appendix)" : ""}: its file isn't imported, or it read the page number differently.</div></div>`;
+    if (col.missing) return `<div class="col"><h3>${esc(col.source)}</h3><div class="missing">${esc(col.why || "Nothing for this page.")}</div></div>`;
     const lines = col.lines.filter(ln => state.showCut || ln.status === "kept" || ln.status === "dropped")
       .map((ln, k) => `<div class="ln ${ln.status}"><span class="n">${k + 1}</span><span class="t">${state.markBad ? lineHtml(ln) : esc(ln.text)}</span><span class="tag">${ln.status === "kept" ? "" : esc(ln.note || ln.status)}</span></div>`).join("");
     const open = `<a data-src="${esc(col.source)}" data-unit="${esc(col.unit_id)}" data-leaf="${col.leaf}" style="cursor:pointer">open</a>`;
-    return `<div class="col"><h3>${esc(col.source)}<span class="r">garbled ${pct(col.garbled)} · ${open}</span></h3><div class="ocr">${lines}</div></div>`;
+    const reads = col.reads ? `reads ${esc(col.reads)}` : "no page number read";
+    return `<div class="col"><h3>${esc(col.source)}<span class="r">garbled ${pct(col.garbled)} · ${open}</span></h3><div class="plabel">${reads}</div><div class="ocr">${lines}</div></div>`;
   }).join("");
   main.innerHTML = `
     <header class="unit">
       <h2>${esc(c.label)}</h2>
-      <div class="meta">Each column is how one source read this printed page. Keys: <kbd>←</kbd> <kbd>→</kbd> previous / next page · <kbd>c</kbd> cut lines · <kbd>w</kbd> garbled words · <kbd>z</kbd> larger scan</div>
+      <div class="meta">Each model column is the same PDF page; Internet Archive is matched by the printed page the models read. Keys: <kbd>←</kbd> <kbd>→</kbd> previous / next page · <kbd>c</kbd> cut lines · <kbd>w</kbd> garbled words · <kbd>z</kbd> larger scan</div>
       <div class="chips"><button id="cprev" ${c.prev ? "" : "disabled"}>← previous page</button><button id="cnext" ${c.next ? "" : "disabled"}>next page →</button>${state.unit ? '<button id="cback">back to the unit</button>' : ""}</div>
     </header>
     <div class="cmp" id="cmp" style="grid-template-columns: ${["1.3fr", "2fr", "3fr"][state.zoom]} repeat(${c.columns.length}, minmax(0, 1fr))">

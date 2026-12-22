@@ -18,7 +18,7 @@ from crecsearch.config import Config
 from crecsearch.sources import Registry
 from crecsearch.viewer.catalog import Catalog
 from crecsearch.viewer.pdfcache import PdfCache, RendererMissing, can_render
-from crecsearch.viewer.compare import PageKey
+from crecsearch.viewer.compare import Anchor
 from crecsearch.viewer.trace import UnitTrace, WordCheck, trace
 
 __all__ = ["Viewer", "make_server"]
@@ -130,13 +130,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if cmp is None:
                     return self._json({"error": "no compare view: the index has no imported Globe units"}, 404)
                 if q.get("key"):
-                    key = PageKey.parse(q["key"])
+                    key = Anchor.parse(q["key"])
                 else:
-                    key = cmp.key_of(q["source"], q["unit"], int(q.get("page", 0)))
-                    if key is None:
-                        key = next(iter(cmp.keys()), None)
-                    if key is None:
-                        return self._json({"error": "no page with a page number to compare"}, 404)
+                    key = Anchor(q["unit"], int(q.get("page", 0)))
                 return self._json(cmp.compare(key))
             if url.path == "/api/unit":
                 return self._json(v.unit(q["source"], q["unit"]).head_json())

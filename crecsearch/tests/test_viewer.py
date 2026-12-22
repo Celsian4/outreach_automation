@@ -666,42 +666,62 @@ def _comparer(compare_homes, tmp_path):
     return Comparer(main_v, ia_v)
 
 
-def test_compare_lines_up_a_printed_page_across_sources(compare_homes, tmp_path):
-    from crecsearch.viewer.compare import PageKey
+def test_compare_lines_up_the_same_pdf_page_and_ia_by_printed_page(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Anchor
 
     cmp = _comparer(compare_homes, tmp_path)
-    keys = cmp.keys()
-    assert keys == [PageKey((32, 1), False, n) for n in (633, 634, 635, 636)]
-    got = cmp.compare(PageKey((32, 1), False, 634))
-    assert got["label"].startswith("Cong. Globe, 32d Cong., 1st Sess. 634")
+    assert cmp.anchors() == [Anchor(TRIAL_ID, n) for n in range(5)]
+    got = cmp.compare(Anchor(TRIAL_ID, 2))
+    assert got["label"] == f"{TRIAL_ID}, PDF page 3 · Cong. Globe, 32d Cong., 1st Sess. 634"
     assert [c["source"] for c in got["columns"]] == ["globe-paddle", "globe-dots", "globe"]
     for c in got["columns"]:
         assert c["leaf"] == 2 and c["lines"] and 0 <= c["garbled"] <= 1
-        assert any(ln["status"] == "kept" for ln in c["lines"])
+        assert c["reads"] == "Cong. Globe, 32d Cong., 1st Sess. 634"
     assert got["columns"][2]["unit_id"] == GLOBE_ID
     assert got["scan"] == f"/page.png?source=globe-paddle&unit={TRIAL_ID}&page=2"
-    assert got["prev"] == "32-1-g-633" and got["next"] == "32-1-g-635"
-    last = cmp.compare(PageKey.parse("32-1-g-636"))
-    assert last["columns"][1] == {"source": "globe-dots", "missing": True}
-    assert last["next"] is None
+    assert got["prev"] == f"{TRIAL_ID}:1" and got["next"] == f"{TRIAL_ID}:3"
+    # dots stopped after 4 pages: its column says so; the others still show
+    last = cmp.compare(Anchor.parse(f"{TRIAL_ID}:4"))
+    assert last["columns"][1]["missing"] and "no output" in last["columns"][1]["why"]
+    assert not last["columns"][0].get("missing") and last["next"] is None
 
 
-def test_compare_without_internet_archive_and_by_unit_page(compare_homes, tmp_path):
-    from crecsearch.viewer.compare import Comparer, PageKey
+def test_a_page_the_models_number_differently_still_lines_up(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Anchor
+
+    h, ia = compare_homes
+    raw = _trial_unit("globe-dots", 4)
+    info = [dict(p) for p in raw.summary["pages"]]
+    info[2]["head"] = ["THE CONGRESSIONAL GLOBE.", "Feb. 25,", "1852."]  # dots missed "634"
+    _write_raw(h, RawUnit(raw.ref, dict(raw.summary, pages=info), raw.html))
+    got = _comparer((h, ia), tmp_path).compare(Anchor(TRIAL_ID, 2))
+    cols = {c["source"]: c for c in got["columns"]}
+    assert not cols["globe-dots"].get("missing") and cols["globe-dots"]["leaf"] == 2
+    # Internet Archive still found by the page the other model read
+    assert cols["globe"]["reads"] == "Cong. Globe, 32d Cong., 1st Sess. 634"
+
+
+def test_compare_without_internet_archive_and_title_leaves(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Anchor, Comparer, PageKey
 
     h, _ = compare_homes
     cmp = Comparer(Viewer(Catalog(h), DEFAULT_REGISTRY, cfg(), PdfCache(tmp_path / "c1")), None)
     assert cmp.key_of("globe-dots", TRIAL_ID, 1) == PageKey((32, 1), False, 633)
-    assert cmp.key_of("globe-dots", TRIAL_ID, 0) is None  # the title leaf has no page number
-    got = cmp.compare(PageKey((32, 1), False, 633))
+    got = cmp.compare(Anchor(TRIAL_ID, 0))  # the title leaf has no page number
     assert [c["source"] for c in got["columns"]] == ["globe-paddle", "globe-dots"]
+    assert got["label"].endswith("no page number read") and got["prev"] is None
     with pytest.raises(ValueError):
-        PageKey.parse("nonsense")
+        Anchor.parse("nonsense")
+
+
+def test_compare_tells_why_ia_has_nothing(compare_homes, tmp_path):
+    from crecsearch.viewer.compare import Anchor
+
+    got = _comparer(compare_homes, tmp_path).compare(Anchor(TRIAL_ID, 0))
+    assert got["columns"][-1]["missing"] and "no model read a page number" in got["columns"][-1]["why"]
 
 
 def test_server_compare_api(compare_homes, tmp_path):
-    from crecsearch.viewer.compare import Comparer
-
     cmp = _comparer(compare_homes, tmp_path)
     server = make_server(cmp.viewer, 0, compare=cmp)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -711,10 +731,11 @@ def test_server_compare_api(compare_homes, tmp_path):
         assert info["compare"] is True
         code, _, body = get(base + f"/api/compare?source=globe-dots&unit={TRIAL_ID}&page=2")
         got = json.loads(body)
-        assert code == 200 and got["key"] == "32-1-g-634" and len(got["columns"]) == 3
-        got = json.loads(get(base + "/api/compare?key=32-1-g-635")[2])
-        assert got["key"] == "32-1-g-635"
+        assert code == 200 and got["key"] == f"{TRIAL_ID}:2" and len(got["columns"]) == 3
+        got = json.loads(get(base + f"/api/compare?key={TRIAL_ID}:3")[2])
+        assert got["key"] == f"{TRIAL_ID}:3"
         assert get(base + "/api/compare?key=bad")[0] == 404
+        assert get(base + "/api/compare?key=no-such-pdf:1")[0] == 404
     finally:
         server.shutdown()
         server.server_close()
