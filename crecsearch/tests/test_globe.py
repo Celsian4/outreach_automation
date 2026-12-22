@@ -561,3 +561,57 @@ def test_the_laws_have_no_chamber():
              "Be it enacted by the Senate and House of Representatives of the United States,", "",
              "That the Secretary of War be authorized.", ""]
     assert _one_page_debate(lines, "Ho. of Reps.") == ["unknown"]
+
+
+# ---- Globe family: pages OCR'd from Congress.gov's session PDFs (imported, not fetched) -------
+@pytest.mark.parametrize("name", ["globe-paddle", "globe-dots", "globe-pdftext"])
+def test_the_imported_globe_sources_are_registered(name):
+    src = get(name)
+    assert isinstance(src, GlobeSource) and src.name == name and src.needs_key is False
+    assert src.imported is True and get("globe").imported is False
+    assert list(src.list_units(None, date(1833, 1, 1), date(1873, 12, 31))) == []
+    with pytest.raises(ValueError, match="imported only"):
+        src.fetch(None, UnitRef(name, "congress-37-session-3-part-1", "congress-37-session-3-part-1"))
+
+
+def _imported(heads, **summary):
+    raw = _raw("congress-37-session-3-part-1", heads, year="")
+    raw.summary.update(summary)
+    return RawUnit(UnitRef("globe-paddle", raw.ref.package_id, raw.ref.granule_id), raw.summary, raw.html)
+
+
+def _imported_cites(raw):
+    src = get("globe-paddle")
+    unit = src.parse(raw)
+    return unit, [p for _, ps in src.split(unit, raw, _cfg()) for p in ps]
+
+
+def test_the_file_name_session_beats_the_head_votes():
+    # heads that would vote for the 37th Cong., 2d Sess. (1862), in a file named 3d Sess.
+    heads = [[f"{1301 + k}", "THE CONGRESSIONAL GLOBE.", "Feb. 27,", "1862.",
+              "37th Cong....2d Sess."] for k in range(5)]
+    _, passages = _imported_cites(_imported(heads, session=[37, 3], date="1862-12-01"))
+    assert passages and all(p.citation.startswith("Cong. Globe, 37th Cong., 3d Sess.")
+                            for p in passages)
+
+
+def test_an_appendix_file_cites_the_appendix_without_a_readable_title():
+    heads = [[f"{101 + k}", "Kansas—Mr. Smith.", "Ho. of Reps."] for k in range(5)]
+    _, passages = _imported_cites(_imported(heads, session=[37, 3], appendix=True,
+                                            date="1862-12-01"))
+    assert passages and all(p.citation.startswith("Cong. Globe App., 37th Cong., 3d Sess.")
+                            for p in passages)
+    _, passages = _imported_cites(_imported(heads, session=[37, 3], appendix=False,
+                                            date="1862-12-01"))
+    assert passages and not any("App." in p.citation for p in passages)
+
+
+def test_imported_passages_link_to_the_pdf_page():
+    heads = [[f"{1301 + k}", "THE CONGRESSIONAL GLOBE.", "Feb. 27,", "1863."] for k in range(5)]
+    url = "https://www.congress.gov/congressional-globe/congress-37-session-3-part-1.pdf"
+    unit, passages = _imported_cites(_imported(heads, session=[37, 3], pdf_url=url,
+                                               date="1862-12-01"))
+    assert unit.pdf_url == url and unit.source == "globe-paddle"
+    assert passages and all(p.pdf_url.startswith(url + "#page=") for p in passages)
+    first = passages[0]
+    assert first.pdf_url == f"{url}#page=1"

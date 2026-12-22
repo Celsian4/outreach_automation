@@ -59,8 +59,10 @@ def _download(url: str) -> bytes:
 class PdfCache:
     def __init__(self, folder: Path, *, limit_mb: int = DEFAULT_CACHE_MB,
                  download: Callable[[str], bytes] = _download,
-                 fetch: Callable[[str], bytes] = _fetch):
+                 fetch: Callable[[str], bytes] = _fetch, local: Path | None = None):
+        """`local`: a folder of PDFs named by unit (inspect --pdfs), for imported units."""
         self.folder = Path(folder)
+        self.local = Path(local) if local else None
         self.limit = limit_mb * 1024 * 1024
         self.download = download
         self.fetch = fetch
@@ -122,14 +124,31 @@ class PdfCache:
             total -= p.stat().st_size
             p.unlink(missing_ok=True)
 
+    def local_path(self, unit_id: str) -> Path:
+        """`<unit_id>.pdf` in the local folder; nothing outside it."""
+        if self.local is None:
+            raise ValueError("no folder of PDFs: start inspect with --pdfs DIR")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", unit_id or "") or ".." in unit_id:
+            raise ValueError(f"not a PDF name: {unit_id!r}")
+        path = self.local / f"{unit_id}.pdf"
+        if not path.is_file():
+            raise FileNotFoundError(f"{unit_id}.pdf is not in {self.local}")
+        return path
+
+    def local_png(self, unit_id: str, page: int, *, width: int = 1100) -> bytes:
+        """Page `page` (from 0) of the local `<unit_id>.pdf` as a PNG."""
+        return self._render(str(self.local_path(unit_id)), page, width)
+
     def page_png(self, url: str, page: int, *, width: int = 1100) -> bytes:
         """PDF page `page` (from 0) as a PNG about `width` pixels wide."""
+        return self._render(self.get(url), page, width)
+
+    def _render(self, data, page: int, width: int) -> bytes:
         if not can_render():
             raise RendererMissing("pypdfium2 and pillow are needed to draw pages: "
                                   "pip install -e \"./crecsearch[viewer]\"")
         import pypdfium2 as pdfium
 
-        data = self.get(url)
         doc = pdfium.PdfDocument(data)
         try:
             if not 0 <= page < len(doc):

@@ -110,6 +110,8 @@ header.unit h2 { margin: 0 0 2px; font-size: 16px; }
 .para.heading { font-weight: 600; background: #f2f6fa; border-color: #cfdceb; }
 .para .pn { font-size: 11px; color: var(--muted); display: block; margin-bottom: 2px; font-weight: normal; }
 .empty { padding: 40px; color: var(--muted); }
+.cmp { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: 0; }
+.cmp .missing { padding: 20px; color: var(--muted); }
 .legend span { margin-right: 10px; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 3px; }
 kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; background: #fff; }
@@ -241,6 +243,7 @@ async function randomUnit(params) {
 
 // ---- a unit ----------------------------------------------------------------------------------
 async function openUnit(source, unitId, page = 0) {
+  state.compare = null;
   const main = $("#main");
   main.innerHTML = '<div class="empty">Reading the unit…</div>';
   try {
@@ -283,9 +286,9 @@ function renderUnit() {
     <header class="unit">
       <h2>${esc(u.title)}</h2>
       <div class="meta"><code>${esc(u.unit_id)}</code> · ${esc(u.source)} · ${esc(u.date || "")} · ${esc(u.chamber || "")}${u.volume ? " · vol. " + esc(u.volume) : ""}
-        · stage ${esc(u.stage || "unknown")}${u.pdf_url ? ` · <a href="${esc(u.pdf_url)}" target="_blank">${u.scan === "archive" ? "item on Internet Archive" : "PDF on govinfo"}</a>` : ""}</div>
+        · stage ${esc(u.stage || "unknown")}${u.pdf_url ? ` · <a href="${esc(u.pdf_url)}" target="_blank">${u.scan === "archive" ? "item on Internet Archive" : u.scan === "local" ? "PDF on Congress.gov" : "PDF on govinfo"}</a>` : ""}</div>
       ${banners.join("")}
-      <div class="chips">${chips.join("")}</div>
+      <div class="chips">${chips.join("")}${state.info.compare && u.source.startsWith("globe") ? '<button id="cmpbtn">Compare this page</button>' : ""}</div>
     </header>
     <div class="strip" id="strip"><span class="lab">${u.scan === "archive" ? "Leaf" : "PDF page"}</span></div>
     <div class="toolbar">
@@ -316,7 +319,41 @@ function renderUnit() {
   $("#bad").onchange = e => { state.markBad = e.target.checked; renderPage(); };
   $("#vp").onclick = () => { state.view = "passages"; renderUnit(); };
   $("#vg").onclick = () => { state.view = "paragraphs"; renderUnit(); };
+  if ($("#cmpbtn")) $("#cmpbtn").onclick = () => openCompare({source: u.source, unit: u.unit_id, page: state.page});
   renderPage();
+}
+
+// ---- compare: one printed page as each source read it ---------------------------------------
+async function openCompare(params) {
+  const main = $("#main");
+  main.innerHTML = '<div class="empty">Reading the page in each source…</div>';
+  let c;
+  try { c = await api("/api/compare", params); }
+  catch (e) { main.innerHTML = `<div class="empty stage-failed">${esc(e.message)}</div>`; return; }
+  state.compare = c;
+  history.replaceState(null, "", `#compare/${encodeURIComponent(c.key)}`);
+  const cols = c.columns.map(col => {
+    if (col.missing) return `<div class="col"><h3>${esc(col.source)}</h3><div class="missing">This source has no page with this number in this session${c.key.includes("-app-") ? " (Appendix)" : ""}: its file isn't imported, or it read the page number differently.</div></div>`;
+    const lines = col.lines.filter(ln => state.showCut || ln.status === "kept" || ln.status === "dropped")
+      .map((ln, k) => `<div class="ln ${ln.status}"><span class="n">${k + 1}</span><span class="t">${state.markBad ? lineHtml(ln) : esc(ln.text)}</span><span class="tag">${ln.status === "kept" ? "" : esc(ln.note || ln.status)}</span></div>`).join("");
+    const open = `<a data-src="${esc(col.source)}" data-unit="${esc(col.unit_id)}" data-leaf="${col.leaf}" style="cursor:pointer">open</a>`;
+    return `<div class="col"><h3>${esc(col.source)}<span class="r">garbled ${pct(col.garbled)} · ${open}</span></h3><div class="ocr">${lines}</div></div>`;
+  }).join("");
+  main.innerHTML = `
+    <header class="unit">
+      <h2>${esc(c.label)}</h2>
+      <div class="meta">Each column is how one source read this printed page. Keys: <kbd>←</kbd> <kbd>→</kbd> previous / next page · <kbd>c</kbd> cut lines · <kbd>w</kbd> garbled words · <kbd>z</kbd> larger scan</div>
+      <div class="chips"><button id="cprev" ${c.prev ? "" : "disabled"}>← previous page</button><button id="cnext" ${c.next ? "" : "disabled"}>next page →</button>${state.unit ? '<button id="cback">back to the unit</button>' : ""}</div>
+    </header>
+    <div class="cmp" id="cmp" style="grid-template-columns: ${["1.3fr", "2fr", "3fr"][state.zoom]} repeat(${c.columns.length}, minmax(0, 1fr))">
+      <div class="col scan"><h3>Scan</h3>${c.scan && state.info.can_render ? `<img src="${esc(c.scan)}&width=1800" alt="scan">` : '<div class="msg">No scan (start inspect with --pdfs DIR, and the viewer extra for drawing pages).</div>'}</div>
+      ${cols}
+    </div>`;
+  if (c.prev) $("#cprev").onclick = () => openCompare({key: c.prev});
+  if (c.next) $("#cnext").onclick = () => openCompare({key: c.next});
+  if ($("#cback")) $("#cback").onclick = () => { state.compare = null; renderUnit(); };
+  main.querySelectorAll("a[data-src]").forEach(a => a.onclick = () => { state.compare = null; openUnit(a.dataset.src, a.dataset.unit, +a.dataset.leaf); });
+  const img = $("#cmp img"); if (img) img.onclick = () => { state.zoom = (state.zoom + 1) % 3; openCompare({key: c.key}); };
 }
 function goPage(i) {
   const u = state.unit;
@@ -361,7 +398,7 @@ async function renderPage() {
   const head = `<h3>Scan <span class="r">${where}</span></h3>${p.label ? `<div class="plabel">${esc(p.label)}</div>` : ""}`;
   if (!u.scan) scan.innerHTML = head + '<div class="msg">No scan for this unit.</div>';
   else if (u.scan === "archive" || state.info.can_render) {
-    scan.innerHTML = head + `<div class="msg" id="imgmsg">Loading the page (the first view downloads it from ${u.scan === "archive" ? "Internet Archive" : "govinfo"})…</div>`;
+    scan.innerHTML = head + `<div class="msg" id="imgmsg">${u.scan === "local" ? "Loading the page from your PDF folder…" : `Loading the page (the first view downloads it from ${u.scan === "archive" ? "Internet Archive" : "govinfo"})…`}</div>`;
     const img = new Image();
     img.onload = () => { const m = $("#imgmsg"); if (m) m.replaceWith(img); };
     img.onerror = () => { const m = $("#imgmsg"); if (m) m.textContent = "Couldn't load the page image (offline, or the site didn't answer)."; };
@@ -433,6 +470,15 @@ async function renderPage() {
 
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT") return;
+  if (state.compare) {
+    const c = state.compare;
+    if (e.key === "ArrowRight" && c.next) openCompare({key: c.next});
+    else if (e.key === "ArrowLeft" && c.prev) openCompare({key: c.prev});
+    else if (e.key === "c") { state.showCut = !state.showCut; openCompare({key: c.key}); }
+    else if (e.key === "w") { state.markBad = !state.markBad; openCompare({key: c.key}); }
+    else if (e.key === "z") { state.zoom = (state.zoom + 1) % 3; openCompare({key: c.key}); }
+    return;
+  }
   if (e.key === "ArrowRight") goPage(state.page + 1);
   else if (e.key === "ArrowLeft") goPage(state.page - 1);
   else if (e.key === "c" && state.unit) { state.showCut = !state.showCut; $("#cut").checked = state.showCut; renderPage(); }
@@ -446,7 +492,8 @@ document.addEventListener("keydown", e => {
   $("#home").textContent = state.info.home;
   await loadTree();
   const m = location.hash.slice(1).split("/");
-  if (m.length >= 2 && m[1]) openUnit(decodeURIComponent(m[0]), decodeURIComponent(m[1]), Math.max(0, (+m[2] || 1) - 1));
+  if (m[0] === "compare" && m[1] && state.info.compare) openCompare({key: decodeURIComponent(m[1])});
+  else if (m.length >= 2 && m[1]) openUnit(decodeURIComponent(m[0]), decodeURIComponent(m[1]), Math.max(0, (+m[2] || 1) - 1));
 })();
 </script>
 </body>

@@ -1061,13 +1061,31 @@ def cmd_inspect(args, deps: Deps, argv) -> int:
     except OSError as exc:
         raise CliError(f"Can't read the word list {args.words}: {exc}") from None
     cache = Path(args.cache).expanduser() if args.cache else home / INSPECT_CACHE
-    viewer = Viewer(catalog, deps.registry, _config(home), PdfCache(cache, limit_mb=args.cache_mb), words)
+    local = Path(args.pdfs).expanduser() if args.pdfs else None
+    if local is not None and not local.is_dir():
+        catalog.close()
+        raise CliError(f"No folder of PDFs at {local}.")
+    viewer = Viewer(catalog, deps.registry, _config(home),
+                    PdfCache(cache, limit_mb=args.cache_mb, local=local), words)
+    from crecsearch.viewer.compare import Comparer
+    ia = None
+    if args.compare:
+        ia_home = Path(args.compare).expanduser()
+        try:
+            ia = Viewer(Catalog(ia_home), deps.registry, _config(ia_home),
+                        PdfCache(ia_home / INSPECT_CACHE, limit_mb=args.cache_mb), words)
+        except FileNotFoundError as exc:
+            catalog.close()
+            raise CliError(str(exc)) from None
+    imported = any(getattr(deps.registry.sources.get(s["source"]), "imported", False)
+                   for s in catalog.sources())
+    comparer = Comparer(viewer, ia) if imported else None
     try:
-        server = make_server(viewer, args.port)
+        server = make_server(viewer, args.port, compare=comparer)
     except OSError:
         if args.port == 0:
             raise
-        server = make_server(viewer, 0)  # the usual port is taken: any free one
+        server = make_server(viewer, 0, compare=comparer)  # the usual port is taken: any free one
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     if args.unit:
         hits = catalog.find(args.unit)
@@ -1078,6 +1096,12 @@ def cmd_inspect(args, deps: Deps, argv) -> int:
         url += f"#{hits[0]['source']}/{hits[0]['unit_id']}/1"
     print(f"Viewer at {url}")
     print(f"Index: {home} (read-only). PDFs cached in {cache} (up to {args.cache_mb} MB).")
+    if local is not None:
+        print(f"Imported units' pages from {local}.")
+    if comparer is not None:
+        print("Compare view: open an imported Globe unit and press Compare"
+              + (f" (Internet Archive text from {args.compare})." if ia else
+                 " (add --compare ~/CRECSearch for the Internet Archive text)."))
     if not can_render():
         print('Page images need pypdfium2: pip install -e "./crecsearch[viewer]". '
               "Until then the browser's own PDF viewer shows the page.")
@@ -1178,6 +1202,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-browser", action="store_true", help="don't open the browser")
     sp.add_argument("--cache", metavar="DIR", help=f"where PDFs are kept (default: {INSPECT_CACHE} in the index folder)")
     sp.add_argument("--cache-mb", type=int, default=2000, metavar="MB", help="PDF cache size (default 2000)")
+    sp.add_argument("--compare", metavar="HOME", help="an index home whose Internet Archive "
+                    "Globe goes beside the imported units in the Compare view (e.g. ~/CRECSearch)")
+    sp.add_argument("--pdfs", metavar="DIR", help="folder of the PDFs imported units came from "
+                    "(<unit>.pdf; the AI OCR trial's Congress.gov session PDFs)")
     sp.add_argument("--words", metavar="FILE", help="word list for spotting garbled words "
                                                      "(default /usr/share/dict/words)")
     command("update", cmd_update, "nightly update (server)")

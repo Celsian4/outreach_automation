@@ -18,6 +18,7 @@ from crecsearch.config import Config
 from crecsearch.sources import Registry
 from crecsearch.viewer.catalog import Catalog
 from crecsearch.viewer.pdfcache import PdfCache, RendererMissing, can_render
+from crecsearch.viewer.compare import PageKey
 from crecsearch.viewer.trace import UnitTrace, WordCheck, trace
 
 __all__ = ["Viewer", "make_server"]
@@ -47,8 +48,11 @@ class Viewer:
         self._traces: OrderedDict[tuple[str, str], UnitTrace] = OrderedDict()
         self._lock = threading.Lock()
 
+    compare = None  # a Comparer, when the server has one (inspect on a test home)
+
     def info(self) -> dict:
         return {"home": str(self.catalog.home), "can_render": can_render(),
+                "compare": self.compare is not None,
                 "word_list": bool(self.words),
                 "settings": {k: self.cfg.get(k) for k in ("passage_words", "passage_min_words",
                                                          "passage_max_words", "overlap_paragraphs")}}
@@ -121,6 +125,19 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(v.catalog.find(q.get("q", "")))
             if url.path == "/api/random":
                 return self._json(v.catalog.random(q.get("stage") or None, q.get("source") or None))
+            if url.path == "/api/compare":
+                cmp = v.compare
+                if cmp is None:
+                    return self._json({"error": "no compare view: the index has no imported Globe units"}, 404)
+                if q.get("key"):
+                    key = PageKey.parse(q["key"])
+                else:
+                    key = cmp.key_of(q["source"], q["unit"], int(q.get("page", 0)))
+                    if key is None:
+                        key = next(iter(cmp.keys()), None)
+                    if key is None:
+                        return self._json({"error": "no page with a page number to compare"}, 404)
+                return self._json(cmp.compare(key))
             if url.path == "/api/unit":
                 return self._json(v.unit(q["source"], q["unit"]).head_json())
             if url.path == "/api/page":
@@ -128,6 +145,13 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(t.page_json(int(q.get("page", 0))))
             if url.path in ("/pdf", "/page.png"):
                 t = v.unit(q["source"], q["unit"])
+                if t.scan == "local":
+                    if url.path == "/pdf":
+                        path = v.pdfs.local_path(t.unit_id)
+                        return self._send(200, path.read_bytes(), "application/pdf")
+                    png = v.pdfs.local_png(t.unit_id, int(q.get("page", 0)),
+                                           width=max(200, min(2400, int(q.get("width", 1100)))))
+                    return self._send(200, png, "image/png")
                 if t.scan == "archive" and url.path == "/page.png":
                     data = v.pdfs.leaf_image(t.unit_id, int(q.get("page", 0)))
                     return self._send(200, data, "image/jpeg")
@@ -140,15 +164,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
         except RendererMissing as e:
             return self._json({"error": str(e)}, 501)
-        except (KeyError, ValueError, IndexError) as e:
+        except (KeyError, ValueError, IndexError, FileNotFoundError) as e:
             return self._json({"error": str(e).strip("'\"")}, 404)
         except Exception as e:  # shown on the page; the server keeps running
             traceback.print_exc()
             return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
 
 
-def make_server(viewer: Viewer, port: int = 0) -> ThreadingHTTPServer:
-    """A server on 127.0.0.1:`port` (0: any free port); `server_address` says which."""
+def make_server(viewer: Viewer, port: int = 0, compare=None) -> ThreadingHTTPServer:
+    """A server on 127.0.0.1:`port` (0: any free port); `server_address` says which.
+    `compare`: a Comparer for the Compare view (imported Globe units)."""
+    if compare is not None:
+        viewer.compare = compare
     handler = type("Handler", (_Handler,), {"viewer": viewer})
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     server.daemon_threads = True
