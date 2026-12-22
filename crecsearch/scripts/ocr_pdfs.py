@@ -519,6 +519,46 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
     return summary
 
 
+def shard_files(pdfs: Path, n: int) -> list[list[str]]:
+    """The PDFs in `pdfs` split into `n` shards of about equal pages (biggest first, each to the
+    lightest shard); the same split every time, so each copy of the run resumes its own."""
+    sized = sorted(((page_count(p), p.name) for p in Path(pdfs).glob("*.pdf")), key=lambda x: (-x[0], x[1]))
+    shards: list[list[str]] = [[] for _ in range(n)]
+    load = [0] * n
+    for pages, name in sized:
+        k = min(range(n), key=lambda j: (load[j], j))
+        shards[k].append(name)
+        load[k] += pages
+    return [sorted(x) for x in shards]
+
+
+def status(pdfs: Path, out: Path, engine: str, pages: int | None = None) -> tuple[int, int]:
+    """(pages written, pages to do) over every PDF in `pdfs`."""
+    done = total = 0
+    for pdf in sorted(Path(pdfs).glob("*.pdf")):
+        n = page_count(pdf)
+        n = min(n, pages) if pages else n
+        total += n
+        d = Path(out) / pdf.stem / engine
+        if d.is_dir():
+            done += sum(1 for f in d.glob("p*.json") if int(f.stem[1:]) <= n)
+    return done, total
+
+
+def watch(pdfs: Path, out: Path, engine: str, pages: int | None, every: float = 15.0) -> None:
+    """An overall progress bar for runs going on elsewhere (the shards), until all is done."""
+    done, total = status(pdfs, out, engine, pages)
+    bar = _Bar(total, f"all {engine}", initial=done)
+    while done < total:
+        time.sleep(every)
+        now, _ = status(pdfs, out, engine, pages)
+        if now > done:
+            bar.update(now - done)
+            done = now
+    bar.close()
+    print(f"All {total} pages written.")
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--engine", required=True, choices=["paddle", "dots", "pdftext"])
@@ -535,7 +575,26 @@ def main(argv=None) -> int:
                    help="pages sent at once (default: dots 16, others 1)")
     p.add_argument("--batch", type=int, default=None, help="pages per Paddle call (default: 8 with "
                    "--paddle-server, else 1)")
+    p.add_argument("--shard", help="K/N: only the K-th of N shards of the PDFs (split by pages, "
+                   "the same every time), for N copies of this script on one server")
+    p.add_argument("--watch", action="store_true", help="only show an overall progress bar of the "
+                   "pages written so far, until all are done (for shards running elsewhere)")
     a = p.parse_args(argv)
+    if a.watch:
+        watch(a.pdfs, a.out, a.engine, a.pages)
+        return 0
+    tag = ""
+    if a.shard:
+        m = re.fullmatch(r"(\d+)/(\d+)", a.shard)
+        if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+            raise SystemExit(f"--shard {a.shard}: give K/N with 1 <= K <= N, like 1/4")
+        if a.files:
+            raise SystemExit("--shard and --files don't go together")
+        a.files = shard_files(a.pdfs, int(m.group(2)))[int(m.group(1)) - 1]
+        tag = f"-{m.group(1)}of{m.group(2)}"
+        if not a.files:
+            print("This shard has no PDFs.")
+            return 0
     if a.engine == "paddle":
         engine = PaddleEngine(a.paddle_server, a.paddle_concurrency)
     elif a.engine == "dots":
@@ -545,8 +604,8 @@ def main(argv=None) -> int:
     workers = a.workers or (16 if a.engine == "dots" else 1)
     batch = a.batch or (8 if a.engine == "paddle" and a.paddle_server else 1)
     summary = run(engine, a.pdfs, a.out, a.files, a.pages, a.dpi, workers=workers, batch=batch,
-                  progress=True)
-    (a.out / f"summary-{a.engine}.json").write_text(json.dumps(summary, indent=1))
+                  progress=sys.stderr.isatty())  # a shard writing to a log file: plain lines
+    (a.out / f"summary-{a.engine}{tag}.json").write_text(json.dumps(summary, indent=1))
     failed = sum(len(s["failed"]) for s in summary.values())
     print(f"Finished: {sum(s['done'] for s in summary.values())} pages, {failed} failed"
           + (" (run the same command again to retry them)" if failed else ""))
