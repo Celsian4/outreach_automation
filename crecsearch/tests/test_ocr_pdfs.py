@@ -298,3 +298,32 @@ def test_run_shows_a_progress_bar(tmp_path, capsys):
     _image_pdf(pdfs / "congress-33-session-1-part-1.pdf", 2)
     ocr.run(FakeEngine(), pdfs, tmp_path / "out", files=None, pages=None, progress=True)
     assert "2/2" in capsys.readouterr().err
+
+
+def test_shards_split_the_pdfs_by_pages_without_overlap(tmp_path):
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    for name, n in (("a", 9), ("b", 5), ("c", 4), ("d", 3), ("e", 1)):
+        _image_pdf(pdfs / f"{name}.pdf", n, size=(40, 40))
+    shards = ocr.shard_files(pdfs, 2)
+    assert sorted(sum(shards, [])) == ["a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf"]
+    assert not set(shards[0]) & set(shards[1])
+    sizes = [sum({"a": 9, "b": 5, "c": 4, "d": 3, "e": 1}[f[0]] for f in s) for s in shards]
+    assert sum(sizes) == 22 and max(sizes) - min(sizes) <= 2  # about even
+    assert ocr.shard_files(pdfs, 2) == shards  # the same split every time (resumable)
+    with pytest.raises(SystemExit):
+        ocr.main(["--engine", "pdftext", "--pdfs", str(pdfs), "--out", str(tmp_path / "o"),
+                  "--shard", "3/2"])
+
+
+def test_status_counts_pages_done_over_all_pdfs(tmp_path):
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    _image_pdf(pdfs / "a.pdf", 3, size=(40, 40))
+    _image_pdf(pdfs / "b.pdf", 2, size=(40, 40))
+    out = tmp_path / "out"
+    (out / "a" / "paddle").mkdir(parents=True)
+    for n in (1, 2):
+        (out / "a" / "paddle" / f"p{n:04d}.json").write_text("{}")
+    assert ocr.status(pdfs, out, "paddle") == (2, 5)
+    assert ocr.status(pdfs, out, "paddle", pages=1) == (1, 2)
