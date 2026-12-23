@@ -132,6 +132,35 @@ def test_requirements_lock_pins_exact_versions():
     assert "templatemerge" not in names and "pywin32" not in names
 
 
+def _lock_names() -> set[str]:
+    return {ln.split("==")[0].strip().lower().replace("_", "-")
+            for ln in _text(DEPLOY / "requirements.lock").splitlines()
+            if ln.strip() and not ln.startswith("#")}
+
+
+def test_requirements_lock_pins_every_requirement_of_the_three_packages():
+    # A requirement missing here is installed at whatever version is newest on the day the
+    # image is built, never the one the tests ran with (truststore was, until 2026-12-23).
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11+
+    wanted = []
+    for folder, extras in (("templatemerge", ["files"]), ("crecsearch", []), ("webapp", [])):
+        project = tomllib.loads(_text(ROOT / folder / "pyproject.toml"))["project"]
+        wanted += project["dependencies"]
+        for extra in extras:
+            wanted += project["optional-dependencies"][extra]
+    names = {re.split(r"[\s<>=!~\[;]", item, maxsplit=1)[0].lower().replace("_", "-") for item in wanted}
+    names -= {"templatemerge", "crecsearch", "pywin32"}  # the folders themselves; Windows only
+    assert names - _lock_names() == set()
+
+
+def test_image_installs_the_packages_against_the_pinned_versions():
+    dockerfile = _text(ROOT / "Dockerfile")
+    install = re.search(r'RUN pip install [^\n]*"\./templatemerge\[files\]"[^\n]*', dockerfile).group(0)
+    # -c: a requirement the lock pins can only be installed at that version
+    assert "-c requirements.lock" in install and "-c requirements-search.txt" in install
+    assert "--no-deps" not in _text(DEPLOY / "requirements.lock")  # the header says what is done
+
+
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize("script", ["setup.sh", "update.sh"])
 def test_scripts_parse(script):
