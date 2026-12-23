@@ -31,8 +31,10 @@ COPY crecsearch ./crecsearch
 COPY webapp ./webapp
 # Installs the three packages, crecsearch with its "embed" extra, in one command so webapp's
 # templatemerge and crecsearch requirements are met by these folders (everything else is
-# already there, so pip only adds the packages themselves).
-RUN pip install "./templatemerge[files]" "./crecsearch[embed]" ./webapp \
+# already there, so pip only adds the packages themselves). The two -c files hold pip to the
+# pinned versions: without them, a requirement the earlier step missed would be installed at
+# whatever version is newest on the day of the build.
+RUN pip install -c requirements.lock -c requirements-search.txt "./templatemerge[files]" "./crecsearch[embed]" ./webapp \
  && mkdir -m 700 /data && chown app:app /data
 
 # The embedding model is downloaded now, at build time, so the site and the nightly indexer
