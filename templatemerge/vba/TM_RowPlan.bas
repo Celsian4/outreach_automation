@@ -246,6 +246,7 @@ Public Function PlanRow(ByVal batch As TMBatch, ByVal row As TMRow, ByVal info A
     Dim toL As Collection, ccL As Collection, bccL As Collection, attachments As New Collection, item As Variant
     Dim path As String, sections As TMMap, err As String, cells As New TMMap, html As String
     Dim subjectSource As String, pattern As String, used As TMMap, more As TMMap, templateNames As TMMap
+    Dim linkValue As String
     Dim values As New TMMap, missing As New Collection, blank As New Collection, subject As String
     Dim nearMisses As Collection, leftOver As Collection, fileName As String, warning As TMProblem
     Dim plan As TMRowPlan, edit As TMRecipientEdit, text As String, kinds As Variant, i As Long
@@ -344,6 +345,20 @@ Public Function PlanRow(ByVal batch As TMBatch, ByVal row As TMRow, ByVal info A
     If blank.Count > 0 And batch.Settings.BlankFields = "skip row" Then
         errors.Add "Blank value for " & CommaJoin(blank) & " (set Blank fields to allow to build it anyway)."
     End If
+
+    ' A value that is a whole link address goes into the email as it is: it must be one.
+    Set more = TM_Merge.LinkAddressFields(html)
+    For Each k In more.Keys()
+        key = CStr(k)
+        linkValue = ""
+        If values.Exists(key) Then linkValue = TM_Util.StripPy(CStr(values.Item(key)))
+        If Len(linkValue) > 0 And LCase$(Left$(linkValue, 7)) <> "http://" And _
+           LCase$(Left$(linkValue, 8)) <> "https://" And LCase$(Left$(linkValue, 7)) <> "mailto:" Then
+            errors.Add more.Item(key) & " is a link address in " & TM_Util.PathName(info.Path) & _
+                       ", so its value must start with http://, https:// or mailto: (this row has """ & _
+                       linkValue & """)."
+        End If
+    Next k
 
     If errors.Count > 0 Then
         For Each m In errors

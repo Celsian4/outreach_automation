@@ -12,10 +12,11 @@ from .merge import (
     TemplateSyntaxError,
     apply_sections,
     field_spellings,
+    LINK_SCHEMES,
     fill_fields,
-    find_fields,
     find_sections,
     find_unclosed,
+    link_address_fields,
     section_markers_left,
     suspicious_markers,
 )
@@ -209,6 +210,14 @@ def plan_row(batch: Batch, row: Row, info: TemplateInfo, *, taken: set[str],
     ]
     if blank and batch.settings.blank_fields == "skip row":
         errors.append(f"Blank value for {', '.join(blank)} (set Blank fields to allow to build it anyway).")
+
+    # A value that is a whole link address goes into the email as it is: it must be one.
+    for key, written in link_address_fields(html).items():
+        value = values.get(key, "").strip()
+        if value and not value.lower().startswith(LINK_SCHEMES):
+            errors.append(
+                f"{written} is a link address in {info.path.name}, so its value must start with "
+                f'http://, https:// or mailto: (this row has "{value}").')
 
     if errors:
         return None, [Problem("error", m, row.number) for m in errors]
