@@ -15,6 +15,7 @@ Private mLast As TMMap         ' table name -> last ID given out
 Private mSavedTables As TMMap
 Private mSavedLast As TMMap
 Private mFailAfter As Long
+Public BackUps As Long
 
 Private Sub Class_Initialize()
     Dim names As Variant, i As Long, empt As TMMap
@@ -150,6 +151,10 @@ Private Function CopyAll(ByVal src As TMMap) As TMMap
     Next i
     Set CopyAll = out
 End Function
+
+Public Sub BackUp()
+    BackUps = BackUps + 1
+End Sub
 
 Public Sub BeginChange()
     If Not mSavedTables Is Nothing Then Err.Raise CB_Schema.CB_ERROR, , "A change is already under way."

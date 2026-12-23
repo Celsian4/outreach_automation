@@ -2,7 +2,8 @@ Attribute VB_Name = "CB_Schema"
 ' The contact book's tables: names, columns, first IDs and the rows a new book starts with.
 ' A store (CBAdoStore, or CBFakeStore in tests) has these members:
 '   Rows(table), RowsWith(table, column, value), Find(table, id), Insert(table, row),
-'   Update(table, id, changes), Remove(table, id), BeginChange, CommitChange, UndoChange
+'   Update(table, id, changes), Remove(table, id), BeginChange, CommitChange, UndoChange,
+'   BackUp
 ' A row is a TMMap of column name to value. Dates are text, yyyy-mm-dd, so they sort and move
 ' to another database unchanged.
 Option Explicit
