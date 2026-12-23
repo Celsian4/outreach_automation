@@ -130,17 +130,17 @@ Public Function CleanRow(ByVal table As String, ByVal given As TMMap, ByVal whol
     Set CleanRow = out
 End Function
 
-' The statements that make every table, in an order that suits the links between them.
+' The statements that make every table (names in brackets, so none can clash with an SQL word), in an order that suits the links between them.
 Public Function CreateStatements() As Collection
     Dim out As Collection, names As Variant, cols As Variant, i As Long, j As Long, s As String
     Set out = New Collection
     names = Tables()
     For i = 0 To UBound(names)
         cols = Columns(names(i))
-        s = "CREATE TABLE " & names(i) & " ("
+        s = "CREATE TABLE [" & names(i) & "] ("
         For j = 0 To UBound(cols)
             If j > 0 Then s = s & ", "
-            s = s & ColumnName(cols(j))
+            s = s & "[" & ColumnName(cols(j)) & "]"
             Select Case ColumnType(cols(j))
             Case "n"
                 s = s & " INTEGER"
@@ -152,12 +152,12 @@ Public Function CreateStatements() As Collection
             If j = 0 Then s = s & " NOT NULL CONSTRAINT PK_" & names(i) & " PRIMARY KEY"
             If Len(ColumnRef(cols(j))) > 0 Then
                 s = s & " NOT NULL CONSTRAINT FK_" & names(i) & "_" & ColumnName(cols(j)) & _
-                    " REFERENCES " & ColumnRef(cols(j)) & " (" & IdColumn(ColumnRef(cols(j))) & ")"
+                    " REFERENCES [" & ColumnRef(cols(j)) & "] ([" & IdColumn(ColumnRef(cols(j))) & "])"
             End If
         Next j
         out.Add s & ")"
     Next i
-    out.Add "CREATE TABLE Counters (TableName VARCHAR(255) NOT NULL CONSTRAINT PK_Counters PRIMARY KEY, LastID INTEGER NOT NULL)"
+    out.Add "CREATE TABLE [Counters] ([TableName] VARCHAR(255) NOT NULL CONSTRAINT PK_Counters PRIMARY KEY, [LastID] INTEGER NOT NULL)"
     Set CreateStatements = out
 End Function
 

@@ -71,7 +71,7 @@ Public Sub Run()
     CB_T.Start "CreateStatements"
     Set st = CB_Schema.CreateStatements()
     CB_T.Eq st.Count, 15
-    CB_T.Has st.Item(2), "AmicusID INTEGER NOT NULL CONSTRAINT FK_People_AmicusID REFERENCES Amici (AmicusID)"
+    CB_T.Has st.Item(2), "[AmicusID] INTEGER NOT NULL CONSTRAINT FK_People_AmicusID REFERENCES [Amici] ([AmicusID])"
     For i = 1 To st.Count
         CB_T.Truth InStr(st.Item(i), ">") = 0, "no spec marks left"
     Next i
