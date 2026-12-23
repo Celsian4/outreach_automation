@@ -50,9 +50,12 @@ End Function
 ' out of sight behind Outlook, with no taskbar button. So Excel is shown and brought forward
 ' just before a dialog (and quit right after by CloseExcel).
 Public Sub ShowForDialog(ByVal xl As Object)
+    Dim h As Variant
     On Error Resume Next
     xl.Visible = True
     xl.ScreenUpdating = True
+    h = xl.Hwnd
+    TM_Win.BringToFront h
     AppActivate xl.Caption
 End Sub
 

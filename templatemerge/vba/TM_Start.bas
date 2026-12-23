@@ -8,5 +8,6 @@ Option Explicit
 Public Sub TemplateMerge()
     Dim f As TMForm
     Set f = New TMForm
+    f.Caption = TM_Main.WindowTitle()
     f.Show
 End Sub
