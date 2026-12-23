@@ -500,3 +500,4 @@ Globe G10: Ruling (fourth sample check, 2026-12-20: false App. gone, but App. lo
   archive.org), and its items are listed by Internet Archive's issue date: `Unit.date` for the
   Globe is the first page's OCR-read date (sometimes wrong; a parser fix, not the viewer's).
   The page loads one page at a time (`/api/page`): a reel is 1,300 pages.
+Review fix E3 (2026-12-23): Ruling: the website removes <batch>/builds when a run ends, built, failed or crashed (the emails are kept once, in the zip; before, every build stayed on disk twice, outside the batch limit, until the batch expired), and a zip that fails part-way is deleted — cost if wrong: after a failed zip the built emails are gone and the batch must be built again. Zips are still not counted against the batch limit (follow-up).
