@@ -4,3 +4,5 @@ templatemerge/vba/**/*.xlsm binary
 templatemerge/vba/**/*.frx binary
 templatemerge/vba/tests/cases.txt binary
 contactbook/vba/** text eol=crlf
+# Downloaded on its own from GitHub, so it is stored with Windows line ends as it is
+contactbook/vba/CB_PcCheck.bas -text
