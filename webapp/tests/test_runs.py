@@ -59,7 +59,26 @@ def test_build_produces_zip_with_emails_and_report(batch):
     with zipfile.ZipFile(batch / "zips" / s.zip_name) as zf:
         assert sorted(zf.namelist()) == ["a@x.com.oft", "b@x.com.oft", "report.txt"]
         assert zf.read("report.txt").decode() == s.report_text
-    assert (batch / "builds").is_dir()
+    assert not (batch / "builds").exists()  # the emails are kept once, in the zip
+
+
+def test_build_folder_is_removed_when_the_zip_cannot_be_written(batch, monkeypatch):
+    wb, mgr = setup(batch)
+
+    def no_zip(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("webapp.runs.zipfile.ZipFile", no_zip)
+    s = run(mgr, batch, wb)
+    assert s.state == "failed" and "disk full" in s.report_text
+    assert not (batch / "builds").exists()
+
+
+def test_repeated_builds_leave_no_build_folders(batch):
+    wb, mgr = setup(batch)
+    names = {run(mgr, batch, wb).zip_name for _ in range(3)}
+    assert len(names) == 3 and not (batch / "builds").exists()
+    assert sorted(p.name for p in (batch / "zips").iterdir()) == sorted(names)
 
 
 def test_check_has_no_zip(batch):
