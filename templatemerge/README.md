@@ -79,7 +79,10 @@ Attached is our proposal for the spring program...
 * Names use letters, digits, underscores and spaces (`{First Name}` and
   `{FirstName}` are the same field). For a literal brace type `{{` or `}}`.
 * Fields also work inside a link's address (`https://site.com/?id={ID}`); the
-  value is web-encoded there.
+  value is web-encoded there. A field can also be the whole address (a link to
+  `{Website}`): its value is used as it is and must start with `http://`,
+  `https://` or `mailto:`, or that row is skipped. After `mailto:` (a link to
+  `mailto:{Email}`) the `@` is kept.
 * The reserved columns can be used as fields too, e.g. `{To}`.
 * Anything that looks like a broken marker — `{First-Name}`, `[\Intro]`,
   `[/ Intro]` — stops the build, so it can never reach a reader.

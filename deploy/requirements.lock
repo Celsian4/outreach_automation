@@ -1,9 +1,12 @@
-# Exact versions for the website container (Dockerfile installs these, then the app with --no-deps).
+# Exact versions for the website container (the Dockerfile installs these, then the three packages
+# with this file as a pip constraint, so nothing here can be installed at another version).
 # The versions the test suite ran with (Python 3.13, Linux); httptools, uvloop, watchfiles and
 # websockets (uvicorn[standard] only) are pip's choice on 2026-12-03. The set is closed under its
 # own dependencies. certifi, httpcore, httpx, numpy and pypdf (Record search) are the versions installed
 # in .venv when they were added; torch and sentence-transformers are in requirements-search.txt.
-# Regenerate after changing pyproject's `web` extra and rerun the tests.
+# Every requirement of templatemerge[files], crecsearch and webapp must be pinned here (a test
+# checks the direct ones; .github/workflows/tests.yml installs only this file and runs `pip check`
+# and the tests). Regenerate after changing a pyproject's dependencies.
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.15.1
@@ -50,6 +53,7 @@ red-black-tree-mod==1.22
 rtfde==0.1.2.2
 soupsieve==2.9.2
 starlette==1.7.0
+truststore==0.10.5
 typing-inspection==0.4.4
 typing_extensions==4.16.0
 tzlocal==5.4.5

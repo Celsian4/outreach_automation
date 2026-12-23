@@ -310,3 +310,23 @@ def test_bad_font_column_is_a_row_error(folder):
 def test_font_not_applied_to_cell_text(folder):
     p, _ = plan(folder, row(firstname="<span style='font-family:X'>"), font="Arial")
     assert "font-family:X" in p.html.split("</style>", 1)[1]  # typed text is never rewritten
+
+
+LINK_HTML = '<p>Hi {FirstName}, see <a href="{Website}">our site</a>.</p>'
+
+
+def test_link_address_value_must_be_a_web_or_mail_address(folder):
+    info = make_info(html=LINK_HTML, subject="Hello")
+    p, probs = plan(folder, row(website="https://example.org/a?b=1"), info)
+    assert probs == [] and '<a href="https://example.org/a?b=1">' in p.html
+    p, probs = plan(folder, row(website="www.example.org"), info)
+    assert p is None
+    assert errors(probs) == [
+        '{Website} is a link address in t.oft, so its value must start with http://, https:// '
+        'or mailto: (this row has "www.example.org").']
+
+
+def test_blank_link_address_follows_the_blank_fields_setting(folder):
+    info = make_info(html=LINK_HTML, subject="Hello")
+    p, probs = plan(folder, row(website=""), info, blank_fields="allow")
+    assert probs == [] and '<a href="">' in p.html

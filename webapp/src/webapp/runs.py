@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -178,6 +179,15 @@ class RunManager:
             self._set(key, RunStatus("failed", report_text=text))
 
     def _work(self, key: Path, workbook: Path, mode: str, font: str | None = None) -> RunStatus:
+        try:
+            return self._build_and_zip(key, workbook, mode, font)
+        finally:
+            # The emails are kept once, in the zip: the folder they were built in would double
+            # every build on disk, outside the batch limit, until the batch expires. One run per
+            # batch at a time, so nothing else is using it.
+            shutil.rmtree(key / "builds", ignore_errors=True)
+
+    def _build_and_zip(self, key: Path, workbook: Path, mode: str, font: str | None) -> RunStatus:
         adapter = self._factory()
         files = key / FILES
 
@@ -200,8 +210,12 @@ class RunManager:
         zip_name = None
         if target is not None:
             (report.folder / "report.txt").write_text(text, encoding="utf-8")
-            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
-                for path in [*report.built, report.folder / "report.txt"]:
-                    zf.write(path, path.name)
+            try:
+                with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for path in [*report.built, report.folder / "report.txt"]:
+                        zf.write(path, path.name)
+            except BaseException:
+                target.unlink(missing_ok=True)  # no half-written zip on the batch page
+                raise
             zip_name = target.name
         return RunStatus("done", report.rows_total, report.rows_total, text, zip_name)

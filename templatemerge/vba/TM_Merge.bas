@@ -470,7 +470,74 @@ Public Function AttributeFields(ByVal html As String) As TMMap
     Set AttributeFields = out
 End Function
 
-' Fill fields inside attributes; link addresses get URL-encoded values.
+' How a field at position q of a link attribute's raw value is used: "address" when the value
+' starts with it (href="{Website}": the cell holds the whole address), "mailto" right after
+' mailto:, else "part".
+Private Function LinkRole(ByVal raw As String, ByVal q As Long) As String
+    Dim before As String
+    before = Left$(raw, q - 1)
+    If Left$(before, 1) = """" Or Left$(before, 1) = "'" Then before = Mid$(before, 2)
+    If Len(before) = 0 Then
+        LinkRole = "address"
+    ElseIf LCase$(before) = "mailto:" Then
+        LinkRole = "mailto"
+    Else
+        LinkRole = "part"
+    End If
+End Function
+
+Private Function IsUrlAttribute(ByVal aName As String) As Boolean
+    Dim ln As String
+    ln = LCase$(aName)
+    IsUrlAttribute = (ln = "href" Or ln = "src" Or ln = "action" Or ln = "background")
+End Function
+
+' Fields that are a whole link address, e.g. href="{Website}": name -> as written.
+Public Function LinkAddressFields(ByVal html As String) As TMMap
+    Dim out As New TMMap, t As Variant, tag As String, p As Long, n As Long, q As Long, m As Long
+    Dim aName As String, eq As String, raw As String, name As String, key As String
+    For Each t In PlainTags(html)
+        tag = Mid$(html, t(0), t(1) - t(0))
+        p = 1
+        If InStr(tag, "{") = 0 And InStr(LCase$(tag), "%7") = 0 Then p = Len(tag) + 1
+        Do While p <= Len(tag)
+            n = MatchAttribute(tag, p, aName, eq, raw)
+            If n > 0 Then
+                q = 1
+                Do While q <= Len(raw) And IsUrlAttribute(aName)
+                    m = MatchAttributeField(raw, q, name)
+                    If m > 0 Then
+                        key = TM_Util.NormaliseName(name)
+                        If LinkRole(raw, q) = "address" Then
+                            If Not out.Exists(key) Then out.Add key, "{" & name & "}"
+                        End If
+                        q = q + m
+                    Else
+                        q = q + 1
+                    End If
+                Loop
+                p = p + n
+            Else
+                p = SkipFailedName(tag, p)
+            End If
+        Loop
+    Next t
+    Set LinkAddressFields = out
+End Function
+
+' urllib.parse.quote(value, safe="@"): UrlQuote, but "@" stays.
+Private Function UrlQuoteKeepAt(ByVal value As String) As String
+    Dim parts() As String, i As Long
+    If Len(value) = 0 Then Exit Function
+    parts = Split(value, "@")
+    For i = LBound(parts) To UBound(parts)
+        parts(i) = UrlQuote(parts(i))
+    Next i
+    UrlQuoteKeepAt = Join(parts, "@")
+End Function
+
+' Fill fields inside attributes. In a link address a value is URL-encoded, except where the
+' field is the whole address (the value goes in as it is) and right after mailto: ("@" is kept).
 Private Function FillAttributes(ByVal html As String, ByVal values As TMMap) As String
     Dim sb As New TMSb, pos As Long, t As Variant, tag As String
     pos = 1
@@ -488,14 +555,11 @@ End Function
 
 Private Function FillTagAttributes(ByVal tag As String, ByVal values As TMMap) As String
     Dim sb As New TMSb, p As Long, n As Long, aName As String, eq As String, raw As String
-    Dim isUrl As Boolean, ln As String
     p = 1
     Do While p <= Len(tag)
         n = MatchAttribute(tag, p, aName, eq, raw)
         If n > 0 Then
-            ln = LCase$(aName)
-            isUrl = (ln = "href" Or ln = "src" Or ln = "action" Or ln = "background")
-            sb.Add aName & eq & FillRaw(raw, values, isUrl)
+            sb.Add aName & eq & FillRaw(raw, values, IsUrlAttribute(aName))
             p = p + n
         Else
             n = SkipFailedName(tag, p)
@@ -515,7 +579,14 @@ Private Function FillRaw(ByVal raw As String, ByVal values As TMMap, ByVal isUrl
             key = TM_Util.NormaliseName(name)
             If values.Exists(key) Then
                 v = CStr(values.Item(key))
-                If isUrl Then v = UrlQuote(v)
+                If isUrl Then
+                    Select Case LinkRole(raw, q)
+                    Case "mailto"
+                        v = UrlQuoteKeepAt(v)
+                    Case "part"
+                        v = UrlQuote(v)
+                    End Select
+                End If
                 sb.Add TM_CellText.HtmlEscape(v, True)
             Else
                 sb.Add Mid$(raw, q, m)
