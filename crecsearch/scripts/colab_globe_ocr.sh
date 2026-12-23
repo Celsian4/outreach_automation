@@ -5,11 +5,15 @@
 # shards that aren't running, and every shard skips the pages already written.
 #
 #   bash colab_globe_ocr.sh start N     # set up if needed, start server + N shards, show progress
+#   PART=1/2 bash colab_globe_ocr.sh start 2   # two runtimes sharing the work: this one runs
+#                                       # the first half of 4 shards, PART=2/2 on the other the rest
 #   bash colab_globe_ocr.sh watch       # just the overall progress bar (Ctrl+C leaves the run going)
 #   bash colab_globe_ocr.sh stop        # stop the shards (the server keeps running)
 #
 # Run it from the folder holding ocr_pdfs.py (e.g. /content/drive/MyDrive/globe-ocr-trial).
-# Settings (environment variables, defaults in brackets): PDFS [pdfs], OUT [out], BATCH [8],
+# Changing N (or PART) between runs is fine on a fresh runtime or after `stop`: the split
+# changes, but every page already written is skipped. Never run two splits at once.
+# Settings (environment variables, defaults in brackets): PART [1/1], PDFS [pdfs], OUT [out], BATCH [8],
 # CONC [64], PAGES [all], PORT [8118], MODEL [PaddleOCR-VL-1.8-0.9B], VP [/content/vp: the
 # Paddle client's venv], VS [/content/vs: the server's venv], SERVER_CONFIG [vLLM settings,
 # e.g. 'gpu-memory-utilization: 0.6\nmax-num-seqs: 128'].
@@ -59,14 +63,20 @@ running() { [ -f "$LOGS/shard-$1.pid" ] && kill -0 "$(cat "$LOGS/shard-$1.pid")"
 
 start() {
   N=${1:?give the number of copies, e.g. start 2}
+  PART=${PART:-1/1}
+  case "$PART" in */*) ;; *) echo "PART must look like 1/2"; exit 1;; esac
+  P=${PART%/*}; M=${PART#*/}
+  if ! [ "$P" -ge 1 ] 2>/dev/null || ! [ "$P" -le "$M" ]; then echo "PART must be K/M with 1 <= K <= M"; exit 1; fi
+  TOTAL=$((N * M))
   setup; server
-  for k in $(seq "$N"); do
-    if running "$k"; then echo "Shard $k/$N is already running."; continue; fi
+  for j in $(seq "$N"); do
+    k=$(( (P - 1) * N + j ))
+    if running "$k"; then echo "Shard $k/$TOTAL is already running."; continue; fi
     nohup "$VP/bin/python" ocr_pdfs.py --engine paddle --pdfs "$PDFS" --out "$OUT" "${PAGEARG[@]}" \
-      --paddle-server "$URL" --batch "$BATCH" --paddle-concurrency "$CONC" --shard "$k/$N" \
+      --paddle-server "$URL" --batch "$BATCH" --paddle-concurrency "$CONC" --shard "$k/$TOTAL" \
       >> "$LOGS/shard-$k.log" 2>&1 &
     echo $! > "$LOGS/shard-$k.pid"
-    echo "Started shard $k/$N (log: $LOGS/shard-$k.log)."
+    echo "Started shard $k/$TOTAL (log: $LOGS/shard-$k.log)."
   done
   watch
 }
