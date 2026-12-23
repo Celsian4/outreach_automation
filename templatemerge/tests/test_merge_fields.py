@@ -99,3 +99,28 @@ def test_fields_in_link_addresses_and_attributes():
 
 def test_attribute_fields_ignore_style_blocks():
     assert find_fields("<style>a[href^='{x}'] {color:red}</style><p>x</p>", is_html=True) == set()
+
+
+def test_field_as_a_whole_link_address_is_not_percent_encoded():
+    html = ('<p><a href="{Website}">site</a> <a href=\'%7bWebsite%7d\'>again</a> '
+            '<a href={Website}>bare</a> <img src="{Website}"></p>')
+    out = fill_fields(html, {"website": 'https://example.org/a?b=1&c="2"'}, is_html=True)
+    address = "https://example.org/a?b=1&amp;c=&quot;2&quot;"
+    assert out == (f'<p><a href="{address}">site</a> <a href=\'{address}\'>again</a> '
+                   f'<a href={address}>bare</a> <img src="{address}"></p>')
+
+
+def test_field_after_mailto_keeps_the_at_sign():
+    html = '<p><a href="mailto:{Email}?subject={Topic}">write</a> <a href="MAILTO:{Email}">x</a></p>'
+    out = fill_fields(html, {"email": "jo.b+c@x.org", "topic": "A & B"}, is_html=True)
+    assert out == ('<p><a href="mailto:jo.b%2Bc@x.org?subject=A%20%26%20B">write</a> '
+                   '<a href="MAILTO:jo.b%2Bc@x.org">x</a></p>')
+
+
+def test_link_address_fields():
+    from templatemerge.merge import link_address_fields
+
+    html = ('<style>a[href^="{Hidden}"] {}</style><p><a href="{Website}" title="{Title}">a</a> '
+            '<a href="https://x.org/?n={Name}">b</a> <a href="mailto:{Email}">c</a> '
+            '<img src=%7bLogo%7d> {Text}</p>')
+    assert link_address_fields(html) == {"website": "{Website}", "logo": "{Logo}"}

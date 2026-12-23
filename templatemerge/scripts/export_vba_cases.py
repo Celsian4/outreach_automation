@@ -106,7 +106,8 @@ SAMPLE_HTML = (ROOT / "tests" / "fixtures" / "outlook_sample.html").read_text(en
 
 FIELD_VALUES = {"firstname": "Jane", "company": "AT&T", "id": "A B&C/\u00e9\U0001F600~._-",
                 "co": "{Company} [Intro] <b>x</b>\r\nline2\nline3\rcr", "to": "j@x.com",
-                "jose": "Jos\u00e9 \u201cZo\u00eb\u201d \U0001F600"}
+                "jose": "Jos\u00e9 \u201cZo\u00eb\u201d \U0001F600",
+                "site": "https://example.org/a b?x=1&y=\"2\"#\u00e9", "mail": "jo.b+c@x.org, k@y.org"}
 
 FIELD_HTML = [
     "<p>{Company}</p>", "<p>Hi {<span class=SpellE>FirstName</span>},</p>",
@@ -124,6 +125,9 @@ FIELD_HTML = [
     "<a href=\"{ID}\" broken=\"{Co}>x</a>", "<!-- unclosed {Co} <p>{FirstName}</p>", "<p>a < b {Co} </p>",
     "<p>{Jose} \U0001F600 {FirstName}</p>", "<p>{x</p><p>y}</p>", "{" + "a" * 45 + "}",
     "<p>{Co}} {{Co} {Co\n}</p>", "<p>[ /Intro] [/Intro x] [/" + "b" * 41 + "] [\\]</p>",
+    '<p><a href="{Site}">s</a> <a href=\'%7bSite%7d\'>t</a> <a href={Site}>u</a> <img SRC="{Site}" alt="{Site}"></p>',
+    '<a href="mailto:{To}?subject={ID}">m</a> <a href="MAILTO:{Mail}">n</a> <a href=mailto:{Mail}>o</a>',
+    '<a href=" {Site}">sp</a> <a href="{Site}{ID}">two</a> <a href="mailto: {Mail}">gap</a> <a title="{Site}">no</a>',
     "<!-->{Co}<p>x</p>", "<td 5x={Co} -y={ID} a.b={Co}>v</td>", "<p>{Missing} {Company}</p>", SAMPLE_HTML,
 ]
 FIELD_TEXTS = [
@@ -158,6 +162,7 @@ def merge_field_cases(c: Cases) -> None:
               lambda html=html: merge.field_spellings(html, is_html=True))
         c.add("suspicious_markers", {"text": html, "is_html": "1"},
               lambda html=html: merge.suspicious_markers(html, is_html=True))
+        c.add("link_address_fields", {"html": html}, lambda html=html: merge.link_address_fields(html))
     for text in FIELD_TEXTS:
         c.add("find_fields", {"text": text, "is_html": "0"},
               lambda text=text: sorted(merge.find_fields(text, is_html=False)))
@@ -429,6 +434,14 @@ def rowplan_cases(c: Cases) -> None:
         (rp_batch(), rp_row(), rp_info(html="<p>{To} {CC} {BCC}</p>", cc=())),
         (rp_batch(), rp_row(intro="[b]x"), rp_info(html="<p>[Intro]a[/Intro] [b]</p>")),
         (rp_batch(file_name=""), rp_row(number=9), rp_info()),
+        (rp_batch(), rp_row(site="https://example.org/a?b=1&c=2"), rp_info(html='<p>{FirstName}: <a href="{Site}">s</a></p>', subject="S")),
+        (rp_batch(), rp_row(site="MailTo:jo@x.org"), rp_info(html='<p>{FirstName}: <a href="{Site}">s</a></p>', subject="S")),
+        (rp_batch(), rp_row(site=" www.example.org "), rp_info(html='<p>{FirstName}: <a href="{Site}">s</a></p>', subject="S")),
+        (rp_batch(), rp_row(site="javascript:alert(1)", firstname=""), rp_info(html='<p>{FirstName}: <a href="{Site}">s</a></p>', subject="S")),
+        (rp_batch(blank_fields="allow"), rp_row(site=""), rp_info(html='<p>{FirstName}: <a href="{Site}">s</a></p>', subject="S")),
+        (rp_batch(), rp_row(), rp_info(html='<p>{FirstName}: <a href="{Site}">s</a></p>', subject="S")),
+        (rp_batch(), rp_row(intro="See [x](https://x.org) {Site}", site="ftp://x.org"),
+         rp_info(html='<p>[Intro]a[/Intro] <a href="{Site}">s</a></p>', subject="S")),
     ]
     for batch, row, info in scenarios:
         c.add("plan_row", {"batch": batch, "row": row, "info": info, "taken": [], "batch_sections": [], "files": RP_FILES},

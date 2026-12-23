@@ -457,6 +457,8 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
         r = TM_Merge.FillFields(a.Item("text"), vals, Flag(a.Item("is_html")))
     Case "field_spellings"
         Set r = TM_Merge.FieldSpellings(a.Item("text"), Flag(a.Item("is_html")))
+    Case "link_address_fields"
+        Set r = TM_Merge.LinkAddressFields(a.Item("html"))
     Case "suspicious_markers"
         Set r = TM_Merge.SuspiciousMarkers(a.Item("text"), Flag(a.Item("is_html")))
     Case "find_sections"

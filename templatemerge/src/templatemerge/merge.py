@@ -103,8 +103,43 @@ def _attribute_fields(html: str) -> dict[str, str]:
     return out
 
 
+#: What a value used as a whole link address must start with (compared case-insensitively).
+LINK_SCHEMES = ("http://", "https://", "mailto:")
+
+
+def _link_role(raw: str, start: int) -> str:
+    """How a field at ``raw[start]`` of a link attribute's value is used.
+
+    ``address``: the value starts with it (``href="{Website}"``), so the cell holds the whole
+    address; ``mailto``: it comes right after ``mailto:``; ``part``: anywhere else.
+    """
+    before = raw[:start]
+    if before[:1] in ('"', "'"):
+        before = before[1:]
+    if not before:
+        return "address"
+    return "mailto" if before.lower() == "mailto:" else "part"
+
+
+def link_address_fields(html: str) -> dict[str, str]:
+    """Fields that are a whole link address, e.g. ``href="{Website}"``: name -> as written."""
+    out: dict[str, str] = {}
+    for tag in _plain_tags(html):
+        for attr in _ATTRIBUTE.finditer(tag.group(0)):
+            if attr.group(1).lower() not in _URL_ATTRIBUTES:
+                continue
+            for m in _ATTRIBUTE_FIELD.finditer(attr.group(3)):
+                if _link_role(attr.group(3), m.start()) == "address":
+                    out.setdefault(normalise_name(m.group(1) or m.group(2)), "{" + (m.group(1) or m.group(2)) + "}")
+    return out
+
+
 def _fill_attributes(html: str, values: dict[str, str]) -> str:
-    """Fill fields inside attributes; link addresses get URL-encoded values."""
+    """Fill fields inside attributes.
+
+    In a link address a value is URL-encoded, except where the field is the whole address
+    (``href="{Website}"``: the value goes in as it is) and right after ``mailto:`` (``@`` is kept).
+    """
 
     def fill_attr(attr: re.Match[str]) -> str:
         name, eq, raw = attr.group(1), attr.group(2), attr.group(3)
@@ -114,7 +149,13 @@ def _fill_attributes(html: str, values: dict[str, str]) -> str:
             key = normalise_name(m.group(1) or m.group(2))
             if key not in values:
                 return m.group(0)
-            value = quote(values[key], safe="") if is_url else values[key]
+            value = values[key]
+            if is_url:
+                role = _link_role(raw, m.start())
+                if role == "mailto":
+                    value = quote(value, safe="@")
+                elif role == "part":
+                    value = quote(value, safe="")
             return html_lib.escape(value, quote=True)
 
         return name + eq + _ATTRIBUTE_FIELD.sub(fill, raw)
