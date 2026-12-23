@@ -50,38 +50,37 @@ Private Function Table(ByVal name As String) As TMMap
 End Function
 
 Public Function Rows(ByVal tableName As String) As Collection
-    Dim out As Collection, t As TMMap, k As Collection, i As Long, ids() As Long, n As Long, j As Long, v As Long
-    Set out = New Collection
-    Set t = Table(tableName)
-    Set k = t.Keys()
-    n = k.Count
-    If n > 0 Then
-        ReDim ids(1 To n)
-        For i = 1 To n                          ' almost always in order already
-            v = CLng(k.Item(i))
-            j = i - 1
-            Do While j >= 1
-                If ids(j) <= v Then Exit Do
-                ids(j + 1) = ids(j)
-                j = j - 1
-            Loop
-            ids(j + 1) = v
-        Next i
-        For i = 1 To n
-            out.Add CopyRow(t.Item(CStr(ids(i))))
-        Next i
-    End If
-    Set Rows = out
+    Set Rows = Matching(tableName, "", "")
 End Function
 
 Public Function RowsWith(ByVal tableName As String, ByVal column As String, ByVal value As Variant) As Collection
-    Dim out As Collection, all As Collection, i As Long
+    Set RowsWith = Matching(tableName, column, LCase$(CStr(value)))
+End Function
+
+' Copies of the rows with that value in column ("" = every row), in ID order.
+Private Function Matching(ByVal tableName As String, ByVal column As String, ByVal value As String) As Collection
+    Dim out As Collection, t As TMMap, k As Collection, i As Long, id As Long, last As Long, row As TMMap, j As Long, wanted As Boolean
     Set out = New Collection
-    Set all = Rows(tableName)
-    For i = 1 To all.Count
-        If LCase$(all.Item(i).GetText(column)) = LCase$(CStr(value)) Then out.Add all.Item(i)
+    Set t = Table(tableName)
+    Set k = t.Keys()
+    For i = 1 To k.Count
+        Set row = t.Item(k.Item(i))
+        wanted = (Len(column) = 0)
+        If Not wanted Then wanted = (LCase$(row.GetText(column)) = value)
+        If wanted Then
+            id = CLng(k.Item(i))
+            If id > last Then
+                out.Add CopyRow(row)
+                last = id
+            Else                                    ' given its ID by hand, out of order
+                For j = 1 To out.Count
+                    If out.Item(j).Item(CB_Schema.IdColumn(tableName)) > id Then Exit For
+                Next j
+                out.Add CopyRow(row), , j
+            End If
+        End If
     Next i
-    Set RowsWith = out
+    Set Matching = out
 End Function
 
 Public Function Find(ByVal tableName As String, ByVal id As Long) As TMMap
@@ -150,6 +149,20 @@ Private Function CopyAll(ByVal src As TMMap) As TMMap
         out.Add names.Item(i), copied
     Next i
     Set CopyAll = out
+End Function
+
+' Makes this book a copy of another. Quicker than filling a new one for every test.
+Public Sub CopyFrom(ByVal other As CBFakeStore)
+    Set mTables = CopyAll(other.AllTables())
+    Set mLast = CopyRow(other.LastIds())
+End Sub
+
+Public Function AllTables() As TMMap
+    Set AllTables = mTables
+End Function
+
+Public Function LastIds() As TMMap
+    Set LastIds = mLast
 End Function
 
 Public Sub BackUp()

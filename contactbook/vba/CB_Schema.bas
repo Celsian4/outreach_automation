@@ -246,6 +246,7 @@ Public Sub SeedDefaults(ByVal store As Object)
     SeedCategory store, "Corporations|Companies|Businesses", "Corporation"
     SeedCategory store, "Trade associations|Industry groups", "Trade association"
     SeedCategory store, "Press organizations|Media organizations", "Press"
+    If Not HasRow(store, "CategoryMap", "Label", "Uncategorized") Then store.Insert "CategoryMap", RowOf("Label", "Uncategorized", "IgnoreLabel", "yes")
 End Sub
 
 Private Function HasRow(ByVal store As Object, ByVal table As String, ByVal column As String, ByVal value As String) As Boolean

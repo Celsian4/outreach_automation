@@ -2,17 +2,22 @@ Attribute VB_Name = "CB_Tests"
 ' Runs every test module. An error in one module is reported and the next still runs.
 Option Explicit
 
-Private Const MODULE_COUNT As Long = 7
+Public Const MODULE_COUNT As Long = 9
 
 Public Function RunAll() As String
+    RunAll = RunSome("")
+End Function
+
+' One module by number, or every one for "". check_vba.sh runs them side by side.
+Public Function RunSome(ByVal only As String) As String
     Dim i As Long
     CB_T.Reset
     CB_Schema.FixedToday = "2026-12-23"
     For i = 1 To MODULE_COUNT
-        RunModule i
+        If only = "" Or only = CStr(i) Then RunModule i
     Next i
     CB_Schema.FixedToday = ""
-    RunAll = CB_T.Summary()
+    RunSome = CB_T.Summary()
 End Function
 
 Private Sub RunModule(ByVal n As Long)
@@ -32,6 +37,10 @@ Private Sub RunModule(ByVal n As Long)
         CB_TestApply.Run
     Case 7
         CB_TestMerge.Run
+    Case 8
+        CB_TestLists.Run
+    Case 9
+        CB_TestExcel.Run
     End Select
     Exit Sub
 Failed:

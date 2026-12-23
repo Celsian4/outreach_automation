@@ -2,10 +2,16 @@ Attribute VB_Name = "CB_TestSheets"
 ' Reading made-up past-amicus sheets in the layout the design gives.
 Option Explicit
 
+Private mSeeded As CBFakeStore
+
 Public Function SeededStore() As CBFakeStore
     Dim s As CBFakeStore
+    If mSeeded Is Nothing Then
+        Set mSeeded = New CBFakeStore
+        CB_Schema.SeedDefaults mSeeded
+    End If
     Set s = New CBFakeStore
-    CB_Schema.SeedDefaults s
+    s.CopyFrom mSeeded
     Set SeededStore = s
 End Function
 

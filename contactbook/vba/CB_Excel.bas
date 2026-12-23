@@ -1,0 +1,199 @@
+Attribute VB_Name = "CB_Excel"
+' The only module that touches workbooks: sheets to grids, grids to sheets and new files.
+' A sheet to import is opened read-only and closed without saving.
+Option Explicit
+
+' A fresh, hidden Excel with macros off, never the person's own. Quit it with CloseHidden.
+Public Function NewHidden() As Object
+    Dim xl As Object
+    Set xl = CreateObject("Excel.Application")
+    xl.Visible = False
+    xl.DisplayAlerts = False
+    xl.AutomationSecurity = 3          ' msoAutomationSecurityForceDisable
+    xl.EnableEvents = False
+    Set NewHidden = xl
+End Function
+
+Public Sub CloseHidden(ByRef xl As Object)
+    Dim i As Long
+    If xl Is Nothing Then Exit Sub
+    On Error Resume Next
+    For i = xl.Workbooks.Count To 1 Step -1
+        xl.Workbooks(i).Close False
+    Next i
+    xl.Quit
+    On Error GoTo 0
+    Set xl = Nothing
+End Sub
+
+' The names of the workbook's visible sheets.
+Public Function SheetNames(ByVal xl As Object, ByVal path As String) As Collection
+    Dim wb As Object, ws As Object, out As Collection
+    Set out = New Collection
+    Set wb = OpenToRead(xl, path)
+    For Each ws In wb.Worksheets
+        If ws.Visible = -1 Then out.Add CStr(ws.Name)
+    Next ws
+    wb.Close False
+    Set SheetNames = out
+End Function
+
+Private Function OpenToRead(ByVal xl As Object, ByVal path As String) As Object
+    Dim failure As String
+    If Not TM_Util.FileExists(path) Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Can't find " & path & "."
+    On Error GoTo Failed
+    ' The dummy password makes a locked workbook fail at once instead of asking out of sight.
+    Set OpenToRead = xl.Workbooks.Open(path, 0, True, , "~ContactBook~")
+    Exit Function
+Failed:
+    failure = Err.Description
+    Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Can't open " & TM_Util.PathName(path) & ": " & failure & " (if it needs a password to open, save a copy without one)"
+End Function
+
+' One sheet of a workbook file, "" = the first.
+Public Function ReadGrid(ByVal xl As Object, ByVal path As String, ByVal sheetName As String) As CBGrid
+    Dim wb As Object, failure As String
+    Set wb = OpenToRead(xl, path)
+    On Error GoTo Failed
+    If Len(sheetName) = 0 Then
+        Set ReadGrid = GridOfSheet(wb.Worksheets(1), True)
+    Else
+        Set ReadGrid = GridOfSheet(wb.Worksheets(sheetName), True)
+    End If
+    wb.Close False
+    Exit Function
+Failed:
+    failure = Err.Description
+    On Error Resume Next
+    wb.Close False
+    On Error GoTo 0
+    Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Can't read " & TM_Util.PathName(path) & ": " & failure
+End Function
+
+' A sheet's cells as text. Numbers and dates come as they are shown.
+Public Function GridOfSheet(ByVal ws As Object, ByVal withFormats As Boolean) As CBGrid
+    Dim g As CBGrid, used As Object, lastRow As Long, lastCol As Long, r As Long, c As Long, v As Variant, one As Variant, cells() As String, first As Long
+    Set used = ws.UsedRange
+    lastRow = used.Row + used.Rows.Count - 1
+    lastCol = used.Column + used.Columns.Count - 1
+    v = ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, lastCol)).Value
+    If lastRow = 1 And lastCol = 1 Then
+        one = v
+        ReDim v(1 To 1, 1 To 1)
+        v(1, 1) = one
+    End If
+    Set g = New CBGrid
+    g.Init lastCol
+    For r = 1 To lastRow
+        ReDim cells(0 To lastCol - 1)
+        first = 0
+        For c = 1 To lastCol
+            If IsError(v(r, c)) Then
+                cells(c - 1) = ""
+            ElseIf VarType(v(r, c)) = vbString Then
+                cells(c - 1) = Trim$(v(r, c))
+            ElseIf Not IsEmpty(v(r, c)) Then
+                cells(c - 1) = Trim$(CStr(ws.Cells(r, c).Text))
+                If Left$(cells(c - 1), 1) = "#" Then cells(c - 1) = CStr(v(r, c))     ' a column too narrow to show it
+            End If
+            If first = 0 And Len(cells(c - 1)) > 0 Then first = c
+        Next c
+        g.AddRow cells
+        If withFormats And first > 0 Then g.SetFormat r, FormatOf(ws.Cells(r, first))
+    Next r
+    Set GridOfSheet = g
+End Function
+
+Private Function FormatOf(ByVal cell As Object) As String
+    Dim s As String
+    On Error Resume Next
+    If cell.Font.Bold Then s = "bold"
+    s = s & "|" & cell.Interior.Color & "|" & cell.Font.Size
+    If cell.MergeCells Then s = s & "|merged"
+    FormatOf = s
+End Function
+
+' Fills a sheet from a grid, every cell as plain text, so nothing turns into a formula or a date.
+Public Sub PutGrid(ByVal ws As Object, ByVal g As CBGrid)
+    Dim v() As Variant, r As Long, c As Long, target As Object
+    ws.Cells.ClearContents
+    ws.Cells.Font.Bold = False
+    ReDim v(1 To g.RowCount(), 1 To g.ColCount())
+    For r = 1 To g.RowCount()
+        For c = 1 To g.ColCount()
+            v(r, c) = g.Text(r, c)
+        Next c
+    Next r
+    Set target = ws.Range(ws.Cells(1, 1), ws.Cells(g.RowCount(), g.ColCount()))
+    target.NumberFormat = "@"
+    target.Value = v
+    ws.Range(ws.Cells(1, 1), ws.Cells(1, g.ColCount())).Font.Bold = True
+    For r = 2 To g.RowCount()
+        If g.FormatKey(r) = "bold" Then ws.Range(ws.Cells(r, 1), ws.Cells(r, g.ColCount())).Font.Bold = True
+    Next r
+    For c = 1 To g.ColCount()
+        ws.Columns(c).ColumnWidth = WidthFor(g, c)
+    Next c
+End Sub
+
+Private Function WidthFor(ByVal g As CBGrid, ByVal c As Long) As Long
+    Dim r As Long, widest As Long
+    For r = 1 To g.RowCount()
+        If Len(g.Text(r, c)) > widest Then widest = Len(g.Text(r, c))
+    Next r
+    WidthFor = widest + 2
+    If WidthFor < 8 Then WidthFor = 8
+    If WidthFor > 50 Then WidthFor = 50
+End Function
+
+' Writes a new .xlsx with one sheet per grid; refuses a path that exists.
+Public Sub WriteNewWorkbook(ByVal xl As Object, ByVal path As String, ByVal names As Variant, ByVal grids As Collection)
+    Dim wb As Object, ws As Object, i As Long, failure As String
+    If TM_Util.FileExists(path) Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", TM_Util.PathName(path) & " already exists. Choose another name."
+    On Error GoTo Failed
+    Set wb = xl.Workbooks.Add
+    Do While wb.Worksheets.Count < grids.Count
+        wb.Worksheets.Add After:=wb.Worksheets(wb.Worksheets.Count)
+    Loop
+    Do While wb.Worksheets.Count > grids.Count
+        wb.Worksheets(wb.Worksheets.Count).Delete
+    Loop
+    For i = 1 To grids.Count
+        Set ws = wb.Worksheets(i)
+        ws.Name = names(LBound(names) + i - 1)
+        PutGrid ws, grids.Item(i)
+    Next i
+    wb.SaveAs path, 51                 ' .xlsx
+    wb.Close False
+    Exit Sub
+Failed:
+    failure = Err.Description
+    On Error Resume Next
+    If Not wb Is Nothing Then wb.Close False
+    On Error GoTo 0
+    Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Couldn't write " & TM_Util.PathName(path) & ": " & failure
+End Sub
+
+' The merge workbook: templatemerge's Settings and Attachments sheets as its own starter has
+' them, and the Recipients.
+Public Sub WriteMergeWorkbook(ByVal xl As Object, ByVal path As String, ByVal recipients As CBGrid)
+    Dim grids As Collection, s As CBGrid, a As CBGrid
+    Set s = New CBGrid
+    s.Init 3
+    s.AddRow Array("Setting", "Value", "Notes")
+    s.AddRow Array("Template", "Templates\Standard.oft", "The base email (.oft or .msg)")
+    s.AddRow Array("Output folder", "Output", "Each build goes into a new dated subfolder here")
+    s.AddRow Array("Output format", "same as template", "same as template, oft or msg")
+    s.AddRow Array("File name", "{Organization} {Last name}", "Pattern for each email's file name; fields allowed")
+    s.AddRow Array("Template attachments", "keep", "keep or drop")
+    s.AddRow Array("Blank fields", "skip row", "skip row doesn't build a row with an empty field; allow fills it with nothing")
+    s.AddRow Array("Font", "same as template", "same as template, or one font for the whole email")
+    Set a = New CBGrid
+    a.Init 1
+    a.AddRow Array("File")
+    Set grids = New Collection
+    grids.Add s
+    grids.Add a
+    grids.Add recipients
+    WriteNewWorkbook xl, path, Array("Settings", "Attachments", "Recipients"), grids
+End Sub
