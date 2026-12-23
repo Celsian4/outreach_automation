@@ -128,7 +128,8 @@ Private Function TryCreate(ByVal version As Long, ByVal dbPath As String, ByRef 
     Dim cat As Object
     On Error GoTo Failed
     Set cat = NewObject("ADOX.Catalog")
-    cat.Create ConnectText(version, dbPath)
+    ' The plain text that the work-PC check proves; the pooling option is only for opening.
+    cat.Create "Provider=Microsoft.ACE.OLEDB." & version & ".0;Data Source=" & dbPath & ";"
     On Error Resume Next
     CloseObject cat.ActiveConnection
     Set cat = Nothing

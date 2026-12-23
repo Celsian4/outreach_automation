@@ -114,7 +114,7 @@ Prof. Dee Lane          | Dee Lane  | Professor       | dee@example.edu  | Decli
 | Role | Person’s title |
 | Email | Person’s email |
 | Status | Outcome on the case being imported, through an editable Status map |
-| Filing | Kept word for word on the Listing. Text that looks like a case name (“X v. Y”) is proposed as a past case for that amicus |
+| Filing | Kept word for word on the Listing. Usually “Filed in X v. Y (2019); A v. B (9th Cir. 2020)”: each case is proposed as a past case for that amicus, with its court and year; a year alone is the Supreme Court. Text that isn’t a case is flagged on the Review sheet |
 | Notes | Notes on the amicus. An email address found here is proposed as another contact |
 
 A row with a blank name but a contact is another person at the amicus above it. The same name on two rows is one amicus with two people.

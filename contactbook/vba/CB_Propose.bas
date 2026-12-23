@@ -49,13 +49,14 @@ Public Function Propose(ByVal store As Object, ByVal rows As Collection, ByVal c
                 row.Add "Reason", "No organization on this row or above it"
             Else
                 row.Add "Action", "With row " & lead.GetText("SheetRow")
+                ReadFiling row
                 CompareContact store, m, row, LeadId(lead), caseDate
             End If
         Case Else
             key = CB_Text.NormalName(row.GetText("Name"))
             row.Add "AmicusKind", GuessKind(row)
             ReadStatus store, row
-            row.Add "PastCases", CaseNamesIn(row.GetText("Filing"))
+            ReadFiling row
             If Len(key) > 0 And seen.Exists(key) Then
                 Set lead = seen.Item(key)
                 row.Add "Action", "With row " & lead.GetText("SheetRow")
@@ -163,6 +164,14 @@ Private Function GuessKind(ByVal row As TMMap) As String
     End If
 End Function
 
+' A short entry such as "No" counts only on its own or before punctuation: "No, too busy", but not
+' "No answer".
+Private Function IsWhole(ByVal status As String, ByVal entry As String) As Boolean
+    Dim after As String
+    after = Mid$(Trim$(status), Len(entry) + 1, 1)
+    IsWhole = (Len(after) = 0 Or InStr(",.;:-(!", after) > 0) And LCase$(Left$(Trim$(status), Len(entry))) = entry
+End Function
+
 ' The outcome for a status as written: the Status map's entry, or the longest entry it starts with.
 Private Sub ReadStatus(ByVal store As Object, ByVal row As TMMap)
     Dim all As Collection, i As Long, s As String, entry As String, best As Long
@@ -172,42 +181,36 @@ Private Sub ReadStatus(ByVal store As Object, ByVal row As TMMap)
     Set all = store.Rows("StatusMap")
     For i = 1 To all.Count
         entry = CB_Text.PlainWords(all.Item(i).GetText("StatusText"))
-        If Left$(s & " ", Len(entry) + 1) = entry & " " And Len(entry) > best Then
+        If Left$(s & " ", Len(entry) + 1) = entry & " " And Len(entry) > best And (Len(entry) > 3 Or IsWhole(row.GetText("Status"), entry)) Then
             best = Len(entry)
             row.Add "Outcome", all.Item(i).GetText("Outcome")
         End If
     Next i
     If best < Len(s) Then CB_Import.AppendTo row, "Notes", "Status as written: " & row.GetText("Status")
+    If best > 0 And best < Len(s) Then AddReason row, "status """ & row.GetText("Status") & """ read as " & row.GetText("Outcome")
     If best = 0 Then
         row.Add "Outcome", "Listed"
         AddReason row, "the status """ & row.GetText("Status") & """ isn't in the Status map"
     End If
 End Sub
 
-' The parts of a Filing cell that look like case names ("Smith v. Example"), "; " apart.
-Public Function CaseNamesIn(ByVal text As String) As String
-    Dim pieces As Collection, i As Long, s As String, out As String
-    Set pieces = CB_Import.Parts(text)
-    For i = 1 To pieces.Count
-        s = " " & LCase$(pieces.Item(i)) & " "
-        If InStr(s, " v. ") > 0 Or InStr(s, " v ") > 0 Or InStr(s, " vs. ") > 0 Or InStr(s, " vs ") > 0 Then
-            If Len(pieces.Item(i)) <= 200 Then
-                If Len(out) > 0 Then out = out & "; "
-                out = out & pieces.Item(i)
-            End If
-        End If
-    Next i
-    CaseNamesIn = out
-End Function
+' The past cases a row's Filing names, for the Review sheet, and a reason to look when some of the
+' text isn't a case.
+Private Sub ReadFiling(ByVal row As TMMap)
+    Dim unread As String
+    row.Add "PastCases", CB_Cases.CasesIn(row.GetText("Filing"), unread)
+    If Len(unread) > 0 Then AddReason row, "not read as a past case: """ & unread & """"
+End Sub
 
-' The book's person this row's contact is: same email, else same name. Nothing when new.
+' The book's person this row's contact is: same email and a name that fits, else same name.
+' Nothing when new; two people can share an office address.
 Public Function FindPerson(ByVal store As Object, ByVal amicusId As Long, ByVal contact As String, ByVal email As String) As TMMap
     Dim people As Collection, i As Long, name As String
     Set FindPerson = Nothing
     Set people = store.RowsWith("People", "AmicusID", amicusId)
     If Len(email) > 0 Then
         For i = 1 To people.Count
-            If LCase$(people.Item(i).GetText("Email")) = LCase$(email) And people.Item(i).GetText("Status") <> "Merged" Then
+            If LCase$(people.Item(i).GetText("Email")) = LCase$(email) And people.Item(i).GetText("Status") <> "Merged" And CB_Text.SamePerson(contact, CB_Text.FullName(people.Item(i))) Then
                 Set FindPerson = people.Item(i)
                 Exit Function
             End If
@@ -231,6 +234,8 @@ Private Sub CompareContact(ByVal store As Object, ByVal m As CBMatcher, ByVal ro
     Set p = FindPerson(store, m.Resolve(amicusId), row.GetText("Contact"), row.GetText("Email"))
     If p Is Nothing Then
         row.Add "Differences", "New contact"
+        If Len(row.GetText("Email")) > 0 Then Set p = FindPerson(store, m.Resolve(amicusId), "", row.GetText("Email"))
+        If Not p Is Nothing Then row.Add "Differences", "New contact (that email is also " & CB_Text.FullName(p) & "'s)"
         Exit Sub
     End If
     d = Difference("Email", p.GetText("Email"), row.GetText("Email")) & _
@@ -239,7 +244,10 @@ Private Sub CompareContact(ByVal store As Object, ByVal m As CBMatcher, ByVal ro
     If Len(d) = 0 Then Exit Sub
     row.Add "Differences", Left$(d, Len(d) - 2)
     row.Add "TakeChanges", "yes"
-    If Len(caseDate) > 0 And p.GetText("LastConfirmed") > caseDate Then
+    If Len(caseDate) = 0 And Len(p.GetText("LastConfirmed")) > 0 Then
+        row.Add "TakeChanges", "no"
+        AddReason row, "this contact was confirmed on " & p.GetText("LastConfirmed") & " and this case has no BriefDue date"
+    ElseIf Len(caseDate) > 0 And p.GetText("LastConfirmed") > caseDate Then
         row.Add "TakeChanges", "no"
         AddReason row, "this contact was confirmed later than this case"
     End If

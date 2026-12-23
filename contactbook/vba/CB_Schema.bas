@@ -234,7 +234,7 @@ Public Sub SeedDefaults(ByVal store As Object)
         "Amicus ID=AmicusID|Person ID=PersonID"
     SeedList store, "StatusMap", "StatusText", "Outcome", _
         "Listed=Listed|To contact=Listed|Contacted=Contacted|Emailed=Contacted|Sent=Contacted|Reached out=Contacted|" & _
-        "No response=No response|Interested=Interested|Maybe=Interested|Considering=Interested|" & _
+        "No response=No response|No answer=No response|No reply=No response|Interested=Interested|Maybe=Interested|Considering=Interested|" & _
         "Declined=Declined|No=Declined|Passed=Declined|Signed=Signed|Signed on=Signed|Joined=Signed|Yes=Signed|Confirmed=Signed|Filed=Signed"
 
     SeedTag store, "Type", "Academic|Advocacy organization|Corporation|Government|Law firm|Non-profit|Religious organization|Trade association|Think tank"

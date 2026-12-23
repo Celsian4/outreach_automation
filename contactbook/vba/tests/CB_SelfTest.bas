@@ -22,7 +22,8 @@ Public Sub ContactBookSelfTest()
 End Sub
 
 Private Function DatabaseReport(ByVal path As String) As String
-    Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double
+    Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double, dateBefore As String
+    dateBefore = CB_Schema.FixedToday
     wanted = Scenario(New CBFakeStore)
     On Error GoTo Failed
     started = Timer
@@ -42,12 +43,14 @@ Private Function DatabaseReport(ByVal path As String) As String
     Exit Function
 Failed:
     DatabaseReport = "STOPPED: " & Err.Description
+    CB_Schema.FixedToday = dateBefore
 End Function
 
 ' The same work on any store: the odd values, a refused row, an undo, an import, a failed
 ' import, a merge and a list. Returns what each step said and everything in the book after it.
 Public Function Scenario(ByVal store As Object) As String
-    Dim out As TMSb, reviewed As TMMap, p As TMMap, merges As Collection, rules As Collection, list As TMMap, picks As Collection
+    Dim out As TMSb, reviewed As TMMap, p As TMMap, merges As Collection, rules As Collection, list As TMMap, picks As Collection, dateBefore As String
+    dateBefore = CB_Schema.FixedToday
     CB_Schema.FixedToday = "2026-12-23"
     Set out = New TMSb
     If store.Rows("Settings").Count = 0 Then CB_Schema.SeedDefaults store
@@ -76,6 +79,7 @@ Public Function Scenario(ByVal store As Object) As String
     out.Add "contacted: " & CB_Lists.RecordPicks(store, picks, 1001, "merge.xlsx") & vbLf
     out.Add "problems: " & CB_Reports.BookCheck(store).Count & vbLf
     out.Add Everything(store)
+    CB_Schema.FixedToday = dateBefore
     Scenario = out.Text()
 End Function
 

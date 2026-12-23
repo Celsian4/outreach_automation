@@ -2,6 +2,8 @@ Attribute VB_Name = "CB_Text"
 ' Comparing names, and reading people and email addresses out of cells.
 Option Explicit
 
+Private Const FAMILY_STARTS As String = " van von de del della der di da la le st saint "
+
 Private Const COMPANY_WORDS As String = " inc incorporated llc llp pllc pc corp corporation co company ltd "
 Private Const PREFIXES As String = " prof professor dr mr mrs ms mx hon honorable judge justice rev reverend dean gen col sen rep amb "
 Private Const DROPPED_SUFFIXES As String = " esq esquire phd jd md llm "
@@ -156,8 +158,11 @@ Public Function SplitPerson(ByVal text As String) As TMMap
         ElseIf InStr(tail, ",") > 0 Then
             s = Trim$(Left$(s, p - 1)) & " " & tail       ' several commas: read left to right
             p = InStr(s, ",")
-        Else
+        ElseIf IsFamilyName(Left$(s, p - 1)) Then
             s = tail & " " & Trim$(Left$(s, p - 1))
+            p = 0
+        Else
+            s = Trim$(Left$(s, p - 1))                    ' "Ann Poe, Legal Director"; see AfterName
             p = 0
         End If
     Loop
@@ -183,6 +188,48 @@ Public Function SplitPerson(ByVal text As String) As TMMap
         End If
     Next i
     Set SplitPerson = CB_Schema.RowOf("Prefix", prefix, "FirstName", given, "LastName", family & suffix)
+End Function
+
+' Whether the words before a comma are only a last name: one word, or "van der Berg".
+Private Function IsFamilyName(ByVal s As String) As Boolean
+    s = Trim$(s)
+    IsFamilyName = (InStr(s, " ") = 0)
+    If Not IsFamilyName Then IsFamilyName = InStr(FAMILY_STARTS, Bare(Left$(s, InStr(s, " ") - 1))) > 0
+End Function
+
+' What follows a full name and a comma when it isn't part of the name: the "Legal Director" of
+' "Ann Poe, Legal Director".
+Public Function AfterName(ByVal text As String) As String
+    Dim p As Long, tail As String
+    p = InStr(text, ",")
+    If p = 0 Then Exit Function
+    tail = Trim$(Mid$(text, p + 1))
+    If InStr(tail, ",") > 0 Or IsSuffixList(tail) Or IsFamilyName(Left$(text, p - 1)) Then Exit Function
+    AfterName = tail
+End Function
+
+' Whether two names can be one person: the same, one with less of the name, or the same last name
+' with a matching initial.
+Public Function SamePerson(ByVal a As String, ByVal b As String) As Boolean
+    Dim x As Variant, y As Variant
+    a = NormalPerson(a)
+    b = NormalPerson(b)
+    If Len(a) = 0 Or Len(b) = 0 Or a = b Then
+        SamePerson = True
+        Exit Function
+    End If
+    If InStr(" " & a & " ", " " & b & " ") > 0 Or InStr(" " & b & " ", " " & a & " ") > 0 Then
+        SamePerson = True
+        Exit Function
+    End If
+    x = Split(a, " ")
+    y = Split(b, " ")
+    If x(UBound(x)) <> y(UBound(y)) Then Exit Function
+    If Len(x(0)) = 1 Or Len(y(0)) = 1 Then
+        SamePerson = (Left$(x(0), 1) = Left$(y(0), 1))
+    Else
+        SamePerson = (x(0) = y(0))
+    End If
 End Function
 
 Private Function IsSuffixList(ByVal s As String) As Boolean

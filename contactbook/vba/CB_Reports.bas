@@ -124,7 +124,7 @@ Private Function Label(ByVal table As String, ByVal r As TMMap) As String
         name = CB_Text.FullName(r)
         If Len(name) = 0 Then name = r.GetText("Email")
     Case Else
-        name = r.GetText("ShortName")
+        name = CB_Cases.ShowCase(r)
     End Select
     Label = Trim$(CB_Schema.ShowId(table, r.Item(CB_Schema.IdColumn(table))) & " " & name)
 End Function

@@ -7,16 +7,16 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | Organization | Contact | Role | Email | Status | Filing | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Advocacy Organizations** | | | | | | |
-| Example Rights League | Ann Poe | Legal Director | ann@example.org | Signed | Smith v. Example | Also try Bo Roe bo@example.org |
+| Example Rights League | Ann Poe | Legal Director | ann@example.org | Signed | Filed in Smith v. Example (2019); Roe v. Sample (9th Cir. 2020) | Also try Bo Roe bo@example.org |
 | | Cy Dunn | Staff Attorney | cy@example.org | | | |
 | **Academics** | | | | | | |
 | Prof. Dee Lane | Dee Lane | Professor | dee@example.edu | Declined | | |
 
 | Do this | You should see |
 | --- | --- |
-| **Choose case**, type `Doe v. Sample`, **Yes** to add it | `C1001 Doe v. Sample` on Home |
-| **Import a sheet**, pick `Past sheet.xlsx` | Review: Category, New, With row 3, Category, New |
-| **Apply import** | `Added 2 amici and 4 people; matched 0; 2 newly listed ...` and a dated backup beside the book |
+| **Choose case**, type `Doe v. Sample`, **Yes** to add it, brief due `2026-06-01` | `C1001 Doe v. Sample` on Home |
+| **Import a sheet**, pick `Past sheet.xlsx` | Review: Category, New, With row 3, Category, New. Past cases on row 3 lists both cases |
+| **Apply import**, then **Cases, tags, settings** | Cases also has Smith v. Example (Supreme Court, 2019) and Roe v. Sample (9th Cir., 2020). The import said `Added 2 amici and 4 people; matched 0; 2 newly listed ...` and a dated backup beside the book |
 | **Import a sheet** again, then **Apply import** | `Added 0 amici and 0 people; matched 2; 0 newly listed ..., 2 already there` |
 | **Find or edit**, search `poe` | A10001 Example Rights League with three people |
 | Change Ann's title, **Save person**; add a new amicus `Exmaple Rights League` | `Saved P10001`, `Saved A10003` |

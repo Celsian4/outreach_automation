@@ -99,7 +99,7 @@ Private Sub Edits()
     CB_T.Eq Try("Cases", s, g), "Cases: 0 added, 1 changed, 0 deleted"
     CB_T.Eq s.Find("Cases", 1001).GetText("Decided"), "2026-06-05"
     g.SetCell 2, g.ColumnOf("Decided"), "soon"
-    CB_T.Eq Try("Cases", s, g), "ERROR Cases sheet, row 2: Decided must be a date such as 2026-06-01, not ""soon"". Nothing on this sheet was saved."
+    CB_T.Eq Try("Cases", s, g), "ERROR Cases sheet, row 2: Decided must be a date such as 2026-06-01, not ""soon"". Nothing was saved."
     Set g = CB_Edit.TableGrid(s, "Cases")
     g.SetCell 2, g.ColumnOf("Delete"), "x"
     CB_T.Has Try("Cases", s, g), "can't be deleted"
@@ -124,7 +124,7 @@ Public Sub Run()
     CB_T.Start "MainFlowWithFakes"
     Set s = CB_TestSheets.SeededStore()
     CB_T.Eq CB_Flow.CaseFor(s, "Doe v. Sample"), 0
-    CB_T.Eq CB_Flow.AddCase(s, "Doe v. Sample"), 1001
+    CB_T.Eq CB_Flow.AddCase(s, "Doe v. Sample", ""), 1001
     CB_T.Eq CB_Flow.CaseFor(s, "doe vs sample") & CB_Flow.CaseFor(s, "c1001"), "10011001"
     Set both = CB_Flow.StartImport(s, CB_TestSheets.Sample("Organization"), 1001)
     Set review = both.Item("Review")

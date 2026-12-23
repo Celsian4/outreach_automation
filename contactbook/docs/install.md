@@ -49,7 +49,7 @@ there, and unzip it. You get `CBForm.txt` and a `modules` folder.
 | Button | What it does |
 | --- | --- |
 | New or open book | Makes or opens the `.accdb`. It is remembered |
-| Choose case | The case that imports and lists are for. A new name adds the case |
+| Choose case | The case that imports and lists are for. A new name adds the case, and asks when its amicus brief is due (you can leave that blank) |
 | Find or edit | Search by name, other name, tag, person, email or ID; edit one amicus and its people |
 | Import a sheet | Reads a past sheet (never changes it) and writes the **Review** and **Categories** sheets |
 | Apply import | Backs up the book, then saves what the Review sheet says |
@@ -74,6 +74,17 @@ there, and unzip it. You get `CBForm.txt` and a `modules` folder.
 | With row 12 | Another contact of the amicus on row 12 |
 | Category | This row heads the ones below it |
 | Skip | Leave this row out |
+
+**Past cases** on the Review sheet come from the Filing column: `Filed in Smith v. Example (2019);
+Roe v. Sample (9th Cir. 2020)` is two cases. A year alone means the Supreme Court. Correct the
+Past cases cell if it's wrong. Text that isn't a case name is kept with the listing, and the
+Reason column shows it.
+
+**Sheets belong to one book and case.** If you switch books or cases, a sheet made earlier is
+refused and nothing changes; make it again with its button.
+
+**When a case has no brief date**, the import can't tell whether its contact details are newer
+than the book's, so Take changes starts at `no` for contacts already confirmed.
 
 ## Backups
 

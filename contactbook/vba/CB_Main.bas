@@ -67,15 +67,22 @@ Private Function SheetNamed(ByVal name As String) As Object
     Set SheetNamed = ws
 End Function
 
-Private Sub ShowGrid(ByVal name As String, ByVal g As CBGrid)
+' Shows a grid, marked in the heading after its last column with the book (and case) it is for.
+Private Sub ShowGrid(ByVal name As String, ByVal g As CBGrid, ByVal caseId As Long)
     Dim ws As Object
     Set ws = SheetNamed(name)
     CB_Excel.PutGrid ws, g
+    ws.Cells(1, g.ColCount() + 2).NumberFormat = "@"
+    ws.Cells(1, g.ColCount() + 2).Value = CB_Flow.StampText(Book().Path(), CB_Schema.ShowId("Cases", caseId))
     ws.Activate
 End Sub
 
-Private Function GridFrom(ByVal name As String) As CBGrid
-    Set GridFrom = CB_Excel.GridOfSheet(SheetNamed(name), False)
+' Reads a sheet back; refuses one made for another book or case.
+Private Function GridFrom(ByVal name As String, ByVal caseId As Long) As CBGrid
+    Dim g As CBGrid
+    Set g = CB_Excel.GridOfSheet(SheetNamed(name), False)
+    CB_Flow.CheckStamp g, CB_Flow.StampText(Book().Path(), CB_Schema.ShowId("Cases", caseId)), name
+    Set GridFrom = g
 End Function
 
 Private Sub ClearSheet(ByVal name As String)
@@ -171,7 +178,7 @@ Private Sub AskForCase()
     id = CB_Flow.CaseFor(Book(), text)
     If id = 0 Then
         If MsgBox("The book has no case """ & text & """. Add it?", vbYesNo + vbQuestion, "Contact book") <> vbYes Then Exit Sub
-        id = CB_Flow.AddCase(Book(), text)
+        id = CB_Flow.AddCase(Book(), text, InputBox("When was or is its amicus brief due, such as 2026-06-01? Imports use the date to tell older contact details from newer ones. Leave it blank if you don't know.", "Contact book"))
     End If
     SetHome 3, CB_Flow.CaseText(Book(), id)
 End Sub
@@ -214,8 +221,8 @@ Public Sub ImportSheet()
     Set g = CB_Excel.ReadGrid(xl, CStr(path), sheetName)
     CB_Excel.CloseHidden xl
     Set both = CB_Flow.StartImport(Book(), g, caseId)
-    ShowGrid "Categories", both.Item("Categories")
-    ShowGrid "Review", both.Item("Review")
+    ShowGrid "Categories", both.Item("Categories"), caseId
+    ShowGrid "Review", both.Item("Review"), caseId
     SetHome 4, TM_Util.PathName(CStr(path))
     SetHome 5, CB_Flow.CaseText(Book(), caseId)
     Application.Cursor = -4143
@@ -245,10 +252,11 @@ Private Function PickSheet(ByVal names As Collection) As String
 End Function
 
 Public Sub ApplyImport()
-    Dim text As String
+    Dim text As String, caseId As Long
     On Error GoTo Failed
     If Len(HomeText(4)) = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Main", "There is no import to apply. Press Import a sheet first."
-    text = CB_Flow.ApplyImport(Book(), GridFrom("Review"), GridFrom("Categories"), CaseIn(HomeText(5)), HomeText(4))
+    caseId = CaseIn(HomeText(5))
+    text = CB_Flow.ApplyImport(Book(), GridFrom("Review", caseId), GridFrom("Categories", caseId), caseId, HomeText(4))
     SetHome 4, ""
     SetHome 5, ""
     ClearSheet "Review"
@@ -270,7 +278,7 @@ Public Sub FindDuplicates()
         Tell "No likely duplicates."
         Exit Sub
     End If
-    ShowGrid "Duplicates", g
+    ShowGrid "Duplicates", g, 0
     Tell "For each pair, type the ID to keep under Merged into, or Not the same. Leave it blank to decide later. Then press Apply merges on Home."
     Exit Sub
 Failed:
@@ -280,7 +288,7 @@ End Sub
 Public Sub ApplyMerges()
     Dim text As String
     On Error GoTo Failed
-    text = CB_Flow.ApplyDuplicates(Book(), GridFrom("Duplicates"))
+    text = CB_Flow.ApplyDuplicates(Book(), GridFrom("Duplicates", 0))
     ClearSheet "Duplicates"
     GoHome
     Tell text
@@ -296,7 +304,7 @@ Public Sub ShowRules()
     On Error GoTo Failed
     caseId = CurrentCase()
     If caseId = 0 Then Exit Sub
-    ShowGrid "List rules", CB_Flow.RulesGrid(Book(), caseId)
+    ShowGrid "List rules", CB_Flow.RulesGrid(Book(), caseId), caseId
     SetHome 6, CB_Flow.CaseText(Book(), caseId)
     ClearSheet "List"
     Exit Sub
@@ -309,8 +317,8 @@ Public Sub BuildList()
     On Error GoTo Failed
     If Len(HomeText(6)) = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Main", "Press List rules first, and write at least one rule."
     caseId = CaseIn(HomeText(6))
-    Set list = CB_Flow.BuildFromRules(Book(), GridFrom("List rules"), caseId)
-    ShowGrid "List", list.Item("List")
+    Set list = CB_Flow.BuildFromRules(Book(), GridFrom("List rules", caseId), caseId)
+    ShowGrid "List", list.Item("List"), caseId
     Tell CB_Flow.ListSummary(list) & vbLf & vbLf & "Type or clear x beside the contacts to use, then press Export on Home."
     Exit Sub
 Failed:
@@ -318,9 +326,11 @@ Failed:
 End Sub
 
 Public Sub ExportList()
-    Dim fd As Object, xl As Object, text As String, failure As String, group As String
+    Dim fd As Object, xl As Object, text As String, failure As String, group As String, caseId As Long, picked As CBGrid
     On Error GoTo Failed
     If Len(HomeText(6)) = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Main", "Build a list first."
+    caseId = CaseIn(HomeText(6))
+    Set picked = GridFrom("List", caseId)
     group = Trim$(InputBox("Group the case sheet by which tag group? (Type, Interest area, or one of your own)", "Contact book", "Type"))
     If Len(group) = 0 Then Exit Sub
     Set fd = Application.FileDialog(4)          ' msoFileDialogFolderPicker
@@ -328,7 +338,7 @@ Public Sub ExportList()
     If fd.Show <> -1 Then Exit Sub
     Application.Cursor = 2
     Set xl = CB_Excel.NewHidden()
-    text = CB_Flow.ExportList(Book(), xl, GridFrom("List"), CaseIn(HomeText(6)), CStr(fd.SelectedItems(1)), group)
+    text = CB_Flow.ExportList(Book(), xl, picked, caseId, CStr(fd.SelectedItems(1)), group)
     CB_Excel.CloseHidden xl
     Application.Cursor = -4143
     Tell text
@@ -347,7 +357,7 @@ Public Sub ShowTables()
     On Error GoTo Failed
     names = Split(CB_Edit.EDIT_TABLES, " ")
     For i = UBound(names) To 0 Step -1
-        ShowGrid names(i), CB_Edit.TableGrid(Book(), names(i))
+        ShowGrid names(i), CB_Edit.TableGrid(Book(), names(i)), 0
     Next i
     Exit Sub
 Failed:
@@ -355,25 +365,22 @@ Failed:
 End Sub
 
 Public Sub SaveTables()
-    Dim names As Variant, i As Long, text As String
+    Dim names As Variant, i As Long, text As String, grids As TMMap
     On Error GoTo Failed
     names = Split(CB_Edit.EDIT_TABLES, " ")
+    Set grids = New TMMap
     For i = 0 To UBound(names)
-        If Len(Trim$(CStr(SheetNamed(names(i)).Cells(1, 1).Value))) > 0 Then
-            text = text & CB_Edit.SaveTable(Book(), names(i), GridFrom(names(i))) & vbLf
-            ShowGrid names(i), CB_Edit.TableGrid(Book(), names(i))       ' new rows now show their IDs
-        End If
+        grids.Add names(i), GridFrom(names(i), 0)
     Next i
-    If Len(text) = 0 Then text = "Press Cases, tags, settings first."
+    text = CB_Edit.SaveTables(Book(), grids)
+    For i = 0 To UBound(names)
+        ShowGrid names(i), CB_Edit.TableGrid(Book(), names(i)), 0        ' new rows now show their IDs
+    Next i
     GoHome
     Tell text
     Exit Sub
 Failed:
-    If Len(text) > 0 Then
-        MsgBox "Saved: " & text & vbLf & "Not saved: " & Err.Description, vbExclamation, "Contact book"
-    Else
-        Complain
-    End If
+    Complain
 End Sub
 
 Public Sub CheckBook()
@@ -383,7 +390,7 @@ Public Sub CheckBook()
     If g.RowCount() < 2 Then
         Tell "No problems found."
     Else
-        ShowGrid "Book check", g
+        ShowGrid "Book check", g, 0
     End If
     Exit Sub
 Failed:
@@ -391,5 +398,5 @@ Failed:
 End Sub
 
 Public Sub ShowProfile(ByVal amicusId As Long)
-    ShowGrid "Profile", CB_Reports.ProfileGrid(CB_Reports.Profile(Book(), amicusId))
+    ShowGrid "Profile", CB_Reports.ProfileGrid(CB_Reports.Profile(Book(), amicusId)), 0
 End Sub

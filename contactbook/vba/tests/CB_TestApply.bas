@@ -47,7 +47,7 @@ Public Sub Run()
     CB_T.Eq r.GetText("PersonIDs"), "10001;10003"
     CB_T.Eq r.GetText("Category"), "Advocacy Organizations"
     CB_T.Eq CB_Apply.FindListing(s, 1001, 10002, "Listed by us").GetText("Outcome"), "Declined"
-    CB_T.Truth Not CB_Apply.FindListing(s, CB_Apply.FindCase(s, "Smith vs. Example"), 10001, "Filed amicus brief") Is Nothing, "past case listed"
+    CB_T.Truth Not CB_Apply.FindListing(s, CB_Cases.FindCase(s, "Smith vs. Example"), 10001, "Filed amicus brief") Is Nothing, "past case listed"
     Set r = s.Find("People", 10001)
     CB_T.Eq r.GetText("FirstName") & r.GetText("LastName") & r.GetText("Title") & r.GetText("IsPrimary"), "AnnPoeLegal Directoryes"
     CB_T.Eq r.GetText("LastConfirmed"), "2026-06-01"

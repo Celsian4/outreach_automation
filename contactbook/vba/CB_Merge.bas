@@ -288,7 +288,7 @@ Private Sub MovePeople(ByVal store As Object, ByVal a As Long, ByVal b As Long)
         Set p = people.Item(i)
         Set twin = Nothing
         If p.GetText("Status") <> "Merged" And Len(p.GetText("Email")) > 0 Then
-            Set twin = CB_Propose.FindPerson(store, b, "", p.GetText("Email"))
+            Set twin = CB_Propose.FindPerson(store, b, CB_Text.FullName(p), p.GetText("Email"))
         End If
         store.Update "People", p.Item("PersonID"), CB_Schema.RowOf("AmicusID", b)
         If Not twin Is Nothing Then
@@ -320,7 +320,9 @@ Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId
     changes.Add "PreviousEmails", notes
     If gone.GetText("LastConfirmed") > kept.GetText("LastConfirmed") Then changes.Add "LastConfirmed", gone.GetText("LastConfirmed")
     changes.Add "Updated", CB_Schema.Today()
+    If gone.GetText("Status") = "Current" And kept.GetText("Status") <> "Current" And Len(kept.GetText("Status")) > 0 Then changes.Add "Status", "Current"
     store.Update "People", intoId, changes
+    If changes.Exists("Status") Then CB_Apply.AddNote store, "People", intoId, "Was marked " & kept.GetText("Status") & " before a merge on " & CB_Schema.Today()
     CB_Apply.AddNote store, "People", intoId, gone.GetText("Notes")
     store.Update "People", fromId, CB_Schema.RowOf("Status", "Merged", "MergedInto", intoId, "IsPrimary", "no")
     If CB_Schema.IsYes(gone.GetText("IsPrimary")) Then EnsurePrimary store, kept.Item("AmicusID"), intoId

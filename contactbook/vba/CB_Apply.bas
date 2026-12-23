@@ -12,6 +12,7 @@ Private mAddedPeople As Long
 Private mMatched As Long
 Private mListed As Long
 Private mAlready As Long
+Private mTouched As TMMap      ' amici whose listing this import has already written
 
 Public Function ReviewGrid(ByVal proposal As TMMap) As CBGrid
     Set ReviewGrid = GridOf(proposal.Item("Rows"), REVIEW_HEADINGS, REVIEW_KEYS)
@@ -129,6 +130,7 @@ Public Function Unfinished(ByVal store As Object, ByVal reviewed As TMMap) As St
             If n > 1 Then undecided = undecided & ", "
             If n <= 15 Then undecided = undecided & row.GetText("SheetRow")
         End Select
+        If Len(row.GetText("Outcome")) > 0 Then row.Add "Outcome", CB_Lists.ProperOutcome(row.GetText("Outcome"))
         If Len(row.GetText("Outcome")) > 0 And InStr(LCase$(OUTCOMES), "|" & LCase$(row.GetText("Outcome")) & "|") = 0 Then
             Unfinished = "Row " & row.GetText("SheetRow") & ": the outcome """ & row.GetText("Outcome") & """ must be Listed, Contacted, No response, Interested, Declined or Signed."
             Exit Function
@@ -156,6 +158,7 @@ Public Function Apply(ByVal store As Object, ByVal reviewed As TMMap, ByVal case
     mMatched = 0
     mListed = 0
     mAlready = 0
+    Set mTouched = New TMMap
     store.BackUp
     store.BeginChange
     On Error GoTo Failed
@@ -206,7 +209,7 @@ Private Sub SaveRows(ByVal store As Object, ByVal reviewed As TMMap, ByVal theCa
             Select Case word
             Case "new"
                 key = CB_Text.NormalName(row.GetText("Name"))
-                If names.Exists(key) Then
+                If names.Exists(key) And LCase$(Trim$(row.GetText("Action"))) <> "new anyway" Then
                     amicusId = names.Item(key)
                 Else
                     amicusId = AddAmicus(store, row)
@@ -219,7 +222,9 @@ Private Sub SaveRows(ByVal store As Object, ByVal reviewed As TMMap, ByVal theCa
             Case "with"
                 amicusId = leads.Item(Trim$(Mid$(Trim$(row.GetText("Action")), 10)))
             End Select
-            If word <> "with" Then leads.Add row.GetText("SheetRow"), amicusId
+            ' A further contact from the same cell shares its row number, and skipping them skips
+            ' only them.
+            If word <> "with" And Not (word = "skip" And row.GetText("Kind") = "person") Then leads.Add row.GetText("SheetRow"), amicusId
             If amicusId > 0 Then
                 If tagIds.Exists(CB_Text.PlainWords(category)) Then AddTags store, amicusId, tagIds.GetText(CB_Text.PlainWords(category))
                 personId = SaveContact(store, amicusId, row, theCase.GetText("BriefDue"))
@@ -379,7 +384,10 @@ Private Function SaveContact(ByVal store As Object, ByVal amicusId As Long, ByVa
         If Len(contact) = 0 Then contact = row.GetText("Name")
         If Len(title) = 0 And CB_Text.NormalPerson(contact) = CB_Text.NormalPerson(row.GetText("Name")) Then title = "Self"
     End If
-    If Len(contact & row.GetText("Email")) = 0 Then Exit Function
+    If Len(contact & row.GetText("Email")) = 0 Then
+        If Len(title & row.GetText("Phone")) > 0 Then AddNote store, "Amici", amicusId, "Contact without a name: " & Trim$(title & " " & row.GetText("Phone"))
+        Exit Function
+    End If
     Set p = CB_Propose.FindPerson(store, amicusId, contact, row.GetText("Email"))
     If p Is Nothing Then
         SaveContact = AddPerson(store, amicusId, contact, title, row.GetText("Email"), row.GetText("Phone"), caseDate)
@@ -472,7 +480,7 @@ Public Function WithId(ByVal ids As String, ByVal id As Long) As String
 End Function
 
 Private Sub SaveListing(ByVal store As Object, ByVal caseId As Long, ByVal amicusId As Long, ByVal personId As Long, ByVal category As String, ByVal row As TMMap, ByVal sourceFile As String)
-    Dim l As TMMap, r As TMMap
+    Dim l As TMMap, r As TMMap, better As Boolean
     Set l = FindListing(store, caseId, amicusId, "Listed by us")
     Set r = New TMMap
     If l Is Nothing Then
@@ -492,7 +500,9 @@ Private Sub SaveListing(ByVal store As Object, ByVal caseId As Long, ByVal amicu
     Else
         If row.GetText("Kind") <> "person" And ActionWord(row.GetText("Action")) <> "with" Then mAlready = mAlready + 1
         If Len(row.GetText("Outcome")) > 0 And row.GetText("Outcome") <> l.GetText("Outcome") Then
-            If Not (row.GetText("Outcome") = "Listed" And l.GetText("Outcome") <> "") Then r.Add "Outcome", row.GetText("Outcome")
+            ' A later sheet corrects the outcome; another contact's row on this one only raises it.
+            better = CB_Merge.OutcomeRank(row.GetText("Outcome")) > CB_Merge.OutcomeRank(l.GetText("Outcome"))
+            If better Or (row.GetText("Outcome") <> "Listed" And Not mTouched.Exists(CStr(amicusId))) Then r.Add "Outcome", row.GetText("Outcome")
         End If
         If WithId(l.GetText("PersonIDs"), personId) <> l.GetText("PersonIDs") Then r.Add "PersonIDs", WithId(l.GetText("PersonIDs"), personId)
         If Len(row.GetText("Filing")) > 0 And InStr(l.GetText("FilingText"), row.GetText("Filing")) = 0 Then
@@ -504,30 +514,14 @@ Private Sub SaveListing(ByVal store As Object, ByVal caseId As Long, ByVal amicu
             store.Update "Listings", l.Item("ListingID"), r
         End If
     End If
+    mTouched.Add CStr(amicusId), True
 End Sub
-
-' "Smith v. Example" and "Smith vs Example" are one case.
-Public Function CaseKey(ByVal name As String) As String
-    CaseKey = Trim$(Replace(" " & CB_Text.PlainWords(name) & " ", " vs ", " v "))
-End Function
-
-Public Function FindCase(ByVal store As Object, ByVal name As String) As Long
-    Dim all As Collection, i As Long
-    Set all = store.Rows("Cases")
-    For i = 1 To all.Count
-        If CaseKey(all.Item(i).GetText("ShortName")) = CaseKey(name) Then
-            FindCase = all.Item(i).Item("CaseID")
-            Exit Function
-        End If
-    Next i
-End Function
 
 Private Sub SavePastCases(ByVal store As Object, ByVal amicusId As Long, ByVal row As TMMap, ByVal sourceFile As String)
     Dim names As Collection, i As Long, id As Long, r As TMMap
     Set names = CB_Import.Parts(row.GetText("PastCases"))
     For i = 1 To names.Count
-        id = FindCase(store, names.Item(i))
-        If id = 0 Then id = store.Insert("Cases", CB_Schema.RowOf("ShortName", names.Item(i), "Kind", "Past filing"))
+        id = CB_Cases.PastCase(store, names.Item(i))
         If FindListing(store, id, amicusId, "Filed amicus brief") Is Nothing Then
             Set r = CB_Schema.RowOf("CaseID", id, "AmicusID", amicusId, "Role", "Filed amicus brief", "SourceFile", sourceFile)
             r.Add "SourceRow", row.GetText("SheetRow")

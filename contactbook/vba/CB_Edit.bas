@@ -258,15 +258,28 @@ Public Function TableGrid(ByVal store As Object, ByVal table As String) As CBGri
     Set TableGrid = g
 End Function
 
-' Saves what changed on the sheet: a row without an ID is new; x under Delete removes a row.
-' All of it or none. Rows left off the sheet stay in the book.
+' One table's sheet on its own, all of it or none.
 Public Function SaveTable(ByVal store As Object, ByVal table As String, ByVal g As CBGrid) As String
+    Dim failure As String
+    store.BeginChange
+    On Error GoTo Failed
+    SaveTable = SaveRows(store, table, g)
+    store.CommitChange
+    Exit Function
+Failed:
+    failure = Err.Description
+    store.UndoChange
+    Fail failure & " Nothing was saved."
+End Function
+
+' Saves what changed on the sheet: a row without an ID is new; x under Delete removes a row. Rows
+' left off the sheet stay in the book. Call inside BeginChange.
+Private Function SaveRows(ByVal store As Object, ByVal table As String, ByVal g As CBGrid) As String
     Dim r As Long, failure As String, added As Long, changed As Long, removed As Long, id As Long, row As TMMap, old As TMMap, changes As TMMap, cols As Variant, c As Long, name As String, filled As Boolean, idText As String
     cols = CB_Schema.Columns(table)
     For c = 0 To UBound(cols)
-        If g.ColumnOf(CB_Schema.ColumnName(cols(c))) = 0 Then Fail "The " & table & " sheet has lost its " & CB_Schema.ColumnName(cols(c)) & " column. Nothing was saved."
+        If g.ColumnOf(CB_Schema.ColumnName(cols(c))) = 0 Then Fail "The " & table & " sheet has lost its " & CB_Schema.ColumnName(cols(c)) & " column."
     Next c
-    store.BeginChange
     On Error GoTo Failed
     For r = 2 To g.RowCount()
         Set row = New TMMap
@@ -278,7 +291,7 @@ Public Function SaveTable(ByVal store As Object, ByVal table As String, ByVal g 
         Next c
         idText = g.Under(r, CB_Schema.ColumnName(cols(0)))
         If filled Or Len(idText) > 0 Then
-            Tidy store, table, row
+            Tidy store, table, row, CB_Schema.ReadId(table, idText)
             If Len(idText) = 0 Then
                 store.Insert table, row
                 added = added + 1
@@ -305,24 +318,111 @@ Public Function SaveTable(ByVal store As Object, ByVal table As String, ByVal g 
         End If
     Next r
     If added + changed + removed > 0 Then CB_Schema.LogChange store, "edit table", table, "", added & " added, " & changed & " changed, " & removed & " deleted"
+    SaveRows = table & ": " & added & " added, " & changed & " changed, " & removed & " deleted"
+    Exit Function
+Failed:
+    failure = Err.Description
+    Fail table & " sheet, row " & r & ": " & failure
+End Function
+
+' Saves every table's sheet (table name -> grid), all of them or none. A renamed tag is renamed
+' wherever its name is written: the Category map and Cases sheets being saved, and saved rules.
+Public Function SaveTables(ByVal store As Object, ByVal grids As TMMap) As String
+    Dim names As Variant, i As Long, renamed As TMMap, failure As String, out As String
+    names = Split("Tags " & Replace(EDIT_TABLES, "Tags ", ""), " ")
+    Set renamed = RenamedTags(store, grids.Item("Tags"))
+    RenameInGrid grids.Item("CategoryMap"), "TagIDs", renamed
+    RenameInGrid grids.Item("Cases"), "TopicTags", renamed
+    store.BeginChange
+    On Error GoTo Failed
+    For i = 0 To UBound(names)
+        out = out & SaveRows(store, names(i), grids.Item(names(i))) & vbLf
+    Next i
+    RenameInRules store, renamed
     store.CommitChange
-    SaveTable = table & ": " & added & " added, " & changed & " changed, " & removed & " deleted"
+    SaveTables = out
     Exit Function
 Failed:
     failure = Err.Description
     store.UndoChange
-    Fail table & " sheet, row " & r & ": " & failure & " Nothing on this sheet was saved."
+    Fail failure & " Nothing was saved."
 End Function
 
-Private Sub Tidy(ByVal store As Object, ByVal table As String, ByVal row As TMMap)
+' Old name in lower case -> new name.
+Private Function RenamedTags(ByVal store As Object, ByVal g As CBGrid) As TMMap
+    Dim out As TMMap, r As Long, id As Long, old As TMMap
+    Set out = New TMMap
+    For r = 2 To g.RowCount()
+        id = CB_Schema.ReadId("Tags", g.Under(r, "TagID"))
+        If id > 0 And Len(g.Under(r, "TagName")) > 0 Then
+            Set old = store.Find("Tags", id)
+            If Not old Is Nothing Then
+                If old.GetText("TagName") <> g.Under(r, "TagName") Then out.Add LCase$(old.GetText("TagName")), g.Under(r, "TagName")
+            End If
+        End If
+    Next r
+    Set RenamedTags = out
+End Function
+
+Private Function WithNewNames(ByVal text As String, ByVal renamed As TMMap) As String
+    Dim list As Collection, i As Long, one As String, hit As Boolean
+    WithNewNames = text
+    Set list = CB_Import.Parts(text)
+    For i = 1 To list.Count
+        one = list.Item(i)
+        If renamed.Exists(LCase$(one)) Then
+            one = renamed.GetText(LCase$(one))
+            hit = True
+        End If
+        If i = 1 Then
+            text = one
+        Else
+            text = text & "; " & one
+        End If
+    Next i
+    If hit Then WithNewNames = text
+End Function
+
+Private Sub RenameInGrid(ByVal g As CBGrid, ByVal heading As String, ByVal renamed As TMMap)
+    Dim r As Long, c As Long
+    c = g.ColumnOf(heading)
+    If c = 0 Or renamed.Count = 0 Then Exit Sub
+    For r = 2 To g.RowCount()
+        g.SetCell r, c, WithNewNames(g.Text(r, c), renamed)
+    Next r
+End Sub
+
+Private Sub RenameInRules(ByVal store As Object, ByVal renamed As TMMap)
+    Dim all As Collection, i As Long, value As String, p As Long, changed As String
+    If renamed.Count = 0 Then Exit Sub
+    Set all = store.Rows("ListRules")
+    For i = 1 To all.Count
+        value = all.Item(i).GetText("RuleValue")
+        changed = value
+        p = InStr(LCase$(value), CB_Lists.TAGGED)
+        If p > 0 Then
+            changed = Left$(value, p + Len(CB_Lists.TAGGED) - 1) & WithNewNames(Mid$(value, p + Len(CB_Lists.TAGGED)), renamed)
+        ElseIf InStr(LCase$(all.Item(i).GetText("RuleKind")), " tag") > 0 Then
+            changed = WithNewNames(value, renamed)
+        End If
+        If changed <> value Then store.Update "ListRules", all.Item(i).Item("RuleID"), CB_Schema.RowOf("RuleValue", changed)
+    Next i
+End Sub
+
+Private Sub Tidy(ByVal store As Object, ByVal table As String, ByVal row As TMMap, ByVal id As Long)
+    Dim same As Collection, i As Long
     Select Case table
     Case "Cases"
         If Len(row.GetText("ShortName")) = 0 Then Fail "a case needs a ShortName."
         TidyDate row, "BriefDue"
-        TidyDate row, "Decided"
+        If Not CB_Cases.IsYear(row.GetText("Decided")) Then TidyDate row, "Decided"      ' a year alone is enough
     Case "Tags"
         If Len(row.GetText("TagName")) = 0 Then Fail "a tag needs a TagName."
         If InStr(row.GetText("TagName"), ";") > 0 Then Fail "a tag's name can't have a semicolon."
+        Set same = store.RowsWith("Tags", "TagName", row.GetText("TagName"))
+        For i = 1 To same.Count
+            If same.Item(i).Item("TagID") <> id Then Fail "there is already a tag called " & row.GetText("TagName") & "."
+        Next i
     Case "CategoryMap"
         If Len(row.GetText("Label")) = 0 Then Fail "a category needs a Label."
         row.Add "TagIDs", CB_Apply.TagIdsFor(store, row.GetText("TagIDs"))
@@ -344,7 +444,7 @@ Private Sub Tidy(ByVal store As Object, ByVal table As String, ByVal row As TMMa
 End Sub
 
 ' Accepts any date Excel or a person writes and keeps it as yyyy-mm-dd.
-Private Sub TidyDate(ByVal row As TMMap, ByVal column As String)
+Public Sub TidyDate(ByVal row As TMMap, ByVal column As String)
     Dim s As String
     s = row.GetText(column)
     If Len(s) = 0 Or CB_Schema.IsIsoDate(s) Then Exit Sub
@@ -353,11 +453,18 @@ Private Sub TidyDate(ByVal row As TMMap, ByVal column As String)
 End Sub
 
 Private Sub RemoveRow(ByVal store As Object, ByVal table As String, ByVal id As Long, ByVal old As TMMap)
+    Dim all As Collection, i As Long
     Select Case table
     Case "CategoryMap", "HeadingMap", "StatusMap"
         store.Remove table, id
     Case "Tags"
         If store.RowsWith("AmicusTags", "TagID", id).Count > 0 Then Fail "the tag " & old.GetText("TagName") & " is still on some amici, so it can't be deleted. Rename it instead."
+        Set all = store.Rows("CategoryMap")
+        For i = 1 To all.Count
+            If InStr(";" & all.Item(i).GetText("TagIDs") & ";", ";" & id & ";") > 0 Then
+                Fail "the tag " & old.GetText("TagName") & " is still in the Category map, beside " & all.Item(i).GetText("Label") & ", so it can't be deleted yet."
+            End If
+        Next i
         store.Remove table, id
     Case Else
         Fail "rows of " & table & " can't be deleted, because other records depend on them."

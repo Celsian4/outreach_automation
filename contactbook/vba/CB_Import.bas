@@ -164,7 +164,10 @@ Private Sub AddWithContacts(ByVal out As Collection, ByVal row As TMMap)
     End If
     Set roles = Parts(row.GetText("Role"))
     row.Add "Contact", ""
-    If people.Count > 0 Then row.Add "Contact", WithoutEmails(people.Item(1))
+    If people.Count > 0 Then
+        row.Add "Contact", WithoutEmails(people.Item(1))
+        SplitTitle row
+    End If
     row.Add "Email", ""
     If emails.Count > 0 Then row.Add "Email", emails.Item(1)
     If people.Count > 1 And roles.Count = people.Count Then row.Add "Role", roles.Item(1)
@@ -175,6 +178,7 @@ Private Sub AddWithContacts(ByVal out As Collection, ByVal row As TMMap)
             more.Add "Contact", WithoutEmails(people.Item(i))
             If emails.Count = people.Count Then more.Add "Email", emails.Item(i)
             If roles.Count = people.Count Then more.Add "Role", roles.Item(i)
+            SplitTitle more
             out.Add more
         Next i
     End If
@@ -192,6 +196,17 @@ Private Sub AddWithContacts(ByVal out As Collection, ByVal row As TMMap)
         End If
     Next i
     row.Add "ExtraEmails", rest
+End Sub
+
+' "Ann Poe, Legal Director" as the contact: the title moves to Role, and Notes keep the cell.
+Private Sub SplitTitle(ByVal row As TMMap)
+    Dim contact As String, tail As String
+    contact = row.GetText("Contact")
+    tail = CB_Text.AfterName(contact)
+    If Len(tail) = 0 Then Exit Sub
+    AppendTo row, "Notes", "Contact as written: " & contact
+    row.Add "Contact", Trim$(Left$(contact, InStr(contact, ",") - 1))
+    If Len(row.GetText("Role")) = 0 Then row.Add "Role", tail
 End Sub
 
 Private Function BlankPerson(ByVal lead As TMMap) As TMMap

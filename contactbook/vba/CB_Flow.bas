@@ -3,6 +3,8 @@ Attribute VB_Name = "CB_Flow"
 ' can be tested. CB_Main puts these on screen.
 Option Explicit
 
+Private Const STAMP_START As String = "Sheet made for "
+
 Private Sub Fail(ByVal text As String)
     Err.Raise CB_Schema.CB_ERROR, "CB_Flow", text
 End Sub
@@ -14,15 +16,40 @@ Public Function CaseFor(ByVal store As Object, ByVal text As String) As Long
     If id > 0 Then
         If Not store.Find("Cases", id) Is Nothing Then CaseFor = id
     End If
-    If CaseFor = 0 Then CaseFor = CB_Apply.FindCase(store, text)
+    If CaseFor = 0 Then CaseFor = CB_Cases.FindCase(store, text)
 End Function
 
-Public Function AddCase(ByVal store As Object, ByVal name As String) As Long
-    AddCase = store.Insert("Cases", CB_Schema.RowOf("ShortName", Trim$(name), "Kind", "Outreach"))
+' What a sheet is made for: the book, and the case ("" when the sheet isn't about one). CB_Main
+' writes it as an extra heading, so a sheet left over from another book or case can't be applied.
+Public Function StampText(ByVal bookPath As String, ByVal caseId As String) As String
+    StampText = STAMP_START & bookPath
+    If Len(caseId) > 0 Then StampText = StampText & ", " & caseId
+End Function
+
+Public Sub CheckStamp(ByVal g As CBGrid, ByVal mark As String, ByVal sheetName As String)
+    Dim c As Long, found As String
+    For c = 1 To g.ColCount()
+        If Left$(g.Text(1, c), Len(STAMP_START)) = STAMP_START Then found = g.Text(1, c)
+    Next c
+    If Len(found) = 0 Then Fail "The " & sheetName & " sheet is empty or has lost its headings. Make it again with its button on Home."
+    If found <> mark Then
+        Fail "The " & sheetName & " sheet was made for " & Mid$(found, Len(STAMP_START) + 1) & ", not for " & Mid$(mark, Len(STAMP_START) + 1) & _
+             ". Nothing was changed. Make it again with its button on Home."
+    End If
+End Sub
+
+Public Function AddCase(ByVal store As Object, ByVal name As String, ByVal briefDue As String) As Long
+    Dim row As TMMap, c As TMMap
+    Set c = CB_Cases.ReadCase(name)
+    Set row = CB_Schema.RowOf("ShortName", c.GetText("CaseName"), "Kind", "Outreach", "BriefDue", Trim$(briefDue))
+    row.Add "Court", c.GetText("Court")
+    row.Add "Decided", c.GetText("Year")
+    CB_Edit.TidyDate row, "BriefDue"
+    AddCase = store.Insert("Cases", row)
 End Function
 
 Public Function CaseText(ByVal store As Object, ByVal caseId As Long) As String
-    CaseText = CB_Schema.ShowId("Cases", caseId) & " " & store.Find("Cases", caseId).GetText("ShortName")
+    CaseText = CB_Schema.ShowId("Cases", caseId) & " " & CB_Cases.ShowCase(store.Find("Cases", caseId))
 End Function
 
 ' ---------------------------------------------------------------- import

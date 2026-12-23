@@ -5,8 +5,11 @@ Attribute VB_Name = "CB_Lists"
 Option Explicit
 
 Public Const RULE_KINDS As String = "Include tag|Include tag (all of)|Include amicus|Include past outcome|Exclude tag|Exclude amicus"
+Public Const TAGGED As String = "in cases tagged "
 Private Const FIXED_COLUMNS As Long = 6
 Private Const NO_GROUP As String = "Uncategorized"
+
+Private mAvoid As TMMap       ' addresses of amici marked Do not contact, while a list is built
 
 ' Rows of table by the text in column, each a Collection.
 Public Function Grouped(ByVal store As Object, ByVal table As String, ByVal column As String) As TMMap
@@ -39,6 +42,21 @@ End Sub
 
 ' ---------------------------------------------------------------- rules to amici
 
+' Email (lower case) -> the amicus marked Do not contact it belongs to.
+Private Function AddressesToAvoid(ByVal amici As Collection, ByVal people As TMMap) As TMMap
+    Dim out As TMMap, i As Long, j As Long, group As Collection
+    Set out = New TMMap
+    For i = 1 To amici.Count
+        If amici.Item(i).GetText("Status") = "Do not contact" Then
+            Set group = GroupOf(people, amici.Item(i).GetText("AmicusID"))
+            For j = 1 To group.Count
+                If Len(group.Item(j).GetText("Email")) > 0 Then out.Add LCase$(group.Item(j).GetText("Email")), amici.Item(i).GetText("AmicusName")
+            Next j
+        End If
+    Next i
+    Set AddressesToAvoid = out
+End Function
+
 ' Rows (one per amicus: AmicusID, Name, Tags, Record, Flags, ExtraContacts, People, Ticked) and
 ' LeftOut (a line for each reason).
 Public Function BuildList(ByVal store As Object, ByVal rules As Collection, ByVal caseId As Long) As TMMap
@@ -57,6 +75,7 @@ Public Function BuildList(ByVal store As Object, ByVal rules As Collection, ByVa
 
     Set chosen = New TMMap
     Set all = store.Rows("Amici")
+    Set mAvoid = AddressesToAvoid(all, people)
     For i = 1 To rules.Count
         ApplyRule store, rules.Item(i), i, all, tagLinks, listings, chosen
     Next i
@@ -178,10 +197,10 @@ End Function
 ' "Signed", "Signed; Interested" or "Signed, in cases tagged Privacy; Press".
 Private Sub ReadPast(ByVal store As Object, ByVal value As String, ByVal n As Long, ByVal outcomes As TMMap, ByVal cases As TMMap)
     Dim p As Long, list As Collection, i As Long, tags As Collection, all As Collection, j As Long, t As Long, topics As Collection
-    p = InStr(LCase$(value), "in cases tagged ")
+    p = InStr(LCase$(value), TAGGED)
     Set tags = New Collection
     If p > 0 Then
-        Set tags = CB_Import.Parts(Mid$(value, p + 16))
+        Set tags = CB_Import.Parts(Mid$(value, p + Len(TAGGED)))
         value = Trim$(Left$(value, p - 1))
         If Right$(value, 1) = "," Then value = Left$(value, Len(value) - 1)
     End If
@@ -209,7 +228,7 @@ Private Sub ReadPast(ByVal store As Object, ByVal value As String, ByVal n As Lo
     If tags.Count > 0 And cases.Count = 0 Then Complain n, "no case in the book has that topic tag."
 End Sub
 
-Private Function ProperOutcome(ByVal s As String) As String
+Public Function ProperOutcome(ByVal s As String) As String
     ProperOutcome = UCase$(Left$(s, 1)) & LCase$(Mid$(s, 2))
 End Function
 
@@ -253,7 +272,7 @@ Private Function ListRow(ByVal store As Object, ByVal a As TMMap, ByVal tagLinks
     Next i
     For i = 1 To contacts.Count
         Set p = contacts.Item(i)
-        If Len(WhyNot(p, level)) = 0 Then
+        If Len(WhyNot(p, level)) = 0 And Not mAvoid.Exists(LCase$(p.GetText("Email"))) Then
             usable = usable + 1
             lastUsable = p.GetText("PersonID")
             If CB_Schema.IsYes(p.GetText("IsPrimary")) And ticked.Count = 0 Then ticked.Add lastUsable, True
@@ -295,6 +314,7 @@ End Function
 Private Sub NoteContact(ByVal store As Object, ByVal row As TMMap, ByVal p As TMMap, ByVal level As String)
     Dim who As String, days As Long
     who = ContactName(p)
+    If mAvoid.Exists(LCase$(p.GetText("Email"))) Then CB_Import.AppendTo row, "Flags", who & ": same email as " & mAvoid.GetText(LCase$(p.GetText("Email"))) & ", marked Do not contact"
     If Len(p.GetText("Email")) > 0 And Not CB_Text.IsEmail(p.GetText("Email")) Then CB_Import.AppendTo row, "Flags", who & ": mistyped email"
     If level <> "off" And LCase$(p.GetText("EmailStatus")) = "invalid" Then CB_Import.AppendTo row, "Flags", who & ": email checked and invalid"
     If Len(p.GetText("LastConfirmed")) > 0 Then
@@ -545,7 +565,7 @@ Private Sub AddCaseRows(ByVal store As Object, ByVal g As CBGrid, ByVal pick As 
     End If
     For j = 1 To people.Count
         Set p = people.Item(j)
-        g.AddRow Array(a.GetText("AmicusName"), Trim$(p.GetText("Prefix") & " " & CB_Text.FullName(p)), p.GetText("Title"), p.GetText("Email"), p.GetText("Phone"), _
+        g.AddRow Array(a.GetText("AmicusName"), CB_Text.FullName(p), p.GetText("Title"), p.GetText("Email"), p.GetText("Phone"), _
                        status, filing, "", CB_Schema.ShowId("Amici", a.Item("AmicusID")), CB_Schema.ShowId("People", p.Item("PersonID")))
         filing = ""
     Next j
