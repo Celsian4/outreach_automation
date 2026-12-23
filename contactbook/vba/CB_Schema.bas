@@ -230,7 +230,7 @@ Public Sub SeedDefaults(ByVal store As Object)
         "Contact=Contact|Contact Name=Contact|Contact Person=Contact|Role=Role|Title=Role|Position=Role|" & _
         "Email=Email|E-mail=Email|Email Address=Email|Phone=Phone|Phone Number=Phone|Status=Status|" & _
         "Filing=Filing|Filings=Filing|Notes=Notes|Note=Notes|Comments=Notes|Website=Website|" & _
-        "Amicus ID=AmicusID|Person ID=PersonID|CC=Ignore"
+        "Amicus ID=AmicusID|Person ID=PersonID"
     SeedList store, "StatusMap", "StatusText", "Outcome", _
         "Listed=Listed|To contact=Listed|Contacted=Contacted|Emailed=Contacted|Sent=Contacted|Reached out=Contacted|" & _
         "No response=No response|Interested=Interested|Maybe=Interested|Considering=Interested|" & _
