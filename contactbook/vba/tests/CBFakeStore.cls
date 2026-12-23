@@ -1,0 +1,189 @@
+VERSION 1.0 CLASS
+BEGIN
+  MultiUse = -1  'True
+END
+Attribute VB_Name = "CBFakeStore"
+Attribute VB_GlobalNameSpace = False
+Attribute VB_Creatable = False
+Attribute VB_PredeclaredId = False
+Attribute VB_Exposed = False
+' The contact book in memory: same members and rules as CBAdoStore, for tests.
+Option Explicit
+
+Private mTables As TMMap       ' table name -> TMMap of ID text -> row
+Private mLast As TMMap         ' table name -> last ID given out
+Private mSavedTables As TMMap
+Private mSavedLast As TMMap
+Private mFailAfter As Long
+
+Private Sub Class_Initialize()
+    Dim names As Variant, i As Long, empt As TMMap
+    Set mTables = New TMMap
+    Set mLast = New TMMap
+    names = CB_Schema.Tables()
+    For i = 0 To UBound(names)
+        Set empt = New TMMap
+        mTables.Add names(i), empt
+        mLast.Add names(i), CB_Schema.FirstId(names(i)) - 1
+    Next i
+End Sub
+
+' The nth insert from now raises an error, like a lost connection.
+Public Sub FailOnInsert(ByVal n As Long)
+    mFailAfter = n
+End Sub
+
+Private Function CopyRow(ByVal row As TMMap) As TMMap
+    Dim out As TMMap, k As Collection, i As Long
+    Set out = New TMMap
+    Set k = row.Keys()
+    For i = 1 To k.Count
+        out.Add k.Item(i), row.Item(k.Item(i))
+    Next i
+    Set CopyRow = out
+End Function
+
+Private Function Table(ByVal name As String) As TMMap
+    If Not mTables.Exists(name) Then Err.Raise CB_Schema.CB_ERROR, , "There is no table named " & name & "."
+    Set Table = mTables.Item(name)
+End Function
+
+Public Function Rows(ByVal tableName As String) As Collection
+    Dim out As Collection, t As TMMap, k As Collection, i As Long, ids() As Long, n As Long, j As Long, v As Long
+    Set out = New Collection
+    Set t = Table(tableName)
+    Set k = t.Keys()
+    n = k.Count
+    If n > 0 Then
+        ReDim ids(1 To n)
+        For i = 1 To n                          ' almost always in order already
+            v = CLng(k.Item(i))
+            j = i - 1
+            Do While j >= 1
+                If ids(j) <= v Then Exit Do
+                ids(j + 1) = ids(j)
+                j = j - 1
+            Loop
+            ids(j + 1) = v
+        Next i
+        For i = 1 To n
+            out.Add CopyRow(t.Item(CStr(ids(i))))
+        Next i
+    End If
+    Set Rows = out
+End Function
+
+Public Function RowsWith(ByVal tableName As String, ByVal column As String, ByVal value As Variant) As Collection
+    Dim out As Collection, all As Collection, i As Long
+    Set out = New Collection
+    Set all = Rows(tableName)
+    For i = 1 To all.Count
+        If LCase$(all.Item(i).GetText(column)) = LCase$(CStr(value)) Then out.Add all.Item(i)
+    Next i
+    Set RowsWith = out
+End Function
+
+Public Function Find(ByVal tableName As String, ByVal id As Long) As TMMap
+    Set Find = Nothing
+    If Table(tableName).Exists(CStr(id)) Then Set Find = CopyRow(Table(tableName).Item(CStr(id)))
+End Function
+
+Private Sub CheckLinks(ByVal tableName As String, ByVal row As TMMap)
+    Dim cols As Variant, i As Long, ref As String, name As String
+    cols = CB_Schema.Columns(tableName)
+    For i = 0 To UBound(cols)
+        ref = CB_Schema.ColumnRef(cols(i))
+        name = CB_Schema.ColumnName(cols(i))
+        If Len(ref) > 0 And row.Exists(name) Then
+            If Not Table(ref).Exists(row.GetText(name)) Then
+                Err.Raise CB_Schema.CB_ERROR, , "No " & ref & " row has the ID " & row.GetText(name) & "."
+            End If
+        End If
+    Next i
+End Sub
+
+Public Function Insert(ByVal tableName As String, ByVal given As TMMap) As Long
+    Dim row As TMMap, id As Long
+    If mFailAfter > 0 Then
+        mFailAfter = mFailAfter - 1
+        If mFailAfter = 0 Then Err.Raise CB_Schema.CB_ERROR, , "The database stopped answering."
+    End If
+    Set row = CB_Schema.CleanRow(tableName, given, True)
+    CheckLinks tableName, row
+    id = row.Item(CB_Schema.IdColumn(tableName))
+    If id = 0 Then id = mLast.Item(tableName) + 1
+    If Table(tableName).Exists(CStr(id)) Then Err.Raise CB_Schema.CB_ERROR, , "The ID " & id & " is already used."
+    If id > mLast.Item(tableName) Then mLast.Add tableName, id
+    row.Add CB_Schema.IdColumn(tableName), id
+    Table(tableName).Add CStr(id), row
+    Insert = id
+End Function
+
+Public Sub Update(ByVal tableName As String, ByVal id As Long, ByVal given As TMMap)
+    Dim row As TMMap, changes As TMMap, k As Collection, i As Long
+    If Not Table(tableName).Exists(CStr(id)) Then Err.Raise CB_Schema.CB_ERROR, , "No " & tableName & " row has the ID " & id & "."
+    Set changes = CB_Schema.CleanRow(tableName, given, False)
+    CheckLinks tableName, changes
+    Set row = Table(tableName).Item(CStr(id))
+    Set k = changes.Keys()
+    For i = 1 To k.Count
+        If k.Item(i) <> CB_Schema.IdColumn(tableName) Then row.Add k.Item(i), changes.Item(k.Item(i))
+    Next i
+End Sub
+
+Public Sub Remove(ByVal tableName As String, ByVal id As Long)
+    Table(tableName).Remove CStr(id)
+End Sub
+
+Private Function CopyAll(ByVal src As TMMap) As TMMap
+    Dim out As TMMap, names As Collection, i As Long, t As TMMap, ids As Collection, j As Long, copied As TMMap
+    Set out = New TMMap
+    Set names = src.Keys()
+    For i = 1 To names.Count
+        Set t = src.Item(names.Item(i))
+        Set copied = New TMMap
+        Set ids = t.Keys()
+        For j = 1 To ids.Count
+            copied.Add ids.Item(j), CopyRow(t.Item(ids.Item(j)))
+        Next j
+        out.Add names.Item(i), copied
+    Next i
+    Set CopyAll = out
+End Function
+
+Public Sub BeginChange()
+    If Not mSavedTables Is Nothing Then Err.Raise CB_Schema.CB_ERROR, , "A change is already under way."
+    Set mSavedTables = CopyAll(mTables)
+    Set mSavedLast = CopyRow(mLast)
+End Sub
+
+Public Sub CommitChange()
+    Set mSavedTables = Nothing
+    Set mSavedLast = Nothing
+End Sub
+
+Public Sub UndoChange()
+    If mSavedTables Is Nothing Then Exit Sub
+    Set mTables = mSavedTables
+    Set mLast = mSavedLast
+    CommitChange
+End Sub
+
+' Everything in the book as text, to compare before and after.
+Public Function Dump() As String
+    Dim names As Variant, i As Long, r As Collection, j As Long, k As Collection, c As Long, s As TMSb
+    Set s = New TMSb
+    names = CB_Schema.Tables()
+    For i = 0 To UBound(names)
+        s.Add "[" & names(i) & " last " & mLast.Item(names(i)) & "]" & vbLf
+        Set r = Rows(names(i))
+        For j = 1 To r.Count
+            Set k = r.Item(j).Keys()
+            For c = 1 To k.Count
+                s.Add r.Item(j).GetText(k.Item(c)) & "|"
+            Next c
+            s.Add vbLf
+        Next j
+    Next i
+    Dump = s.Text()
+End Function
