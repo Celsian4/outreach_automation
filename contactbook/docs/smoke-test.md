@@ -1,0 +1,28 @@
+# First run, with a made-up sheet
+
+About ten minutes. Use a new, separate book (`Trial.accdb`) so nothing here mixes with real data.
+
+Type this into a new workbook, make the two category rows bold, and save it as `Past sheet.xlsx`:
+
+| Organization | Contact | Role | Email | Status | Filing | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Advocacy Organizations** | | | | | | |
+| Example Rights League | Ann Poe | Legal Director | ann@example.org | Signed | Smith v. Example | Also try Bo Roe bo@example.org |
+| | Cy Dunn | Staff Attorney | cy@example.org | | | |
+| **Academics** | | | | | | |
+| Prof. Dee Lane | Dee Lane | Professor | dee@example.edu | Declined | | |
+
+| Do this | You should see |
+| --- | --- |
+| **Choose case**, type `Doe v. Sample`, **Yes** to add it | `C1001 Doe v. Sample` on Home |
+| **Import a sheet**, pick `Past sheet.xlsx` | Review: Category, New, With row 3, Category, New |
+| **Apply import** | `Added 2 amici and 4 people; matched 0; 2 newly listed ...` and a dated backup beside the book |
+| **Import a sheet** again, then **Apply import** | `Added 0 amici and 0 people; matched 2; 0 newly listed ..., 2 already there` |
+| **Find or edit**, search `poe` | A10001 Example Rights League with three people |
+| Change Ann's title, **Save person**; add a new amicus `Exmaple Rights League` | `Saved P10001`, `Saved A10003` |
+| **Find duplicates**, type `A10001` under Merged into, **Apply merges** | `Merged 1.` |
+| **List rules**: `Include tag`, `Advocacy organization; Academic`; **Build list** | 2 amici, Ann and Dee ticked |
+| **Export** to a folder | Two new files. TemplateMerge's **Check** reads the merge one once its Template is set |
+| Open `Past sheet.xlsx` | Unchanged |
+
+If anything differs, send a screenshot of the sheet or message.

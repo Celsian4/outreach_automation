@@ -1,0 +1,348 @@
+' CBForm: the contact book's search-and-edit window. Paste all of this into the code of a UserForm
+' named CBForm (see docs/install.md). Every control is made here, so the form needs no designer
+' file. The rules are in CB_Edit; this only moves text between them and the screen.
+Option Explicit
+
+Private WithEvents btnSearch As MSForms.CommandButton
+Private WithEvents btnNew As MSForms.CommandButton
+Private WithEvents btnSave As MSForms.CommandButton
+Private WithEvents btnProfile As MSForms.CommandButton
+Private WithEvents btnNewPerson As MSForms.CommandButton
+Private WithEvents btnSavePerson As MSForms.CommandButton
+Private WithEvents btnClose As MSForms.CommandButton
+Private WithEvents lstFound As MSForms.ListBox
+Private WithEvents lstPeople As MSForms.ListBox
+Private lblStatus As MSForms.Label
+
+Private mAmicus As Long          ' 0 = a new one, not saved yet
+Private mPerson As Long          ' 0 = a new one, not saved yet
+Private mFilling As Boolean
+
+' ---------------------------------------------------------------- layout
+
+Private Function AddButton(ByVal controlName As String, ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.CommandButton
+    Dim b As MSForms.CommandButton
+    Set b = Me.Controls.Add("Forms.CommandButton.1", controlName, True)
+    b.Caption = caption
+    b.Left = x
+    b.Top = y
+    b.Width = w
+    b.Height = 22
+    Set AddButton = b
+End Function
+
+Private Sub AddLabel(ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single)
+    Dim l As MSForms.Label
+    Set l = Me.Controls.Add("Forms.Label.1", "lbl" & Replace(caption, " ", "") & CLng(x) & "x" & CLng(y), True)
+    l.Caption = caption
+    l.Left = x
+    l.Top = y + 3
+    l.Width = w
+    l.Height = 14
+End Sub
+
+Private Sub AddText(ByVal controlName As String, ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single, ByVal h As Single)
+    Dim t As MSForms.TextBox
+    AddLabel caption, x, y, 66
+    Set t = Me.Controls.Add("Forms.TextBox.1", controlName, True)
+    t.Left = x + 68
+    t.Top = y
+    t.Width = w
+    t.Height = h
+    If h > 24 Then
+        t.MultiLine = True
+        t.WordWrap = True
+        t.EnterKeyBehavior = True
+        t.ScrollBars = 2                  ' fmScrollBarsVertical
+    End If
+End Sub
+
+Private Sub AddChoice(ByVal controlName As String, ByVal caption As String, ByVal choices As String, ByVal x As Single, ByVal y As Single, ByVal w As Single)
+    Dim c As MSForms.ComboBox, list As Variant, i As Long
+    AddLabel caption, x, y, 66
+    Set c = Me.Controls.Add("Forms.ComboBox.1", controlName, True)
+    c.Left = x + 68
+    c.Top = y
+    c.Width = w
+    c.Height = 18
+    c.Style = 2                           ' fmStyleDropDownList
+    list = Split(choices, "|")
+    For i = 0 To UBound(list)
+        c.AddItem list(i)
+    Next i
+End Sub
+
+Private Function AddTick(ByVal controlName As String, ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.CheckBox
+    Dim c As MSForms.CheckBox
+    Set c = Me.Controls.Add("Forms.CheckBox.1", controlName, True)
+    c.Caption = caption
+    c.Left = x
+    c.Top = y
+    c.Width = w
+    c.Height = 18
+    Set AddTick = c
+End Function
+
+Private Function AddList(ByVal controlName As String, ByVal widths As String, ByVal x As Single, ByVal y As Single, ByVal w As Single, ByVal h As Single) As MSForms.ListBox
+    Dim l As MSForms.ListBox
+    Set l = Me.Controls.Add("Forms.ListBox.1", controlName, True)
+    l.Left = x
+    l.Top = y
+    l.Width = w
+    l.Height = h
+    l.ColumnCount = 3
+    l.ColumnWidths = widths
+    Set AddList = l
+End Function
+
+Private Sub UserForm_Initialize()
+    Me.Caption = "Contact book"
+    Me.Width = 780
+    Me.Height = 500
+    AddText "txtSearch", "Find", 10, 10, 150, 18
+    Set btnSearch = AddButton("btnSearch", "Search", 234, 8, 60)
+    btnSearch.Default = True
+    Set lstFound = AddList("lstFound", "44;130;100", 10, 36, 284, 390)
+    Set btnNew = AddButton("btnNew", "New amicus", 10, 434, 90)
+
+    AddText "txtAmicusName", "Name", 310, 10, 376, 18
+    AddChoice "cboKind", "Kind", CB_Edit.KINDS, 310, 34, 120
+    AddChoice "cboStatus", "Status", CB_Edit.AMICUS_STATUSES, 520, 34, 98
+    AddText "txtDncReason", "Reason", 310, 58, 376, 18
+    AddText "txtWebsite", "Website", 310, 82, 376, 18
+    AddText "txtTags", "Tags ( ; )", 310, 106, 376, 18
+    AddText "txtAliases", "Other names", 310, 130, 376, 18
+    AddText "txtNotes", "Notes", 310, 154, 376, 44
+    Set btnSave = AddButton("btnSave", "Save amicus", 378, 204, 90)
+    Set btnProfile = AddButton("btnProfile", "Show profile", 474, 204, 90)
+
+    Set lstPeople = AddList("lstPeople", "44;150;180", 310, 236, 444, 70)
+    AddText "txtPrefix", "Prefix", 310, 314, 50, 18
+    AddText "txtFirstName", "First name", 436, 314, 90, 18
+    AddText "txtLastName", "Last name", 600, 314, 86, 18
+    AddText "txtTitle", "Title", 310, 338, 150, 18
+    AddText "txtAffiliation", "Affiliation", 536, 338, 150, 18
+    AddText "txtEmail", "Email", 310, 362, 150, 18
+    AddText "txtPhone", "Phone", 536, 362, 150, 18
+    AddChoice "cboPersonStatus", "Status", CB_Edit.PERSON_STATUSES, 310, 386, 90
+    AddTick "chkPrimary", "Primary contact", 490, 386, 100
+    AddTick "chkConfirmed", "Confirmed today", 600, 386, 110
+    AddText "txtPersonNotes", "Notes", 310, 410, 376, 18
+    Set btnNewPerson = AddButton("btnNewPerson", "New person", 378, 434, 90)
+    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 474, 434, 90)
+    Set btnClose = AddButton("btnClose", "Close", 674, 434, 80)
+
+    Set lblStatus = Me.Controls.Add("Forms.Label.1", "lblStatus", True)
+    lblStatus.Left = 106
+    lblStatus.Top = 434
+    lblStatus.Width = 260
+    lblStatus.Height = 28
+    ShowAmicus 0
+End Sub
+
+' ---------------------------------------------------------------- moving text
+
+Private Sub PutText(ByVal controlName As String, ByVal value As String)
+    Me.Controls(controlName).Text = Replace(value, vbLf, vbCrLf)
+End Sub
+
+Private Function GetText(ByVal controlName As String) As String
+    GetText = Replace(Me.Controls(controlName).Text, vbCrLf, vbLf)
+End Function
+
+' Shows a choice; one that isn't on the list (an older entry) leaves the box blank to be chosen.
+Private Sub PutChoice(ByVal controlName As String, ByVal value As String)
+    Dim c As MSForms.ComboBox, i As Long
+    Set c = Me.Controls(controlName)
+    c.ListIndex = -1
+    For i = 0 To c.ListCount - 1
+        If LCase$(c.List(i)) = LCase$(value) Then c.ListIndex = i
+    Next i
+End Sub
+
+Private Sub AddLine(ByVal l As MSForms.ListBox, ByVal a As String, ByVal b As String, ByVal c As String)
+    l.AddItem a
+    l.List(l.ListCount - 1, 1) = b
+    l.List(l.ListCount - 1, 2) = c
+End Sub
+
+Private Sub Say(ByVal text As String)
+    lblStatus.Caption = text
+End Sub
+
+' ---------------------------------------------------------------- amicus
+
+Private Sub btnSearch_Click()
+    Dim found As Collection, i As Long
+    On Error GoTo Failed
+    Set found = CB_Edit.Search(CB_Main.Book(), GetText("txtSearch"))
+    mFilling = True
+    lstFound.Clear
+    For i = 1 To found.Count
+        AddLine lstFound, CB_Schema.ShowId("Amici", found.Item(i).Item("AmicusID")), found.Item(i).GetText("Name"), found.Item(i).GetText("Why")
+    Next i
+    mFilling = False
+    Say found.Count & " found."
+    Exit Sub
+Failed:
+    mFilling = False
+    MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+Private Sub lstFound_Click()
+    If mFilling Or lstFound.ListIndex < 0 Then Exit Sub
+    ShowAmicus CB_Schema.ReadId("Amici", lstFound.List(lstFound.ListIndex, 0))
+End Sub
+
+Private Sub btnNew_Click()
+    ShowAmicus 0
+    Say "New amicus: fill in the fields, then Save amicus."
+End Sub
+
+Private Sub ShowAmicus(ByVal id As Long)
+    Dim p As TMMap, a As TMMap
+    On Error GoTo Failed
+    If id > 0 Then
+        Set p = CB_Reports.Profile(CB_Main.Book(), id)
+        Set a = p.Item("Amicus")
+        mAmicus = a.Item("AmicusID")
+        PutText "txtTags", p.GetText("Tags")
+        PutText "txtAliases", p.GetText("Aliases")
+        Say CB_Schema.ShowId("Amici", mAmicus) & "  " & CB_Reports.RecordText(p.Item("Record"))
+    Else
+        Set a = CB_Schema.RowOf("Kind", "Organization", "Status", "Active")
+        mAmicus = 0
+        PutText "txtTags", ""
+        PutText "txtAliases", ""
+    End If
+    PutText "txtAmicusName", a.GetText("AmicusName")
+    PutChoice "cboKind", a.GetText("Kind")
+    PutChoice "cboStatus", IIf(Len(a.GetText("Status")) = 0, "Active", a.GetText("Status"))
+    PutText "txtDncReason", a.GetText("DncReason")
+    PutText "txtWebsite", a.GetText("Website")
+    PutText "txtNotes", a.GetText("Notes")
+    ShowPeople 0
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+Private Sub btnSave_Click()
+    Dim f As TMMap
+    On Error GoTo Failed
+    Set f = CB_Schema.RowOf("AmicusName", GetText("txtAmicusName"), "Kind", GetText("cboKind"), "Status", GetText("cboStatus"), "DncReason", GetText("txtDncReason"))
+    f.Add "Website", GetText("txtWebsite")
+    f.Add "Tags", GetText("txtTags")
+    f.Add "Aliases", GetText("txtAliases")
+    f.Add "Notes", GetText("txtNotes")
+    mAmicus = CB_Edit.SaveAmicus(CB_Main.Book(), mAmicus, f)
+    ShowAmicus mAmicus
+    Say "Saved " & CB_Schema.ShowId("Amici", mAmicus) & "."
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+Private Sub btnProfile_Click()
+    On Error GoTo Failed
+    If mAmicus = 0 Then
+        Say "Choose an amicus first."
+        Exit Sub
+    End If
+    CB_Main.ShowProfile mAmicus
+    Unload Me
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+' ---------------------------------------------------------------- people
+
+' Fills the people list and shows the person with this ID (0 = the first one).
+Private Sub ShowPeople(ByVal personId As Long)
+    Dim people As Collection, i As Long, p As TMMap, shown As TMMap
+    mFilling = True
+    lstPeople.Clear
+    If mAmicus > 0 Then
+        Set people = CB_Main.Book().RowsWith("People", "AmicusID", mAmicus)
+        For i = 1 To people.Count
+            Set p = people.Item(i)
+            If p.GetText("Status") <> "Merged" Then
+                AddLine lstPeople, CB_Schema.ShowId("People", p.Item("PersonID")), CB_Text.FullName(p) & IIf(CB_Schema.IsYes(p.GetText("IsPrimary")), " *", ""), p.GetText("Email") & " " & p.GetText("Status")
+                If shown Is Nothing Or p.Item("PersonID") = personId Then
+                    Set shown = p
+                    lstPeople.ListIndex = lstPeople.ListCount - 1
+                End If
+            End If
+        Next i
+    End If
+    mFilling = False
+    ShowPerson shown
+End Sub
+
+Private Sub lstPeople_Click()
+    On Error GoTo Failed
+    If mFilling Or lstPeople.ListIndex < 0 Then Exit Sub
+    ShowPerson CB_Main.Book().Find("People", CB_Schema.ReadId("People", lstPeople.List(lstPeople.ListIndex, 0)))
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+' Nothing = blank fields for a new person.
+Private Sub ShowPerson(ByVal given As TMMap)
+    Dim p As TMMap, names As Variant, i As Long
+    Set p = given
+    mPerson = 0
+    If p Is Nothing Then
+        Set p = CB_Schema.RowOf("Status", "Current")
+    Else
+        mPerson = p.Item("PersonID")
+    End If
+    names = Split("Prefix FirstName LastName Title Affiliation Email Phone", " ")
+    For i = 0 To UBound(names)
+        PutText "txt" & names(i), p.GetText(names(i))
+    Next i
+    PutText "txtPersonNotes", p.GetText("Notes")
+    PutChoice "cboPersonStatus", IIf(Len(p.GetText("Status")) = 0, "Current", p.GetText("Status"))
+    Me.Controls("chkPrimary").Value = CB_Schema.IsYes(p.GetText("IsPrimary"))
+    Me.Controls("chkConfirmed").Value = False
+End Sub
+
+Private Sub btnNewPerson_Click()
+    If mAmicus = 0 Then
+        Say "Save the amicus first."
+        Exit Sub
+    End If
+    mFilling = True
+    lstPeople.ListIndex = -1
+    mFilling = False
+    ShowPerson Nothing
+    Say "New person: fill in the fields, then Save person."
+End Sub
+
+Private Sub btnSavePerson_Click()
+    Dim f As TMMap, names As Variant, i As Long
+    On Error GoTo Failed
+    If mAmicus = 0 Then
+        Say "Save the amicus first."
+        Exit Sub
+    End If
+    Set f = CB_Schema.RowOf("Status", GetText("cboPersonStatus"), "Notes", GetText("txtPersonNotes"))
+    names = Split("Prefix FirstName LastName Title Affiliation Email Phone", " ")
+    For i = 0 To UBound(names)
+        f.Add names(i), GetText("txt" & names(i))
+    Next i
+    f.Add "IsPrimary", IIf(Me.Controls("chkPrimary").Value, "yes", "no")
+    f.Add "Confirmed", IIf(Me.Controls("chkConfirmed").Value, "yes", "no")
+    mPerson = CB_Edit.SavePerson(CB_Main.Book(), mPerson, mAmicus, f)
+    ShowPeople mPerson
+    Say "Saved " & CB_Schema.ShowId("People", mPerson) & "."
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+Private Sub btnClose_Click()
+    Unload Me
+End Sub

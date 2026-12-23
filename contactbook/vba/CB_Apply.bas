@@ -83,8 +83,13 @@ End Function
 
 ' What still stops the import, or "".
 Public Function Unfinished(ByVal store As Object, ByVal reviewed As TMMap) As String
-    Dim rows As Collection, i As Long, undecided As String, n As Long, word As String, id As Long, leads As TMMap, row As TMMap
+    Dim rows As Collection, i As Long, undecided As String, n As Long, word As String, id As Long, leads As TMMap, row As TMMap, known As TMMap, all As Collection
     Set rows = reviewed.Item("Rows")
+    Set known = New TMMap
+    Set all = store.Rows("Amici")
+    For i = 1 To all.Count
+        If all.Item(i).GetText("Status") <> "Merged" Then known.Add CB_Text.NormalName(all.Item(i).GetText("AmicusName")), all.Item(i).Item("AmicusID")
+    Next i
     Set leads = New TMMap
     For i = 1 To rows.Count
         Set row = rows.Item(i)
@@ -102,6 +107,11 @@ Public Function Unfinished(ByVal store As Object, ByVal reviewed As TMMap) As St
                 End If
             ElseIf Len(CB_Text.NormalName(row.GetText("Name"))) = 0 Then
                 Unfinished = "Row " & row.GetText("SheetRow") & ": a new amicus needs a name."
+                Exit Function
+            ElseIf known.Exists(CB_Text.NormalName(row.GetText("Name"))) And LCase$(Trim$(row.GetText("Action"))) <> "new anyway" Then
+                ' Also stops a review that was already applied from being applied again.
+                id = known.Item(CB_Text.NormalName(row.GetText("Name")))
+                Unfinished = "Row " & row.GetText("SheetRow") & ": the book already has " & row.GetText("Name") & ". Use Match " & CB_Schema.ShowId("Amici", id) & ", or New anyway for a second one with that name."
                 Exit Function
             End If
             If Not leads.Exists(row.GetText("SheetRow")) Then leads.Add row.GetText("SheetRow"), True

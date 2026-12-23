@@ -113,6 +113,11 @@ Public Sub Run()
     CB_T.Has ApplyText(s, rev), "Added 1 amicus and 1 person; matched 1"
     CB_T.EqNote s.RowsWith("Aliases", "AliasName", "Example Rights Leage").Count, 1, "the sheet's spelling is remembered"
 
+    CB_T.Start "AppliedTwice"
+    CB_T.Eq ApplyText(s, rev), "ERROR Row 3: the book already has Lone Name. Use Match A10003, or New anyway for a second one with that name."
+    rev.Item("Rows").Item(2).Add "Action", "New anyway"
+    CB_T.Has ApplyText(s, rev), "Added 1 amicus and 0 people"
+
     CB_T.Start "BadOutcome"
     Set rev = Reviewed(s, CB_TestSheets.Sample("Name"))
     rev.Item("Rows").Item(2).Add "Outcome", "Singed"

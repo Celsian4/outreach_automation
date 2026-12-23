@@ -172,9 +172,10 @@ End Sub
 
 ' ---------------------------------------------------------------- merging
 
-' Merges the pairs in one go: each row has FromID and IntoID. All of them or none.
+' Applies the choices in one go, all of them or none. Each row has FromID, IntoID and Kind:
+' Amici (or nothing), People, or "not same" to stop offering that pair.
 Public Function ApplyMerges(ByVal store As Object, ByVal merges As Collection) As String
-    Dim i As Long, failure As String, at As String
+    Dim i As Long, failure As String, at As String, r As TMMap, merged As Long, marked As Long, table As String
     If merges.Count = 0 Then
         ApplyMerges = "Nothing to merge."
         Exit Function
@@ -183,11 +184,25 @@ Public Function ApplyMerges(ByVal store As Object, ByVal merges As Collection) A
     store.BeginChange
     On Error GoTo Failed
     For i = 1 To merges.Count
-        at = CB_Schema.ShowId("Amici", merges.Item(i).Item("FromID")) & " into " & CB_Schema.ShowId("Amici", merges.Item(i).Item("IntoID"))
-        MergeAmici store, merges.Item(i).Item("FromID"), merges.Item(i).Item("IntoID")
+        Set r = merges.Item(i)
+        table = "Amici"
+        If r.GetText("Kind") = "People" Then table = "People"
+        at = CB_Schema.ShowId(table, r.Item("FromID")) & " into " & CB_Schema.ShowId(table, r.Item("IntoID"))
+        If r.GetText("Kind") = "not same" Then
+            MarkNotSame store, r.Item("FromID"), r.Item("IntoID")
+            marked = marked + 1
+        ElseIf table = "People" Then
+            MergePeople store, r.Item("FromID"), r.Item("IntoID")
+            CB_Schema.LogChange store, "merge", at, "", ""
+            merged = merged + 1
+        Else
+            MergeAmici store, r.Item("FromID"), r.Item("IntoID")
+            merged = merged + 1
+        End If
     Next i
     store.CommitChange
-    ApplyMerges = "Merged " & merges.Count & "."
+    ApplyMerges = "Merged " & merged & "."
+    If marked > 0 Then ApplyMerges = ApplyMerges & " Marked " & marked & " as not the same."
     Exit Function
 Failed:
     failure = Err.Description

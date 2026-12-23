@@ -13,7 +13,7 @@ export CB_TEST_DIR="$work/files" work
 cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls ../templatemerge/vba/{TMMap.cls,TMSb.cls,TM_Util.bas} "$work/vba"
 count="$(sed -n 's/.*MODULE_COUNT As Long = \([0-9]*\).*/\1/p' vba/tests/CB_Tests.bas)"
 run_one() {
-  timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" --skip CB_Main.bas \
+  timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" --skip CB_Start.bas \
     --entry CB_Tests.RunSome --arg "$1" >"$work/out/$1" 2>/dev/null || true
 }
 export -f run_one

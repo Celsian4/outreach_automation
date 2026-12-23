@@ -508,3 +508,22 @@ Review fix E4 (2026-12-23): Ruling: the image installs the three packages with d
 
 Contact book PC check: Ruling: web pages are read with MSXML2.XMLHTTP.6.0, which uses the browser's proxy settings, and a reply only counts when it holds text the real page has, because a network block page can answer 200 — cost if wrong: a site that rewords its page reads as blocked.
 Contact book PC check: Fact: LibreOffice won't compile class members named Open or Close, nor `cn.Open` in a one-line If, and `mArgs(2)` on a Collection field fails there (use `.Item`); the stand-ins use OpenIt/CloseIt/IsEnd and the module picks by whether a stand-in is set — cost if wrong: the real Open/Close/EOF calls are first exercised on the work PC.
+Contact book: Ruling: dates are stored as text, yyyy-mm-dd — they sort and move to another database unchanged — cost if wrong: date arithmetic needs a conversion.
+Contact book: Ruling: tags hang on amici by ID (AmicusTags) and the Category map stores tag IDs, shown as names — a tag can be renamed in one place — cost if wrong: none known.
+Contact book: Ruling: the first name-only row under the headings is a category; a later one is a category when its label is known or it is formatted unlike every filled-in row; anything else is asked about — an amicus with no contact looks the same as a category — cost if wrong: a sheet that starts with a contactless amicus reads it as a category until the Action is changed.
+Contact book: Ruling: a heading the book doesn't know is kept in Notes, not dropped — nothing on a sheet is lost silently — cost if wrong: longer notes.
+Contact book: Ruling: the same email under a different name is Possible, never Match — one lawyer can be the contact of two amici — cost if wrong: one more row to decide.
+Contact book: Ruling: a shared email domain counts only when exactly one non-individual amicus has it — professors share a university's domain — cost if wrong: fewer suggestions.
+Contact book: Ruling: a status the Status map doesn't know is saved as Listed, with its text kept in Notes — outcomes stay a short fixed list — cost if wrong: an outcome to correct by hand.
+Contact book: Ruling: details from an older case don't replace a contact confirmed later unless Take changes is yes — imports arrive in any order — cost if wrong: a true older change must be ticked.
+Contact book: Ruling: importing a case's sheet again updates it and adds nothing twice; New is refused when the book already has that exact name, unless it says New anyway — a review left on the sheet could be applied twice — cost if wrong: two real namesakes need two more words.
+Contact book: Ruling: repeated IDs and people without an amicus aren't in Book check — the database's own keys refuse them — cost if wrong: a file damaged outside the macro isn't diagnosed.
+Contact book: Ruling: an amicus with no usable primary contact gets its only usable one ticked, and with several nobody, flagged 'pick a contact' — the choice is Carter's — cost if wrong: none known.
+Contact book: Ruling: 'email not checked' is flagged only once some address in the book has been checked — until the ZeroBounce check exists every row would carry the flag — cost if wrong: none before then.
+Contact book: Ruling: with nobody picked an amicus goes on the case sheet as Listed but not in the merge workbook — it stays visible for the case — cost if wrong: none known.
+Contact book: Ruling: exporting backs nothing up — it only adds or raises a case's outcomes, in one transaction — cost if wrong: an unwanted Contacted is changed by hand.
+Contact book: Ruling: the import review, lists and duplicates are sheets in Contact Book.xlsm with all buttons on Home, not separate workbooks — one place to look, nothing to find again — cost if wrong: none known.
+Contact book: Ruling: SQL names are in brackets — so none can clash with an Access word; SQL Server reads them too — cost if wrong: Postgres would need the CREATE text changed.
+Contact book: Ruling: the connection is closed for each backup and pooling is off — the copy is then complete and nothing holds the file — cost if wrong: a second to reopen; first exercised on the work PC.
+Contact book: Ruling: the rule 'Include filers in cases' waits for the Supreme Court plan — there is no such data before it — cost if wrong: a rule to add then.
+Contact book: Fact: LibreOffice's SaveAs always writes .xls, so the check converts the export before templatemerge reads it — cost if wrong: Excel's own .xlsx is first exercised on the work PC.
