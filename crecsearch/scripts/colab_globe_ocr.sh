@@ -13,12 +13,12 @@
 # Run it from the folder holding ocr_pdfs.py (e.g. /content/drive/MyDrive/globe-ocr-trial).
 # Changing N (or PART) between runs is fine on a fresh runtime or after `stop`: the split
 # changes, but every page already written is skipped. Never run two splits at once.
-# Settings (environment variables, defaults in brackets): PART [1/1], PDFS [pdfs], OUT [out], BATCH [8],
+# Settings (environment variables, defaults in brackets): PART [1/1], PDFS [pdfs], OUT [out], BATCH [32],
 # CONC [64], PAGES [all], PORT [8118], MODEL [PaddleOCR-VL-1.8-0.9B], VP [/content/vp: the
 # Paddle client's venv], VS [/content/vs: the server's venv], SERVER_CONFIG [vLLM settings,
 # e.g. 'gpu-memory-utilization: 0.6\nmax-num-seqs: 128'].
 set -u
-PDFS=${PDFS:-pdfs}; OUT=${OUT:-out}; BATCH=${BATCH:-8}; CONC=${CONC:-64}; PAGES=${PAGES:-}
+PDFS=${PDFS:-pdfs}; OUT=${OUT:-out}; BATCH=${BATCH:-32}; CONC=${CONC:-64}; PAGES=${PAGES:-}
 PORT=${PORT:-8118}; MODEL=${MODEL:-PaddleOCR-VL-1.8-0.9B}; VP=${VP:-/content/vp}; VS=${VS:-/content/vs}
 LOGS=/content/globe-ocr-logs; mkdir -p "$LOGS" "$OUT"
 URL="http://127.0.0.1:$PORT/v1"
