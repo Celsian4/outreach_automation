@@ -16,11 +16,11 @@
 # Settings (environment variables, defaults in brackets): PART [1/1], PDFS [pdfs], OUT [out], BATCH [32],
 # CONC [64], PAGES [all], PORT [8118], MODEL [PaddleOCR-VL-1.8-0.9B], VP [/content/vp: the
 # Paddle client's venv], VS [/content/vs: the server's venv], SERVER_CONFIG [vLLM settings,
-# e.g. 'gpu-memory-utilization: 0.6\nmax-num-seqs: 128'].
+# e.g. 'gpu-memory-utilization: 0.6\nmax-num-seqs: 128'], LOGS [/content/globe-ocr-logs].
 set -u
 PDFS=${PDFS:-pdfs}; OUT=${OUT:-out}; BATCH=${BATCH:-32}; CONC=${CONC:-64}; PAGES=${PAGES:-}
 PORT=${PORT:-8118}; MODEL=${MODEL:-PaddleOCR-VL-1.8-0.9B}; VP=${VP:-/content/vp}; VS=${VS:-/content/vs}
-LOGS=/content/globe-ocr-logs; mkdir -p "$LOGS" "$OUT"
+LOGS=${LOGS:-/content/globe-ocr-logs}; mkdir -p "$LOGS" "$OUT"
 URL="http://127.0.0.1:$PORT/v1"
 PAGEARG=(); [ -n "$PAGES" ] && PAGEARG=(--pages "$PAGES")
 
@@ -36,23 +36,25 @@ setup() {
     "$VP/bin/pip" install -q paddlepaddle-gpu==3.2.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/ || exit 1
     "$VP/bin/pip" install -q -U "paddleocr[doc-parser]>=3.4.0" pypdfium2 pillow tqdm || exit 1
   fi
-  if ! [ -x "$VS/bin/paddleocr" ]; then
+  # vllm itself, not just paddleocr: a setup that failed halfway must be finished, not skipped
+  if ! "$VS/bin/python" -c "from importlib.metadata import version; version('vllm')" 2>/dev/null; then
     venv "$VS" || exit 1
-    "$VS/bin/pip" install -q paddleocr && "$VS/bin/paddleocr" install_genai_server_deps vllm || exit 1
+    echo "Installing the server's packages (several minutes) ..."
+    "$VS/bin/pip" install -q paddleocr && PATH="$VS/bin:$PATH" paddleocr install_genai_server_deps vllm || exit 1
   fi
 }
 
 server_up() { curl -sf "$URL/models" >/dev/null 2>&1; }
 
-server() {
+server() {  # paddleocr runs its helpers (paddlex) by name: its bin must be on PATH
   server_up && return 0
   echo "Starting the PaddleOCR-VL server (log: $LOGS/server.log) ..."
   if [ -n "${SERVER_CONFIG:-}" ]; then
     printf '%b\n' "$SERVER_CONFIG" > "$LOGS/server-config.yml"
-    nohup "$VS/bin/paddleocr" genai_server --model_name "$MODEL" --backend vllm --port "$PORT" \
+    PATH="$VS/bin:$PATH" nohup paddleocr genai_server --model_name "$MODEL" --backend vllm --port "$PORT" \
       --backend_config "$LOGS/server-config.yml" > "$LOGS/server.log" 2>&1 &
   else
-    nohup "$VS/bin/paddleocr" genai_server --model_name "$MODEL" --backend vllm --port "$PORT" \
+    PATH="$VS/bin:$PATH" nohup paddleocr genai_server --model_name "$MODEL" --backend vllm --port "$PORT" \
       > "$LOGS/server.log" 2>&1 &
   fi
   for _ in $(seq 120); do server_up && { echo "Server is up."; return 0; }; sleep 5; done
@@ -72,7 +74,7 @@ start() {
   for j in $(seq "$N"); do
     k=$(( (P - 1) * N + j ))
     if running "$k"; then echo "Shard $k/$TOTAL is already running."; continue; fi
-    nohup "$VP/bin/python" ocr_pdfs.py --engine paddle --pdfs "$PDFS" --out "$OUT" "${PAGEARG[@]}" \
+    PYTHONUNBUFFERED=1 nohup "$VP/bin/python" ocr_pdfs.py --engine paddle --pdfs "$PDFS" --out "$OUT" "${PAGEARG[@]}" \
       --paddle-server "$URL" --batch "$BATCH" --paddle-concurrency "$CONC" --shard "$k/$TOTAL" \
       >> "$LOGS/shard-$k.log" 2>&1 &
     echo $! > "$LOGS/shard-$k.pid"
