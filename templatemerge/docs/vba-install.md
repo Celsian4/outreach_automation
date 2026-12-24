@@ -9,7 +9,7 @@ the first time.
 
 ## 1. Get the files
 
-1. Open <https://github.com/Celsian4/outreach_automation/tree/feature/vba> (sign in to GitHub),
+1. Open <https://github.com/Celsian4/outreach_automation/tree/feature/templatemerge> (sign in to GitHub),
    click **Code > Download ZIP**, and unzip it, for example to
    `Documents\TemplateMerge`.
 2. You will use two folders from it: `templatemerge\vba` (the macro) and `templatemerge\vba\tests`
@@ -26,10 +26,11 @@ the first time.
    **Ctrl+A**, **Ctrl+C**). Inserting a UserForm also adds the "Microsoft Forms 2.0" library
    the window needs.
 3. **Import the modules.** In File Explorer open the `vba` folder, select every `.bas` and
-   `.cls` file (23 files), and drag them onto `Project1` in the Project pane. Do the same with
+   `.cls` file (24 files), and drag them onto `Project1` in the Project pane. Do the same with
    the 16 `.bas`/`.cls` files in `vba\tests`. If dragging doesn't work on your PC, use
    **File > Import File...** (**Ctrl+M**) once per file.
-   Don't import `TMForm.txt`, `cases.txt`, the `.xlsx` or the `.md` files.
+   Don't import `TMForm.txt`, `cases.txt`, the `.xlsx`, the `.md` files or anything in
+   `vba\lo-stubs` (that folder is only for the automated checks).
 4. Choose **Debug > Compile Project1**. Nothing should happen (no message means no errors).
    If a line turns yellow or red, take a screenshot of it and send it back.
 5. Press **Ctrl+S** to save.
@@ -67,10 +68,13 @@ signature when the code changes.
 
 ## 5. Run the self-test
 
-1. Click **TemplateMerge**. The window opens.
+1. Click **TemplateMerge**. The window opens; its title bar shows the version, for example
+   `TemplateMerge (version 2026-12-23)`. (A title of just `TemplateMerge` means code from before
+   2026-12-23.)
 2. Click **Self-test**. The first time it asks for `cases.txt`: pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.
-   An empty Excel window opens behind the file picker; it closes by itself afterwards.
+   An empty Excel window comes to the front with the file picker on top; it closes by itself
+   afterwards.
 3. Expected in the report box, at the top:
    `Passed 796 of 796; failed 0; not wired 0` (the number may differ by version; what matters
    is `failed 0`) and further down `Office checks: passed 2; failed 0`.

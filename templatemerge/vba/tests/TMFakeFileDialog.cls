@@ -19,6 +19,7 @@ Public Filters As TMFakeFilters
 Public Answer As String          ' the path the person "picks"; "" = Cancel
 Public Shown As Boolean
 Public OwnerVisibleAtShow As Boolean
+Public FrontAtShow As Variant   ' the window TM_Win had brought forward when Show ran
 
 Private Sub Class_Initialize()
     Set Filters = New TMFakeFilters
@@ -27,6 +28,7 @@ End Sub
 Public Function Show() As Long
     Shown = True
     OwnerVisibleAtShow = Owner.Visible
+    FrontAtShow = TM_Win.LastFront
     If Len(Answer) > 0 Then Show = -1 Else Show = 0
 End Function
 

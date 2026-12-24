@@ -569,17 +569,24 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     UnitProtectedSheetReads passed, failed, failures
     UnitStarterRefusesToOverwrite passed, failed, failures
     UnitPickerShowsExcel passed, failed, failures
+    Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-23)", _
+          TM_Main.WindowTitle(), passed, failed, failures
 End Sub
 
 ' Browse: a picker owned by a hidden Excel opens out of sight (Carter's work PC, 2026-12-16), so
 ' Excel must be visible when the dialog is shown.
 Private Sub UnitPickerShowsExcel(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
     Dim xl As New TMFakeExcel, picked As String
+    TM_Win.LastFront = Empty
     xl.Dialog.Answer = "C:\Mail\Merge.xlsx"
     picked = TM_Excel.PickWorkbook(xl, "")
     Check "PickerShowsExcel", xl.Dialog.Shown And xl.Dialog.OwnerVisibleAtShow And picked = "C:\Mail\Merge.xlsx", _
           "shown=" & xl.Dialog.Shown & " visible=" & xl.Dialog.OwnerVisibleAtShow & " picked=" & picked, _
           passed, failed, failures
+    ' Visible alone wasn't enough on the work PC (2026-12-23): Windows let the picker open behind
+    ' other windows, so Excel's window is also brought to the front before the picker shows.
+    Check "PickerBringsExcelToFront", CStr(xl.Dialog.FrontAtShow) = "4242", _
+          "brought forward: " & CStr(xl.Dialog.FrontAtShow), passed, failed, failures
 End Sub
 
 ' The window's Build path: the fixture workbook read through Excel, a fake Outlook, and a
