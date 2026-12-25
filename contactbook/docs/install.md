@@ -35,6 +35,10 @@ there, and unzip it. You get `CBForm.txt` and a `modules` folder.
    only in a new folder in Temp.
 2. A new workbook opens. You want `failed 0` on the Tests line, and
    `Access file: same as expected`. Copy column A and send it back if either differs.
+3. With Outlook open, press **Alt+F8**, choose **ContactBookOutlookCheck**, **Run**. It takes about a
+   minute, writes one scratch email to your Temp folder and deletes it, and sends nothing. If
+   Outlook asks whether to allow access, choose **Allow**. Copy column A and send it back: it
+   decides whether the Contact Book can generate emails itself in the next version.
 
 ## 4. Start using it
 

@@ -19,6 +19,7 @@ nothing to install, and never sends email.
 | `CB_Merge`, `CB_Lists`, `CB_Reports` | Duplicates, lists and exports, checks |
 | `CB_Schema`, `CB_Text`, `CBGrid` | Tables and settings, names and emails, a sheet in memory |
 | `CBAdoStore`, `CB_Excel` | The only modules that touch the database and workbooks |
+| `CB_PcCheck`, `CB_OutlookCheck` | One-minute checks of what the work PC allows; each works on its own |
 
 Tests: `scripts/check_vba.sh` (needs LibreOffice, about 20 seconds). `scripts/package.sh OUT.zip`
 collects the files for the PC. LibreOffice only stands in for Excel and there is no Access engine
