@@ -674,6 +674,25 @@ def test_search_hides_private_laws_unless_asked(env, capsys):
     assert "\n1. " in capsys.readouterr().out
 
 
+def test_no_index_pages_leaves_the_globe_pdfs_front_matter_out(env, capsys):
+    src = env.deps.registry.get("FAKEB")
+    src.imported = True
+    assert env("index", "--source", "FAKEB") == 0
+    db = sqlite3.connect(env.home / "record.db")
+    db.execute("UPDATE passages SET chamber='index'")
+    db.commit()
+    capsys.readouterr()
+    assert env("search", "tariff") == 0
+    assert "\n1. " in capsys.readouterr().out
+    assert env("search", "tariff", "--no-index-pages") == 0
+    assert "No debates found" in capsys.readouterr().out
+    db.execute("UPDATE passages SET chamber='unknown'")
+    db.commit()
+    db.close()
+    assert env("search", "tariff", "--no-index-pages") == 0
+    assert "\n1. " in capsys.readouterr().out
+
+
 def test_search_chamber_applies_to_its_own_group(env, capsys):
     _as_statutes(env, hidden=())
     assert env("index", "--source", "FAKEA") == 0 and env("index", "--source", "FAKEB") == 0

@@ -570,7 +570,8 @@ def test_an_imported_globe_unit_gets_the_leaf_trace_and_local_scans():
     src = DEFAULT_REGISTRY.get("globe-dots")
     t = trace(trial_raw(), src, cfg())
     assert t.scan == "local" and t.pdf_url == TRIAL_URL
-    assert [p.printed for p in t.pages] == [None, "633", "634", "635", "636"]
+    # the first leaf has no page number: kept, apart from the debates, by its place in the PDF
+    assert [p.printed for p in t.pages] == ["[PDF p. 1]", "633", "634", "635", "636"]
     assert "32d Cong., 1st Sess." in t.pages[1].label
     _check_placed(t)
     assert len({c.pdf_start for c in t.chunks}) == 4  # placed by the #page= links
