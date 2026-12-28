@@ -33,6 +33,7 @@ Public Function PrepareBatch(ByVal batch As TMBatch, ByVal ol As Object, ByVal m
     Dim sections As TMMap, infoList As New Collection
 
     Set plans = New Collection
+    Set report.Batch = batch
     report.Workbook = batch.Workbook
     report.SavedAt = batch.SavedAt
     report.Mode = mode
@@ -242,6 +243,7 @@ Public Function BuildFromBatch(ByVal batch As TMBatch, ByVal ol As Object, ByVal
                                                       failure, plan.Row)
         Else
             report.Built.Add outPath
+            report.BuiltRows.Add plan.Row
             If drop Then
                 If Not removed.Exists(plan.Template) Then removed.Add plan.Template, New Collection
                 Set bucket = removed.Item(plan.Template)

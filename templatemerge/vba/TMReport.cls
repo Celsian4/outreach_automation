@@ -15,6 +15,8 @@ Public SavedAt As Variant
 Public Mode As String            ' "check" or "build"
 Public Problems As Collection    ' of TMProblem
 Public Built As Collection       ' of file paths
+Public BuiltRows As Collection   ' the Recipients row number of each file in Built, in the same order
+Public Batch As TMBatch          ' the workbook as read; Nothing when it couldn't be
 Public Folder As String
 Public RowsTotal As Long
 Public Ready As Long
@@ -23,6 +25,7 @@ Public Stopped As Boolean
 Private Sub Class_Initialize()
     Set Problems = New Collection
     Set Built = New Collection
+    Set BuiltRows = New Collection
 End Sub
 
 Public Function HasErrors() As Boolean

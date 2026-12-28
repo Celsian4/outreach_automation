@@ -14,12 +14,14 @@ Public Workbook As String
 Public SavedAt As Variant
 Public Settings As TMSettings
 Public Attachments As Collection
-Public Headers As Collection
+Public Headers As Collection     ' normalised, in column order
+Public HeaderLabels As TMMap     ' normalised header -> the header as typed
 Public Rows As Collection
 
 Private Sub Class_Initialize()
     Set Settings = New TMSettings
     Set Attachments = New Collection
     Set Headers = New Collection
+    Set HeaderLabels = New TMMap
     Set Rows = New Collection
 End Sub

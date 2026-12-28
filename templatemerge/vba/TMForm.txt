@@ -8,6 +8,7 @@ Private WithEvents btnCheck As MSForms.CommandButton
 Private WithEvents btnBuild As MSForms.CommandButton
 Private WithEvents btnOpenFolder As MSForms.CommandButton
 Private WithEvents btnNewWorkbook As MSForms.CommandButton
+Private WithEvents btnView As MSForms.CommandButton
 Private WithEvents btnStop As MSForms.CommandButton
 Private WithEvents btnSelfTest As MSForms.CommandButton
 Private WithEvents btnClose As MSForms.CommandButton
@@ -54,10 +55,11 @@ Private Sub UserForm_Initialize()
     txtWorkbook.Text = TM_Main.Remembered("Workbook")
     Set btnBrowse = AddButton("btnBrowse", "Browse...", 430, 25, 86)
 
-    Set btnCheck = AddButton("btnCheck", "Check", 12, 60, 80)
-    Set btnBuild = AddButton("btnBuild", "Build", 98, 60, 80)
-    Set btnOpenFolder = AddButton("btnOpenFolder", "Open output folder", 184, 60, 120)
-    Set btnNewWorkbook = AddButton("btnNewWorkbook", "New workbook...", 310, 60, 110)
+    Set btnCheck = AddButton("btnCheck", "Check", 12, 60, 62)
+    Set btnBuild = AddButton("btnBuild", "Build", 78, 60, 62)
+    Set btnView = AddButton("btnView", "View emails", 144, 60, 78)
+    Set btnOpenFolder = AddButton("btnOpenFolder", "Open output folder", 226, 60, 106)
+    Set btnNewWorkbook = AddButton("btnNewWorkbook", "New workbook...", 336, 60, 96)
     Set btnStop = AddButton("btnStop", "Stop", 436, 60, 80)
 
     Set lblStatus = Me.Controls.Add("Forms.Label.1", "lblStatus", True)
@@ -92,6 +94,7 @@ Private Sub SetRunning(ByVal running As Boolean)
     btnCheck.Enabled = Not running
     btnBuild.Enabled = Not running
     btnNewWorkbook.Enabled = Not running
+    btnView.Enabled = Not running
     btnSelfTest.Enabled = Not running
     btnOpenFolder.Enabled = (Not running) And Len(mLastFolder) > 0
     btnStop.Enabled = running
@@ -146,7 +149,10 @@ Private Sub RunAction(ByVal mode As String)
         Set report = TM_Main.CheckWorkbook(path, TM_Main.OutlookAdapter(), Nothing)
     Else
         Set report = TM_Main.BuildWorkbook(path, TM_Main.OutlookAdapter(), Nothing, Now, Me)
-        If Len(report.Folder) > 0 Then mLastFolder = report.Folder
+        If Len(report.Folder) > 0 Then
+            mLastFolder = report.Folder
+            TM_Main.Remember "LastFolder", mLastFolder
+        End If
     End If
     On Error GoTo 0
     txtReport.Text = TM_Main.ReportForDisplay(report)
@@ -168,6 +174,19 @@ End Sub
 
 Private Sub btnOpenFolder_Click()
     TM_Main.OpenFolder mLastFolder
+End Sub
+
+' Closes this window and lets TM_Start open the viewer: Outlook can't show the viewer beside a
+' window that blocks the rest of Outlook, as this one does.
+Private Sub btnView_Click()
+    Dim folder As String
+    folder = TM_Main.FolderToView(mLastFolder)
+    If Len(folder) = 0 Then
+        lblStatus.Caption = "No batch chosen. Build one first, or choose a folder of built emails."
+        Exit Sub
+    End If
+    TM_View.NextFolder = folder
+    Me.Hide
 End Sub
 
 Private Sub btnNewWorkbook_Click()

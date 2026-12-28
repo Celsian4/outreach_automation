@@ -7,7 +7,7 @@ Attribute VB_GlobalNameSpace = False
 Attribute VB_Creatable = False
 Attribute VB_PredeclaredId = False
 Attribute VB_Exposed = False
-' The only module that touches Outlook (templatemerge/outlook.py). Init with Outlook's own
+' The only module that touches Outlook (templatemerge/outlook.py; ReadEmail is only here). Init with Outlook's own
 ' built-in Application, which is trusted: no security prompts. Never CreateObject("Outlook.Application").
 ' Nothing here ever sends a message: every item is closed with discard after it has been saved to a
 ' file, so nothing is left behind in Outlook, not even in Drafts.
@@ -20,6 +20,7 @@ Private Const OL_DISCARD As Long = 1
 Private Const OL_FORMAT_HTML As Long = 2
 Private Const OL_TEMPLATE As Long = 2
 Private Const OL_MSG_UNICODE As Long = 9
+Private Const IMAGE_TYPES As String = "|.png|.jpg|.jpeg|.gif|.bmp|.svg|.webp|.emf|.wmf|.ico|"
 
 Private mApp As Object
 Private mTesting As Boolean
@@ -190,13 +191,8 @@ Private Function OpenItem(ByVal path As String) As Object
     Set OpenItem = item
 End Function
 
-' ---------------------------------------------------------------- the adapter contract
-
-Public Function ReadTemplate(ByVal path As String) As TMTemplateInfo
-    Dim item As Object, info As New TMTemplateInfo, indexes As Collection, names As Collection
-    Dim errNumber As Long, errSource As String, errText As String
-    Set item = OpenItem(path)
-    On Error GoTo Cleanup
+Private Sub FillInfo(ByVal item As Object, ByVal path As String, ByVal info As TMTemplateInfo)
+    Dim indexes As Collection, names As Collection
     info.Path = path
     info.Subject = NzText(item.Subject)
     info.Html = NzText(item.HTMLBody)
@@ -206,8 +202,70 @@ Public Function ReadTemplate(ByVal path As String) As TMTemplateInfo
     Set info.BccList = RecipientsOf(item, "bcc")
     RegularAttachments item, indexes, names
     Set info.AttachmentNames = names
+End Sub
+
+' The file name for a saved picture: its own type when that is a picture type, so the viewer's
+' page can show it.
+Private Function PictureName(ByVal prefix As String, ByVal n As Long, ByVal fileName As String) As String
+    Dim suffix As String
+    suffix = TM_Util.PathSuffixLower(fileName)
+    If Len(suffix) = 0 Or InStr(IMAGE_TYPES, "|" & suffix & "|") = 0 Then suffix = ".img"
+    PictureName = prefix & "-" & n & suffix
+End Function
+
+' Saves the pictures the body shows by content ID (the same test as IsInline). One that can't be
+' saved shows as a missing picture.
+Private Sub SavePictures(ByVal item As Object, ByVal email As TMEmail, ByVal folder As String, ByVal prefix As String)
+    Dim i As Long, attachment As Object, cid As String, picture As String, html As String
+    html = LCase$(email.Info.Html)
+    For i = 1 To item.Attachments.Count
+        Set attachment = item.Attachments.Item(i)
+        cid = LCase$(NzText(Prop(attachment, CONTENT_ID)))
+        If Len(cid) > 0 And InStr(html, "cid:" & cid) > 0 Then
+            picture = ""
+            On Error Resume Next
+            picture = PictureName(prefix, i, NzText(attachment.FileName))
+            If Len(picture) > 0 Then attachment.SaveAsFile TM_Util.PathJoin(folder, picture)
+            If Err.Number = 0 And Len(picture) > 0 Then email.Images.Add cid, picture
+            Err.Clear
+            On Error GoTo 0
+        End If
+    Next i
+End Sub
+
+' ---------------------------------------------------------------- the adapter contract
+
+Public Function ReadTemplate(ByVal path As String) As TMTemplateInfo
+    Dim item As Object, info As New TMTemplateInfo
+    Dim errNumber As Long, errSource As String, errText As String
+    Set item = OpenItem(path)
+    On Error GoTo Cleanup
+    FillInfo item, path, info
     CloseItem item
     Set ReadTemplate = info
+    Exit Function
+Cleanup:
+    errNumber = Err.Number
+    errSource = Err.Source
+    errText = Err.Description
+    On Error Resume Next
+    CloseItem item
+    On Error GoTo 0
+    Err.Raise errNumber, errSource, errText
+End Function
+
+' A saved email for the viewer: what ReadTemplate reads, the plain text, and the body's pictures
+' saved into pagesFolder as prefix-1.png and so on. The email file is only read.
+Public Function ReadEmail(ByVal path As String, ByVal pagesFolder As String, ByVal prefix As String) As TMEmail
+    Dim item As Object, email As New TMEmail
+    Dim errNumber As Long, errSource As String, errText As String
+    Set item = OpenItem(path)
+    On Error GoTo Cleanup
+    FillInfo item, path, email.Info
+    email.Body = NzText(item.Body)
+    SavePictures item, email, pagesFolder, prefix
+    CloseItem item
+    Set ReadEmail = email
     Exit Function
 Cleanup:
     errNumber = Err.Number
