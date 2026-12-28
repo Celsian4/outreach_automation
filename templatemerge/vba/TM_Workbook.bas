@@ -160,6 +160,7 @@ Private Function ReadRecipients(ByVal ws As TMSheet, ByVal batch As TMBatch, ByR
             End If
             seen.Add key, header
             batch.Headers.Add key
+            batch.HeaderLabels.Add key, header
             columns.Add c
         End If
     Next c

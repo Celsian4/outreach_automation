@@ -1,0 +1,358 @@
+' TMViewForm: the email viewer. Paste all of this into the code of a UserForm named TMViewForm
+' (see docs/vba-install.md). Every control is created here, so the form needs no designer file.
+' It shows a batch's saved emails one at a time, with the workbook cells each was built from.
+' It only reads: nothing is sent, and no email file is changed.
+' To open it: TM_View.OpenViewer New TMViewForm, folder, adapter.
+Option Explicit
+
+Private WithEvents btnPrev As MSForms.CommandButton
+Private WithEvents btnNext As MSForms.CommandButton
+Private WithEvents btnOpen As MSForms.CommandButton
+Private WithEvents btnOther As MSForms.CommandButton
+Private WithEvents btnMode As MSForms.CommandButton
+Private WithEvents cboJump As MSForms.ComboBox
+Private lblPosition As MSForms.Label
+Private lblFields As MSForms.Label
+Private txtHeader As MSForms.TextBox
+Private txtFields As MSForms.TextBox
+Private txtBody As MSForms.TextBox       ' the plain text, only where the web view can't be used
+Private ctlWeb As MSForms.Control        ' the web view on the form
+Private mWeb As Object                   ' the same control, for its own methods; Nothing when it can't be used
+
+Private mOutlook As Object               ' a TMClassicOutlook
+Private mFolder As String
+Private mEntries As Collection           ' of TM_View.LoadBatch entries
+Private mIndex As Long
+Private mPrefix As String                ' starts the names of this window's page files
+Private mPages As Long                   ' pages written so far, so each has a new name
+Private mPagePath As String              ' the page the web view should be showing ("" when it couldn't be written)
+Private mShownPath As String             ' the page the web view was last given
+Private mPageOk As Boolean               ' the web view can show this email (its page was written and taken)
+Private mTextChosen As Boolean           ' the person chose plain text over the web view
+Private mWebShown As Boolean             ' the web view, not the plain text, is what shows now
+Private mStarted As Boolean              ' the window is on screen, so the web view can load pages
+Private mBusy As Boolean
+
+Private Const GAP As Single = 8
+
+' ---------------------------------------------------------------- layout
+
+Private Function AddControl(ByVal progId As String, ByVal controlName As String, ByVal x As Single, ByVal y As Single, _
+                            ByVal w As Single, ByVal h As Single) As MSForms.Control
+    Dim c As MSForms.Control
+    Set c = Me.Controls.Add(progId, controlName, True)
+    c.Left = x
+    c.Top = y
+    c.Width = w
+    c.Height = h
+    Set AddControl = c
+End Function
+
+Private Function AddReadBox(ByVal controlName As String, ByVal x As Single, ByVal y As Single, _
+                            ByVal w As Single, ByVal h As Single) As MSForms.TextBox
+    Dim t As MSForms.TextBox
+    Set t = AddControl("Forms.TextBox.1", controlName, x, y, w, h)
+    t.MultiLine = True
+    t.WordWrap = True
+    t.ScrollBars = 2                     ' fmScrollBarsVertical
+    t.Locked = True
+    t.Font.Name = "Segoe UI"
+    t.Font.Size = 10
+    Set AddReadBox = t
+End Function
+
+Private Function Clamp(ByVal v As Single, ByVal low As Single, ByVal high As Single) As Single
+    Clamp = v
+    If Clamp < low Then Clamp = low
+    If Clamp > high Then Clamp = high
+End Function
+
+Private Function Smaller(ByVal a As Single, ByVal b As Single) As Single
+    If a < b Then Smaller = a Else Smaller = b
+End Function
+
+Private Sub UserForm_Initialize()
+    Dim screenW As Single, screenH As Single, w As Single, h As Single, side As Single, mailW As Single
+    Dim sideLeft As Single, bodyTop As Single
+    mPrefix = "view" & CLng(Timer) & "-"     ' new names each time, so the web view never shows an old copy
+    mTextChosen = (TM_View.Choice("Body") = "text")
+    TM_Win.ScreenPoints screenW, screenH
+    If screenW < 300 Then screenW = 1152     ' the size couldn't be read
+    If screenH < 200 Then screenH = 606
+    Me.Caption = "TemplateMerge viewer"
+    Me.StartUpPosition = 2               ' the middle of the screen
+    ' Most of the screen, within limits, and never larger than the screen.
+    Me.Width = Clamp(screenW * 0.94, Smaller(640, screenW), 1300)
+    Me.Height = Clamp(screenH * 0.92, Smaller(400, screenH), 960)
+    w = Me.InsideWidth
+    h = Me.InsideHeight
+    side = Clamp(w * 0.3, 200, 340)
+    mailW = w - side - 3 * GAP
+    sideLeft = mailW + 2 * GAP
+
+    Set btnPrev = AddControl("Forms.CommandButton.1", "btnPrev", GAP, GAP, 70, 24)
+    btnPrev.Caption = "< Previous"
+    btnPrev.Accelerator = "P"
+    Set btnNext = AddControl("Forms.CommandButton.1", "btnNext", GAP + 74, GAP, 70, 24)
+    btnNext.Caption = "Next >"
+    btnNext.Accelerator = "N"
+    Set lblPosition = AddControl("Forms.Label.1", "lblPosition", GAP + 150, GAP + 6, 56, 14)
+    Set cboJump = AddControl("Forms.ComboBox.1", "cboJump", GAP + 210, GAP + 2, mailW - 210 - 92, 20)
+    cboJump.Style = 2                    ' fmStyleDropDownList
+    If cboJump.Width < 300 Then cboJump.ListWidth = 300
+    Set btnMode = AddControl("Forms.CommandButton.1", "btnMode", GAP + mailW - 88, GAP, 88, 24)
+    Set btnOpen = AddControl("Forms.CommandButton.1", "btnOpen", sideLeft, GAP, 100, 24)
+    btnOpen.Caption = "Open in Outlook"
+    Set btnOther = AddControl("Forms.CommandButton.1", "btnOther", sideLeft + 104, GAP, 90, 24)
+    btnOther.Caption = "Other batch..."
+
+    Set txtHeader = AddReadBox("txtHeader", GAP, 40, mailW, 84)
+    Set lblFields = AddControl("Forms.Label.1", "lblFields", sideLeft, 42, side, 14)
+    lblFields.Font.Bold = True
+    Set txtFields = AddReadBox("txtFields", sideLeft, 58, side, h - 58 - GAP)
+    bodyTop = 40 + 84 + GAP
+    AddBody GAP, bodyTop, mailW, h - bodyTop - GAP
+    ShowBody
+End Sub
+
+' The web view is Windows' own browser control. Where a PC refuses to make it, only the text box
+' with the email's plain text is there.
+Private Sub AddBody(ByVal x As Single, ByVal y As Single, ByVal w As Single, ByVal h As Single)
+    Set txtBody = AddReadBox("txtBody", x, y, w, h)
+    On Error GoTo NoWebView
+    Set ctlWeb = AddControl("Shell.Explorer.2", "webBody", x, y, w, h)
+    Set mWeb = ctlWeb
+    mWeb.Silent = True                   ' no script-error boxes
+    mPageOk = True
+    Exit Sub
+NoWebView:
+    Set mWeb = Nothing
+End Sub
+
+' Shows the web view when it is there, wanted and has taken this email's page; else the plain
+' text. The button offers the other one.
+Private Sub ShowBody()
+    mWebShown = (Not mWeb Is Nothing) And (Not mTextChosen) And mPageOk
+    On Error Resume Next
+    If mWeb Is Nothing Then
+        btnMode.Caption = "Plain text only"
+        btnMode.Enabled = False
+    ElseIf mWebShown Then
+        btnMode.Caption = "Show plain text"
+    Else
+        btnMode.Caption = "Show web view"
+    End If
+    txtBody.Visible = Not mWebShown
+    If Not ctlWeb Is Nothing Then ctlWeb.Visible = mWebShown
+End Sub
+
+' ---------------------------------------------------------------- the batch
+
+' Loads the emails of folder and shows the first. ol is a TMClassicOutlook that has been given
+' its Application.
+Public Sub ShowBatch(ByVal folder As String, ByVal ol As Object)
+    Dim entry As Variant, one As TMMap
+    Set mOutlook = ol
+    mFolder = folder
+    TM_View.ClearPages
+    TM_Util.MakeFolder TM_View.PagesFolder()
+    Set mEntries = TM_View.LoadBatch(folder)
+    Me.Caption = "TemplateMerge viewer - " & TM_Util.PathName(folder)
+    mBusy = True
+    cboJump.Clear
+    For Each entry In mEntries
+        Set one = entry
+        cboJump.AddItem TM_View.EntryTitle(one)
+    Next entry
+    mBusy = False
+    mIndex = 0
+    btnOpen.Enabled = (mEntries.Count > 0)
+    btnPrev.Enabled = (mEntries.Count > 0)
+    btnNext.Enabled = (mEntries.Count > 0)
+    If mEntries.Count = 0 Then
+        lblPosition.Caption = "0 of 0"
+        lblFields.Caption = "Data entry fields"
+        txtHeader.Text = "There are no .oft or .msg files in " & folder
+        txtFields.Text = ""
+        ShowNote "Nothing to show."
+    Else
+        ShowEmail 1
+    End If
+End Sub
+
+' Call once Show has put the window on screen: the web view only loads pages from then on.
+' Calling it again does nothing, unless the web view didn't take the page the first time: then it
+' gets one more try.
+Public Sub Started()
+    mStarted = True
+    If Len(mPagePath) > 0 Then mPageOk = True
+    LoadPage
+End Sub
+
+' Shows email n; past either end it stays where it is.
+Private Sub ShowEmail(ByVal n As Long)
+    If mBusy Or mEntries Is Nothing Then Exit Sub
+    If n < 1 Or n > mEntries.Count Then Exit Sub
+    mBusy = True
+    On Error GoTo Failed
+    FillEmail n
+    mBusy = False
+    Exit Sub
+Failed:
+    txtHeader.Text = "Something went wrong showing this email: " & Err.Description & " (error " & Err.Number & ")."
+    mBusy = False
+End Sub
+
+Private Sub FillEmail(ByVal n As Long)
+    Dim entry As TMMap, email As TMEmail, failure As String
+    mIndex = n
+    Set entry = mEntries.Item(n)
+    lblPosition.Caption = n & " of " & mEntries.Count
+    cboJump.ListIndex = n - 1
+    lblFields.Caption = TM_View.FieldsTitle(entry)
+    txtFields.Text = TM_View.FieldsText(entry)
+    txtFields.SelStart = 0
+    mPages = mPages + 1
+    Set email = ReadOne(entry.Item("Path"), failure)
+    If email Is Nothing Then
+        txtHeader.Text = "Couldn't open " & TM_Util.PathName(entry.Item("Path")) & ": " & failure
+        ShowNote "This email couldn't be opened. If it is open in Outlook, close it there and try again."
+    Else
+        txtHeader.Text = TM_View.HeaderText(email)
+        ShowPage TM_View.PageHtml(email), email.Body
+    End If
+    txtHeader.SelStart = 0
+End Sub
+
+Private Function ReadOne(ByVal path As String, ByRef failure As String) As TMEmail
+    On Error GoTo Failed
+    Set ReadOne = mOutlook.ReadEmail(path, TM_View.PagesFolder(), mPrefix & mPages)
+    Exit Function
+Failed:
+    failure = Err.Description
+    If Len(failure) = 0 Then failure = "error " & Err.Number
+    Set ReadOne = Nothing
+End Function
+
+' A line of plain text in place of an email.
+Private Sub ShowNote(ByVal text As String)
+    mPages = mPages + 1
+    ShowPage ChrW$(65279) & "<html><body style=""font-family:Segoe UI,sans-serif"">" & _
+             TM_CellText.HtmlEscape(text) & "</body></html>", text
+End Sub
+
+' The text box always gets the plain text. The web view gets a page file; if the page can't be
+' written the text shows for this email, and the next email tries again.
+Private Sub ShowPage(ByVal html As String, ByVal plainText As String)
+    txtBody.Text = plainText
+    txtBody.SelStart = 0
+    mPagePath = ""
+    mPageOk = False
+    If Not mWeb Is Nothing Then
+        On Error Resume Next
+        mPagePath = TM_Util.PathJoin(TM_View.PagesFolder(), mPrefix & mPages & ".htm")
+        TM_Util.WriteUtf8File mPagePath, html
+        If Err.Number <> 0 Then mPagePath = ""
+        Err.Clear
+        On Error GoTo 0
+        mPageOk = (Len(mPagePath) > 0)
+    End If
+    LoadPage
+End Sub
+
+' Gives the web view the current page, once the window is on screen and unless plain text was
+' chosen. If the web view won't take it, the text shows for this email.
+Private Sub LoadPage()
+    ShowBody
+    If mWeb Is Nothing Or Not mStarted Or mTextChosen Or Not mPageOk Then Exit Sub
+    If mShownPath = mPagePath Then Exit Sub
+    On Error Resume Next
+    mWeb.Navigate mPagePath
+    If Err.Number = 0 Then
+        mShownPath = mPagePath
+    Else
+        mPageOk = False
+    End If
+    Err.Clear
+    On Error GoTo 0
+    ShowBody
+End Sub
+
+' ---------------------------------------------------------------- buttons and keys
+
+Private Sub btnPrev_Click()
+    ShowEmail mIndex - 1
+End Sub
+
+Private Sub btnNext_Click()
+    ShowEmail mIndex + 1
+End Sub
+
+Private Sub cboJump_Change()
+    If Not mBusy Then ShowEmail cboJump.ListIndex + 1
+End Sub
+
+' The left and right arrow keys, while Previous or Next has the focus (one does when the viewer
+' opens and after a click on either).
+Private Sub ArrowKey(ByVal KeyCode As MSForms.ReturnInteger)
+    Dim pressed As Long
+    pressed = KeyCode.Value
+    If pressed <> 37 And pressed <> 39 Then Exit Sub
+    KeyCode.Value = 0                    ' otherwise the arrow also moves the focus
+    If pressed = 37 Then
+        ShowEmail mIndex - 1
+    Else
+        ShowEmail mIndex + 1
+    End If
+End Sub
+
+Private Sub btnPrev_KeyDown(ByVal KeyCode As MSForms.ReturnInteger, ByVal Shift As Integer)
+    ArrowKey KeyCode
+End Sub
+
+Private Sub btnNext_KeyDown(ByVal KeyCode As MSForms.ReturnInteger, ByVal Shift As Integer)
+    ArrowKey KeyCode
+End Sub
+
+Private Sub UserForm_Activate()
+    Started
+    On Error Resume Next
+    btnNext.SetFocus
+End Sub
+
+' Switches between the web view and the plain text, and remembers the choice on this PC. When
+' the text shows only because the web view didn't take this email's page, the web view gets
+' another try.
+Private Sub btnMode_Click()
+    If mWeb Is Nothing Then Exit Sub
+    mTextChosen = mWebShown
+    If mTextChosen Then
+        TM_View.SetChoice "Body", "text"
+    Else
+        TM_View.SetChoice "Body", "web"
+        If Len(mPagePath) > 0 Then mPageOk = True
+    End If
+    LoadPage
+End Sub
+
+Private Sub btnOpen_Click()
+    Dim entry As TMMap
+    If mIndex < 1 Then Exit Sub
+    Set entry = mEntries.Item(mIndex)
+    TM_Win.OpenFile entry.Item("Path")
+End Sub
+
+Private Sub btnOther_Click()
+    Dim folder As String
+    On Error GoTo Failed
+    folder = TM_View.PickFolder(TM_Util.PathParent(mFolder))
+    If Len(folder) > 0 Then ShowBatch folder, mOutlook
+    Exit Sub
+Failed:
+    txtHeader.Text = "Couldn't show that folder: " & Err.Description & " (error " & Err.Number & ")."
+    mBusy = False
+End Sub
+
+Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
+    TM_View.ClearPages
+End Sub

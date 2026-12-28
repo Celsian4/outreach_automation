@@ -327,3 +327,71 @@ def test_status_counts_pages_done_over_all_pdfs(tmp_path):
         (out / "a" / "paddle" / f"p{n:04d}.json").write_text("{}")
     assert ocr.status(pdfs, out, "paddle") == (2, 5)
     assert ocr.status(pdfs, out, "paddle", pages=1) == (1, 2)
+
+
+def test_paddle_pages_are_saved_losslessly_without_needless_work(tmp_path):
+    # colour copies and full PNG compression took longer than the model did, with the GPU idle
+    from PIL import Image
+    gray = Image.effect_noise((300, 400), 60)
+    colour = Image.merge("RGB", [gray, gray.rotate(180), gray])
+    seen = []
+
+    class Pipe:
+        def predict(self, paths, **kw):
+            for p in paths:
+                with Image.open(p) as im:
+                    seen.append((im.mode, im.convert("RGB").tobytes()))
+            return [type("R", (), {"json": {"res": {"parsing_res_list": []}}})() for _ in paths]
+
+    engine = ocr.PaddleEngine.__new__(ocr.PaddleEngine)
+    engine.pipe = Pipe()
+    assert len(engine.read_many([gray, colour, gray.convert("RGBA")])) == 3
+    assert [m for m, _ in seen] == ["L", "RGB", "RGB"]
+    assert [b for _, b in seen] == [im.convert("RGB").tobytes() for im in (gray, colour, gray)]
+
+
+def test_the_next_batch_is_drawn_while_the_model_reads(tmp_path, monkeypatch):
+    import threading
+    pdfs = tmp_path / "pdfs"
+    pdfs.mkdir()
+    _image_pdf(pdfs / "congress-33-session-1-part-1.pdf", 4)
+    drawn, third = [], threading.Event()
+    real = ocr.page_image
+
+    def page_image(pdf, i, dpi=200):
+        drawn.append(i)
+        if i == 2:
+            third.set()
+        return real(pdf, i, dpi)
+    monkeypatch.setattr(ocr, "page_image", page_image)
+    ahead = []
+
+    class Engine(BatchEngine):
+        def read_many(self, images):
+            if not ahead:  # the first batch is being read: page 3 must get drawn meanwhile
+                ahead.append(third.wait(10))
+            return [{"blocks": [], "truncated": False} for _ in images]
+
+    summary = ocr.run(Engine(), pdfs, tmp_path / "out", None, None, batch=2)
+    assert ahead == [True] and drawn == [0, 1, 2, 3]
+    assert summary["congress-33-session-1-part-1"]["done"] == 4
+
+
+def test_watch_opens_each_pdf_once(tmp_path, monkeypatch, capsys):
+    # on Drive, opening every PDF again at each look competes with the run itself
+    pdfs, out = tmp_path / "pdfs", tmp_path / "out"
+    pdfs.mkdir()
+    _image_pdf(pdfs / "a.pdf", 2)
+    dest = out / "a" / "fake"
+    dest.mkdir(parents=True)
+    opened, looks = [], []
+    real = ocr.page_count
+    monkeypatch.setattr(ocr, "page_count", lambda p: opened.append(p.name) or real(p))
+
+    def sleep(_):
+        looks.append(1)
+        (dest / f"p{len(looks):04d}.json").write_text("{}")
+    monkeypatch.setattr(ocr.time, "sleep", sleep)
+    ocr.watch(pdfs, out, "fake", None)
+    assert opened == ["a.pdf"] and len(looks) == 2
+    assert "All 2 pages written." in capsys.readouterr().out

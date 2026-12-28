@@ -36,7 +36,8 @@ Each step says what you should see. If a step fails, note the step number and se
    **Check** again. Expected: the same result as step 4 (the saved file is read). Then undo the
    change in Excel.
 6. **Build:** fill row 4's Company, save, click **Build**. Expected: `Built 3 of 3 emails into
-   C:\Mail\Test\Output\<date time>`, a folder with 3 `.oft` files and `report.txt`;
+   C:\Mail\Test\Output\<date time>`, a folder with 3 `.oft` files, `report.txt` and
+   `viewer-data.txt` (what the viewer reads, steps 12 to 19);
    **Open output folder** opens it. Drafts, Outbox and Sent Items are unchanged.
    Open Task Manager: no extra `EXCEL.EXE` is left running beyond your own Excel.
 7. **Open each .oft in classic Outlook.** Expected: the logo shows inside the body (not as an
@@ -54,6 +55,38 @@ Each step says what you should see. If a step fails, note the step number and se
     and `report.txt` is in the folder.
 11. **A broken workbook:** type a path that doesn't exist into the Workbook box and click
     **Check**. Expected: `Can't find the workbook ...` and no Excel left running in Task Manager.
-12. **Sender check:** your boss opens one `.oft` and one `.msg` from a shared folder and sends
+12. **Viewer opens:** after a build of at least three rows, click **View emails**. Expected:
+    the TemplateMerge window closes and a large window opens with `1 of 3`, the first email's
+    To, Subject and Attachments at the top left, its body below them **with the signature's
+    logo showing**, and on the right `Data entry fields (Recipients row 2)` with that row's
+    filled-in cells under their column headings. Empty cells are not listed. The button at the
+    top right of the email reads **Show plain text**. Say so if instead the body is plain text
+    with no formatting (the PC refused the web view, or it couldn't load the page), if the body
+    area is blank or white, if a yellow security bar or a script warning appears, or if the
+    logo is a broken-picture icon.
+13. **Paging:** click **Next >** twice, then press the left arrow key twice, then pick the
+    last email in the list beside the buttons. Expected: the email, its fields and the count
+    change together each time; the fields always belong to the email shown (compare To with
+    the workbook row); nothing happens past the first or last email.
+14. **Accents and long cells:** give one row a FirstName with an accent (`José`) and a cell
+    with two lines (Alt+Enter), save, **Build**, **View emails**. Expected: both show correctly
+    on the right, and the accented name is also right in the email's body and To/Subject lines
+    on the left (not `JosÃ©`).
+15. **Open in Outlook:** click **Open in Outlook**. Expected: that email opens as it does from
+    File Explorer, in front, and can be closed without sending while the viewer stays open.
+    Outlook's main window still responds while the viewer is open.
+16. **Plain text and back:** click **Show plain text**. Expected: the body becomes plain text
+    and the button reads **Show web view**; **Next >** still pages. Click **Show web view**.
+    Expected: the formatted body of the email now shown comes back.
+17. **A link in the body:** click the link in the email's body. Expected: it opens outside the
+    viewer, and the viewer still shows the email. Say what opened it (Edge, Chrome, Internet
+    Explorer) or that nothing happened.
+18. **Nothing left behind:** close the viewer. Expected: Drafts, Outbox and Sent Items are
+    unchanged; the batch folder holds the same files with the same dates as before viewing,
+    plus `viewer-data.txt` from the build.
+19. **An older batch:** click **TemplateMerge**, then **View emails**, then **Other batch...**
+    and choose a folder built before this version. Expected: its emails show, and the right
+    side says no data entry fields were saved.
+20. **Sender check:** your boss opens one `.oft` and one `.msg` from a shared folder and sends
     each to you. Expected: both arrive from your boss's account with attachments and formatting
     intact. If the `.msg` comes from the wrong account, use `oft`.

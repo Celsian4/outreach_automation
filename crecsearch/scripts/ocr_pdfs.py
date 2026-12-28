@@ -245,6 +245,25 @@ def text_layer(pdf: Path, index: int) -> list[str]:
     return [x.strip() for x in text.replace("\r", "\n").split("\n") if x.strip()]
 
 
+def _save_page(image, path: str) -> None:
+    """The page as a PNG, pixel for pixel, but uncompressed and gray when the scan is: these
+    files live for seconds, and compressing a colour copy took longer than reading the page."""
+    if image.mode not in ("L", "RGB"):
+        image = image.convert("RGB")
+    image.save(path, "PNG", compress_level=0)
+
+
+def _draw(pdf: Path, indexes: list[int], dpi: int) -> list:
+    """The page images, or the exception for a page that can't be drawn."""
+    images = []
+    for i in indexes:
+        try:
+            images.append(page_image(pdf, i, dpi))
+        except Exception as exc:  # noqa: BLE001 - reported per page
+            images.append(exc)
+    return images
+
+
 # ---- engines -----------------------------------------------------------------------------------
 class PaddleEngine:
     name, model = "paddle", "PaddleOCR-VL"
@@ -282,11 +301,9 @@ class PaddleEngine:
     def read_many(self, images: list) -> list[dict]:
         """Several pages in one call: Paddle sends their blocks to the model together."""
         with tempfile.TemporaryDirectory() as tmp:
-            paths = []
-            for k, image in enumerate(images):
-                path = os.path.join(tmp, f"page{k:03d}.png")
-                image.convert("RGB").save(path)
-                paths.append(path)
+            paths = [os.path.join(tmp, f"page{k:03d}.png") for k in range(len(images))]
+            with ThreadPoolExecutor(max_workers=min(4, len(images))) as pool:
+                list(pool.map(_save_page, images, paths))
             results = self._predict(paths)
             if len(results) != len(images):
                 raise RuntimeError(f"{len(results)} results for {len(images)} pages")
@@ -466,11 +483,15 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
         done, failed, spent = last - len(todo), [], 0.0
         bar = _Bar(last, pdf.stem, initial=done, enabled=progress)
         say = bar.write if progress else log
-        for k in range(0, len(todo), group):
-            chunk = todo[k:k + group]
+        reads_pdf = getattr(engine, "reads_pdf", False)
+        # one thread draws the next group while the model reads this one (pdfium takes one at a time)
+        drawer = ThreadPoolExecutor(max_workers=1)
+        chunks = [todo[k:k + group] for k in range(0, len(todo), group)]
+        ahead = drawer.submit(_draw, pdf, chunks[0], dpi) if chunks and not reads_pdf else None
+        for c, chunk in enumerate(chunks):
             t = time.time()
             results, sizes = [], []
-            if getattr(engine, "reads_pdf", False):
+            if reads_pdf:
                 for i in chunk:
                     try:
                         blocks, truncated, size = engine.page(pdf, i)
@@ -480,12 +501,9 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
                         results.append(exc)
                         sizes.append((0, 0))
             else:
-                images = []
-                for i in chunk:
-                    try:
-                        images.append(page_image(pdf, i, dpi))
-                    except Exception as exc:  # noqa: BLE001
-                        images.append(exc)
+                images = ahead.result()
+                if c + 1 < len(chunks):
+                    ahead = drawer.submit(_draw, pdf, chunks[c + 1], dpi)
                 ok = [im for im in images if not isinstance(im, Exception)]
                 read = iter(_read_chunk(engine, ok, workers, batch))
                 for im in images:
@@ -513,6 +531,7 @@ def run(engine, pdfs: Path, out: Path, files: list[str] | None, pages: int | Non
                 done += 1
             if not progress:
                 log(f"{pdf.name}: {done}/{last} pages ({seconds:.1f} s a page lately)")
+        drawer.shutdown()
         bar.close()
         summary[pdf.stem] = {"pages": last, "done": done, "failed": failed, "seconds": round(spent, 1)}
         log(f"{pdf.name}: done {done}/{last}, failed {len(failed)}, {spent:.0f} s")
@@ -532,26 +551,35 @@ def shard_files(pdfs: Path, n: int) -> list[list[str]]:
     return [sorted(x) for x in shards]
 
 
-def status(pdfs: Path, out: Path, engine: str, pages: int | None = None) -> tuple[int, int]:
-    """(pages written, pages to do) over every PDF in `pdfs`."""
-    done = total = 0
-    for pdf in sorted(Path(pdfs).glob("*.pdf")):
-        n = page_count(pdf)
-        n = min(n, pages) if pages else n
-        total += n
-        d = Path(out) / pdf.stem / engine
+def page_totals(pdfs: Path, pages: int | None = None) -> dict[str, int]:
+    """{pdf stem: pages to do} for every PDF in `pdfs`."""
+    sizes = {p.stem: page_count(p) for p in sorted(Path(pdfs).glob("*.pdf"))}
+    return {stem: min(n, pages) if pages else n for stem, n in sizes.items()}
+
+
+def pages_done(totals: dict[str, int], out: Path, engine: str) -> int:
+    done = 0
+    for stem, n in totals.items():
+        d = Path(out) / stem / engine
         if d.is_dir():
             done += sum(1 for f in d.glob("p*.json") if int(f.stem[1:]) <= n)
-    return done, total
+    return done
+
+
+def status(pdfs: Path, out: Path, engine: str, pages: int | None = None) -> tuple[int, int]:
+    """(pages written, pages to do) over every PDF in `pdfs`."""
+    totals = page_totals(pdfs, pages)
+    return pages_done(totals, out, engine), sum(totals.values())
 
 
 def watch(pdfs: Path, out: Path, engine: str, pages: int | None, every: float = 15.0) -> None:
     """An overall progress bar for runs going on elsewhere (the shards), until all is done."""
-    done, total = status(pdfs, out, engine, pages)
+    totals = page_totals(pdfs, pages)  # once: opening every PDF on Drive again is slow
+    done, total = pages_done(totals, out, engine), sum(totals.values())
     bar = _Bar(total, f"all {engine}", initial=done)
     while done < total:
         time.sleep(every)
-        now, _ = status(pdfs, out, engine, pages)
+        now = pages_done(totals, out, engine)
         if now > done:
             bar.update(now - done)
             done = now

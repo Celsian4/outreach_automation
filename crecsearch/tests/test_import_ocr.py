@@ -31,6 +31,11 @@ SPEECH = ("Mr. SMITH said that the bill for the relief of the settlers upon the 
     ("congress-33-session-1-part-3-appendix", (33, 1, 3, True)),
     ("congress-35-special-session", (35, 0, None, False)),
     ("congress-35-senate-special-session-1", (35, 0, None, False)),
+    # Congress.gov's own names, as downloaded; the 41st and 42d sat after their first sessions
+    ("congress-39-SenateSpecialSession1", (39, 0, None, False)),
+    ("congress-35-SenateSpecialSession2", (35, 0, None, False)),
+    ("congress-41-SenateSpecialSession1", (41, 0, None, False)),
+    ("congress-35-SenateSpecialSession3", None),
     ("congress-33-session-1-part-1 (1)", None),
     ("globe-index", None),
 ])
@@ -149,3 +154,89 @@ def test_progress_bar_counts_the_pages(tmp_path, capsys):
     _write_pages(out, "congress-37-session-3-part-1", "paddle", {1: _globe_page(1301), 2: _globe_page(1302)})
     imp.import_engine(out, "paddle", home, progress=True)
     assert "2/2" in capsys.readouterr().err
+
+
+def _page(*heads, text=SPEECH * 30):
+    return {"blocks": [*({"label": "header", "bbox": [0, 0, 1, 1], "text": h} for h in heads),
+                       {"label": "text", "bbox": [0, 0, 1, 1], "text": text}]}
+
+
+def _passages(home, stem):
+    raw = _read_raw(home, UnitRef("globe-paddle", stem, stem))
+    src = get("globe-paddle")
+    unit = src.parse(raw)
+    return unit, src.split(unit, raw, Config(sqlite3.connect(":memory:")))
+
+
+def test_roman_and_unnumbered_pages_are_kept_apart_from_the_debates(tmp_path):
+    out, home, stem = tmp_path / "out", tmp_path / "home", "congress-31-session-1-part-2"
+    globe = "THE CONGRESSIONAL GLOBE."
+    pages = {1: _page(text="THE CONGRESSIONAL GLOBE: CONTAINING THE DEBATES AND PROCEEDINGS")}
+    pages |= {n: _page(globe, r) for n, r in zip(range(2, 6), ("LXXVII", "LXXVIII", "LXXIX", "LXXX"))}
+    pages |= {n: _page(str(1009 + n), globe, "May 21, 1850.") for n in range(6, 12)}
+    _write_pages(out, stem, "paddle", pages)
+    (row,), _ = imp.import_engine(out, "paddle", home)
+    assert (row["numbered_pages"], row["index_pages"], row["unnumbered_pages"]) == (6, 4, 1)
+    unit, debates = _passages(home, stem)
+    assert unit.pages == ("1015", "1020")
+    by = {}
+    for d, ps in debates:
+        by.setdefault(d.chamber, []).extend(ps)
+    assert by["index"][0].citation == "Cong. Globe, 31st Cong., 1st Sess. LXXVII-LXXVIII (1850)" \
+        or by["index"][0].citation == "Cong. Globe, 31st Cong., 1st Sess. LXXVII (1850)"
+    assert by["index"][0].pdf_url.endswith(f"{stem}.pdf#page=2")
+    (title,) = by["unnumbered"]
+    assert title.citation == "Cong. Globe, 31st Cong., 1st Sess. [PDF p. 1] (1850)"
+    rest = [p for ch, ps in by.items() if ch not in ("index", "unnumbered") for p in ps]
+    assert rest and all(p.page_start.isdigit() for p in rest)
+    assert len({d.debate_id for d, _ in debates}) == len(debates)
+
+
+def test_a_special_session_after_a_regular_one_gets_its_own_days(tmp_path):
+    out, home, stem = tmp_path / "out", tmp_path / "home", "congress-35-SenateSpecialSession2"
+    pages = {n: _page(str(3050 + n), "THE CONGRESSIONAL GLOBE.", "June 15, 1858.") for n in range(1, 5)}
+    _write_pages(out, stem, "paddle", pages)
+    imp.import_engine(out, "paddle", home)
+    unit, debates = _passages(home, stem)
+    assert unit.date.isoformat() == "1858-06-15" and unit.year == 1858
+    assert debates[0][1][0].citation.startswith("Cong. Globe, 35th Cong., Spec. Sess. 305")
+
+
+def test_the_impeachment_supplement_is_cited_as_one(tmp_path):
+    out, home, stem = tmp_path / "out", tmp_path / "home", "congress-40-session-2"
+    pages = {n: _page(str(n), "SUPPLEMENT TO" if n % 2 else "THE CONGRESSIONAL GLOBE.",
+                      text=("MONDAY, March 30, 1868.\n\n" if n == 2 else "") + SPEECH * 30)
+             for n in range(1, 11)}
+    _write_pages(out, stem, "paddle", pages)
+    imp.import_engine(out, "paddle", home)
+    unit, debates = _passages(home, stem)
+    cites = [p.citation for _, ps in debates for p in ps]
+    assert cites and all(c.startswith("Cong. Globe, 40th Cong., 2d Sess. Supp. ") and c.endswith("(1868)")
+                         for c in cites)
+
+
+def test_runs_of_dashes_and_dots_are_cut_and_spans_still_fit():
+    page = {"blocks": [{"label": "text", "bbox": [0, 0, 1, 1],
+                        "text": "For the clerk's office." + " -" * 3000 + " 1,500 00"},
+                       {"label": "text", "bbox": [0, 0, 1, 1], "text": "- - - - - - - - -"},
+                       {"label": "text", "bbox": [0, 0, 1, 1], "text": "For labor ...... 300 00"}]}
+    _, body, boxes = imp.page_layout(page)
+    assert body == "For the clerk's office ... 1,500 00\n\nFor labor ... 300 00"
+    a, b = boxes[2]["span"]
+    assert body[a:b] == "For labor ... 300 00"
+
+
+def test_missing_pages_stop_a_pdf_and_resume_does_the_rest(tmp_path):
+    out, home = tmp_path / "out", tmp_path / "home"
+    a, b, c = "congress-37-session-1", "congress-37-session-3-part-1", "congress-38-session-1-part-1"
+    for stem in (a, b):
+        _write_pages(out, stem, "paddle", {n: _globe_page(1300 + n) for n in range(1, 6)})
+    (out / b / "paddle" / "p0004.json").write_text("")  # a file Drive never finished
+    expected, missing = {a: 5, b: 6, c: 3}, {}
+    rows, _ = imp.import_engine(out, "paddle", home, expected=expected, missing=missing)
+    assert [r["file"] for r in rows] == [a]
+    assert missing == {b: "2 of 6 pages (4, 6)", c: "3 of 3 pages (1, 2, 3)"}
+    _write_pages(out, b, "paddle", {4: _globe_page(1304), 6: _globe_page(1306)})
+    _write_pages(out, c, "paddle", {n: _globe_page(n) for n in range(1, 4)})
+    rows, _ = imp.import_engine(out, "paddle", home, expected=expected, missing=(missing := {}), resume=True)
+    assert [r["file"] for r in rows] == [b, c] and not missing

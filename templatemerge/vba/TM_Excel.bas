@@ -46,13 +46,31 @@ Public Function PickWorkbook(ByVal xl As Object, ByVal startPath As String) As S
     If fd.Show = -1 Then PickWorkbook = fd.SelectedItems(1)
 End Function
 
+' Excel's folder picker, opened inside startFolder; "" when cancelled.
+Public Function PickFolder(ByVal xl As Object, ByVal title As String, ByVal startFolder As String) As String
+    Dim fd As Object
+    Set fd = xl.FileDialog(4)       ' msoFileDialogFolderPicker
+    fd.Title = title
+    fd.AllowMultiSelect = False
+    If Len(startFolder) > 0 Then
+        ' Without the separator at the end the picker opens the folder above, with this one selected.
+        If Not TM_Util.IsSep(Right$(startFolder, 1)) Then startFolder = startFolder & TM_Util.SepOf(startFolder)
+        fd.InitialFileName = startFolder
+    End If
+    ShowForDialog xl
+    If fd.Show = -1 Then PickFolder = fd.SelectedItems(1)
+End Function
+
 ' A file dialog belongs to the Excel that shows it; while that Excel is hidden the dialog opens
 ' out of sight behind Outlook, with no taskbar button. So Excel is shown and brought forward
 ' just before a dialog (and quit right after by CloseExcel).
 Public Sub ShowForDialog(ByVal xl As Object)
+    Dim h As Variant
     On Error Resume Next
     xl.Visible = True
     xl.ScreenUpdating = True
+    h = xl.Hwnd
+    TM_Win.BringToFront h
     AppActivate xl.Caption
 End Sub
 

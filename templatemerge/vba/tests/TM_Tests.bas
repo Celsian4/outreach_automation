@@ -545,7 +545,7 @@ End Function
 
 ' ---------------------------------------------------------------- VBA-only tests
 
-Private Sub Check(ByVal name As String, ByVal ok As Boolean, ByVal detail As String, _
+Public Sub Check(ByVal name As String, ByVal ok As Boolean, ByVal detail As String, _
                   ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
     If ok Then
         passed = passed + 1
@@ -569,17 +569,25 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     UnitProtectedSheetReads passed, failed, failures
     UnitStarterRefusesToOverwrite passed, failed, failures
     UnitPickerShowsExcel passed, failed, failures
+    TM_ViewTests.RunViewTests passed, failed, failures
+    Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-28)", _
+          TM_Main.WindowTitle(), passed, failed, failures
 End Sub
 
 ' Browse: a picker owned by a hidden Excel opens out of sight (Carter's work PC, 2026-12-16), so
 ' Excel must be visible when the dialog is shown.
 Private Sub UnitPickerShowsExcel(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
     Dim xl As New TMFakeExcel, picked As String
+    TM_Win.LastFront = Empty
     xl.Dialog.Answer = "C:\Mail\Merge.xlsx"
     picked = TM_Excel.PickWorkbook(xl, "")
     Check "PickerShowsExcel", xl.Dialog.Shown And xl.Dialog.OwnerVisibleAtShow And picked = "C:\Mail\Merge.xlsx", _
           "shown=" & xl.Dialog.Shown & " visible=" & xl.Dialog.OwnerVisibleAtShow & " picked=" & picked, _
           passed, failed, failures
+    ' Visible alone wasn't enough on the work PC (2026-12-23): Windows let the picker open behind
+    ' other windows, so Excel's window is also brought to the front before the picker shows.
+    Check "PickerBringsExcelToFront", CStr(xl.Dialog.FrontAtShow) = "4242", _
+          "brought forward: " & CStr(xl.Dialog.FrontAtShow), passed, failed, failures
 End Sub
 
 ' The window's Build path: the fixture workbook read through Excel, a fake Outlook, and a
@@ -587,6 +595,7 @@ End Sub
 Private Sub MainFlowWithFakes(ByRef passed As Long, ByRef failed As Long, ByRef failures As String)
     Dim files As New Collection, xl As Object, owned As Boolean, ol As New TMFakeOutlook, info As New TMTemplateInfo
     Dim progress As New TMFakeProgress, report As TMReport, path As String, text As String, reportPath As String
+    Dim viewerPath As String, viewerData As String, viewerStart As String
     path = TM_Util.PathJoin(mCasesFolder, "workbook-fixture.xlsx")
     info.Path = TM_Util.PathJoin(mCasesFolder, "t.oft")
     info.Subject = "Hello {FirstName}"
@@ -602,8 +611,17 @@ Private Sub MainFlowWithFakes(ByRef passed As Long, ByRef failed As Long, ByRef 
     Set report = TM_Main.BuildWorkbook(path, ol, xl, DateSerial(2026, 11, 30) + TimeSerial(9, 51, 0), progress)
     reportPath = TM_Util.PathJoin(report.Folder, "report.txt")
     If TM_Util.FakeWritten().Exists(reportPath) Then text = TM_Util.FakeWritten().Item(reportPath)
+    viewerPath = TM_Util.PathJoin(report.Folder, "viewer-data.txt")
+    If TM_Util.FakeWritten().Exists(viewerPath) Then viewerData = TM_Util.FakeWritten().Item(viewerPath)
     TM_Util.FakeFsOff
     If owned Then TM_Excel.CloseExcel xl
+    ' The viewer's data: the one email built, its row, and the row's cells under the headers as typed.
+    viewerStart = "TemplateMerge viewer data 1" & vbLf & "Email" & vbTab & "a@x.com.oft" & vbTab & "2" & vbLf & _
+                  "Field" & vbTab & "To" & vbTab & "a@x.com" & vbLf & "Field" & vbTab & "FirstName" & vbTab & "Jos" & _
+                  ChrW(233) & vbLf
+    Check "MainFlowSavesViewerData", Left$(viewerData, Len(viewerStart)) = viewerStart And _
+          InStr(viewerData, "Field" & vbTab & "Zip" & vbTab & "00501" & vbLf) > 0 And InStr(viewerData, "b@x.com") = 0 And _
+          InStr(viewerData, vbTab & "Err" & vbTab) = 0, viewerData, passed, failed, failures
     Check "MainFlowStopsAfterOne", report.Built.Count = 1 And report.RowsTotal = 4 And ol.Calls.Count = 1, _
           TM_Main.ReportForDisplay(report), passed, failed, failures
     Check "MainFlowWritesReportWithStop", InStr(text, "Stopped by you after 1 of 3 emails.") > 0, "report.txt: " & text, _
@@ -664,7 +682,7 @@ End Sub
 ' ---------------------------------------------------------------- Outlook adapter (tests/test_outlook.py)
 
 ' FakeItem with the TEAM recipients and the given attachments ("name|cid|hidden|broken" each).
-Private Function ComItem(ParamArray atts() As Variant) As TMFakeComItem
+Public Function ComItem(ParamArray atts() As Variant) As TMFakeComItem
     Dim item As New TMFakeComItem, i As Long, parts As Variant
     item.Recipients.AddExisting "Team Inbox", "/o=ExchangeLabs/cn=Recipients/cn=team", 2, "team@us.com", ""
     item.Recipients.AddExisting "Bob Smith", "b@us.com", 2, "", ""
@@ -680,7 +698,7 @@ Private Function ComItemAtts() As TMFakeComItem
     Set ComItemAtts = ComItem("logo.png|img1||0", "old.pdf|||0", "other.png|unused||0")
 End Function
 
-Private Function ComAdapter(ByVal item As TMFakeComItem) As TMClassicOutlook
+Public Function ComAdapter(ByVal item As TMFakeComItem) As TMClassicOutlook
     Dim app As New TMFakeComApp, ol As New TMClassicOutlook
     Set app.NextItem = item
     ol.InitForTests app
@@ -848,7 +866,7 @@ Private Function WaitForExcelCount(ByVal wanted As Long) As Long
     Loop
 End Function
 
-Private Function TempFolder() As String
+Public Function TempFolder() As String
     TempFolder = Environ$("TEMP")
     If Len(TempFolder) = 0 Then TempFolder = Environ$("TMPDIR")
     If Len(TempFolder) = 0 Then TempFolder = "/tmp"
@@ -908,7 +926,7 @@ Private Sub OfficeReadsSavedVersionWhileOpen(ByVal folder As String, ByRef passe
 End Sub
 
 ' A small batch for engine unit tests: rows of [to, first name], template /wb/t.oft.
-Private Function UnitBatch(ByVal n As Long) As TMBatch
+Public Function UnitBatch(ByVal n As Long) As TMBatch
     Dim b As New TMBatch, i As Long, row As TMRow
     b.Workbook = "/wb/Merge.xlsx"
     b.Settings.Template = "/wb/t.oft"
@@ -926,7 +944,7 @@ Private Function UnitBatch(ByVal n As Long) As TMBatch
     Set UnitBatch = b
 End Function
 
-Private Function UnitOutlook() As TMFakeOutlook
+Public Function UnitOutlook() As TMFakeOutlook
     Dim ol As New TMFakeOutlook, info As New TMTemplateInfo
     info.Path = "/wb/t.oft"
     info.Subject = "Hello {FirstName}"

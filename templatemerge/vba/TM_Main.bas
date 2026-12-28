@@ -5,6 +5,13 @@ Attribute VB_Name = "TM_Main"
 Option Explicit
 
 Private Const APP_NAME As String = "TemplateMerge"
+' Shown in the window's title bar, so you can tell which code is installed. Change it with every
+' change people are asked to re-import.
+Private Const APP_VERSION As String = "2026-12-28"
+
+Public Function WindowTitle() As String
+    WindowTitle = APP_NAME & " (version " & APP_VERSION & ")"
+End Function
 
 ' ---------------------------------------------------------------- entry macros
 
@@ -38,10 +45,23 @@ Public Function CheckWorkbook(ByVal path As String, ByVal ol As Object, ByVal xl
     Set CheckWorkbook = TM_Engine.RunCheck(path, ol, xl)
 End Function
 
-' Build: progress is the window (Update / Cancelled), or Nothing.
+' Build: progress is the window (Update / Cancelled), or Nothing. Also saves the viewer's data.
 Public Function BuildWorkbook(ByVal path As String, ByVal ol As Object, ByVal xl As Object, _
                               ByVal nowStamp As Date, ByVal progress As Object) As TMReport
-    Set BuildWorkbook = TM_Engine.RunBuild(path, ol, xl, nowStamp, progress)
+    Dim report As TMReport
+    Set report = TM_Engine.RunBuild(path, ol, xl, nowStamp, progress)
+    TM_View.SaveFields report
+    Set BuildWorkbook = report
+End Function
+
+' The batch to view: the one just built, else the last one built on this PC, else one the person
+' picks ("" when they cancel).
+Public Function FolderToView(ByVal justBuilt As String) As String
+    FolderToView = justBuilt
+    If TM_Util.FolderExists(FolderToView) Then Exit Function
+    FolderToView = Remembered("LastFolder")
+    If TM_Util.FolderExists(FolderToView) Then Exit Function
+    FolderToView = TM_View.PickFolder("")
 End Function
 
 ' The report as the window shows it (Windows line breaks).

@@ -12,10 +12,12 @@ Option Explicit
 
 Public Visible As Boolean
 Public Caption As String
+Public Hwnd As Long
 Public Dialog As TMFakeFileDialog
 
 Private Sub Class_Initialize()
     Caption = "Excel"
+    Hwnd = 4242
     Set Dialog = New TMFakeFileDialog
 End Sub
 

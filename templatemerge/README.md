@@ -206,10 +206,13 @@ small VPS with Docker Compose behind Caddy (automatic HTTPS). To put it online, 
 ## Outlook macro (VBA)
 
 For a PC that can't run Python, the same merge runs as a macro inside classic Outlook, with a
-small window (Check, Build, Stop, New workbook, Open output folder, Self-test) on a Quick
-Access Toolbar button. Same template syntax, workbook tabs, Settings and report; nothing is
-sent. The code is in `vba/`; install it with [docs/vba-install.md](docs/vba-install.md) and
-check it with [docs/vba-smoke-test.md](docs/vba-smoke-test.md).
+small window (Check, Build, View emails, Stop, New workbook, Open output folder, Self-test) on a
+Quick Access Toolbar button. Same template syntax, workbook tabs, Settings and report; nothing
+is sent. **View emails** opens a viewer that pages through the batch just built: each email on
+the left, and on the right the filled-in cells of the workbook row it came from. The viewer is
+only in the macro. The code is in `vba/`; install it with
+[docs/vba-install.md](docs/vba-install.md) and check it with
+[docs/vba-smoke-test.md](docs/vba-smoke-test.md).
 
 ---
 
@@ -233,4 +236,6 @@ The VBA port treats the Python engine as the reference: `scripts/export_vba_case
 golden cases to `vba/tests/cases.txt` and `TM_Tests.RunGolden` replays them. On Linux,
 `scripts/check_vba.sh [python]` (from this folder) regenerates the cases, runs pytest, and
 replays them in headless LibreOffice (VBA-compatibility mode); in Outlook the window's
-Self-test runs them plus the Excel checks.
+Self-test runs them plus the Excel checks. The same script runs the two windows' own code
+(`vba/TMForm.txt`, `vba/TMViewForm.txt`) in LibreOffice against stand-in controls
+(`scripts/vba_forms_for_lo.py`, `vba/lo-stubs/`).

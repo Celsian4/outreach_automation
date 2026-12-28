@@ -14,6 +14,7 @@ Option Explicit
 Public IsTMFake As Boolean
 Public Subject As String
 Public HTMLBody As String
+Public Body As String
 Public BodyFormat As Long
 Public Recipients As TMFakeComRecipients
 Public Attachments As TMFakeComAttachments
@@ -26,6 +27,7 @@ Private Sub Class_Initialize()
     IsTMFake = True
     Subject = "S"
     HTMLBody = "<p>x</p><img src=""cid:img1"">"
+    Body = "x"
     BodyFormat = 2
     Set Recipients = New TMFakeComRecipients
     Set Attachments = New TMFakeComAttachments
