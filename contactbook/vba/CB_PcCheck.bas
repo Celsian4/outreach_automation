@@ -1,8 +1,9 @@
 Attribute VB_Name = "CB_PcCheck"
 ' Contact book, step 1: checks what this PC allows, before anything is built on it.
-' Run ContactBookCheck in Excel. It makes one scratch database in the Temp folder, uses it,
-' deletes it, and asks three public court-record sites for one public page each.
-' It sends no email and no information about you, and changes no existing file.
+' Run ContactBookCheck in Outlook (or Excel). It makes one scratch database in the Temp folder,
+' uses it, deletes it, and asks three public court-record sites for one public page each. The
+' results open in Notepad. It sends no email and no information about you, and changes no
+' existing file.
 Option Explicit
 
 Private Const AD_INTEGER As Long = 3
@@ -20,22 +21,34 @@ Private mPassed As Long
 Private mFailed As Long
 
 Public Sub ContactBookCheck()
-    Dim report As String
-    Dim ws As Object
-    Dim parts() As String
-    Dim i As Long
-    report = "Excel " & Application.Version & ", " & OfficeBits() & vbLf & _
-        RunPcCheck(Environ$("TEMP") & "\ContactBookCheck-" & Format$(Now, "yyyymmdd-hhnnss") & ".accdb")
+    Dim report As String, path As String, parts() As String, stem As String
+    stem = Environ$("TEMP") & "\ContactBookCheck-" & Format$(Now, "yyyymmdd-hhnnss")
+    report = Application.Name & " " & Application.Version & ", " & OfficeBits() & vbLf & RunPcCheck(stem & ".accdb")
     parts = Split(report, vbLf)
-    Set ws = Workbooks.Add.Worksheets(1)
-    ws.Columns(1).NumberFormat = "@"
-    For i = 0 To UBound(parts)
-        ws.Cells(i + 1, 1).Value = parts(i)
-    Next i
-    ws.Columns(1).ColumnWidth = 120
-    MsgBox "Done. The results are in the new workbook. Copy column A and send it back." & _
-        vbLf & vbLf & parts(UBound(parts)), vbInformation, "Contact book check"
+    path = stem & ".txt"
+    If Not WriteReport(path, report) Then
+        MsgBox Left$(report, 1000), vbInformation, "Contact book check"
+        Exit Sub
+    End If
+    On Error Resume Next
+    Shell "notepad.exe """ & path & """", vbNormalFocus
+    On Error GoTo 0
+    MsgBox "Done. " & parts(UBound(parts)) & "." & vbLf & vbLf & "The results are open in Notepad. Copy all of it and send it back." & _
+        vbLf & "They are also in " & path, vbInformation, "Contact book check"
 End Sub
+
+' Writes the results as a text file; False when it can't.
+Public Function WriteReport(ByVal path As String, ByVal report As String) As Boolean
+    Dim n As Integer
+    On Error GoTo Failed
+    n = FreeFile
+    Open path For Output As #n
+    Print #n, Replace(report, vbLf, vbCrLf)
+    Close #n
+    WriteReport = True
+    Exit Function
+Failed:
+End Function
 
 ' Runs every check and returns one line for each, then the totals.
 Public Function RunPcCheck(ByVal dbPath As String) As String

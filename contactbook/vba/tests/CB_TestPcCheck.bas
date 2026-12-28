@@ -50,6 +50,23 @@ Public Sub Run()
     Has "offline", Check(f), "FAIL  CourtListener: The connection with the server"
 
     Set CheckFactory = Nothing
+    ReportFile
+End Sub
+
+' The report goes to a text file, so the check runs the same in Outlook and in Excel.
+Private Sub ReportFile()
+    Dim path As String, n As Integer, first As String, second As String
+    path = Environ$("CB_TEST_DIR") & "/check.txt"
+    CB_T.Start "PcCheck report file"
+    CB_T.Truth CB_PcCheck.WriteReport(path, "Outlook 16.0" & vbLf & "Passed 9; failed 0"), "says it was written"
+    n = FreeFile
+    Open path For Input As #n
+    Line Input #n, first
+    Line Input #n, second
+    Close #n
+    CB_T.Eq first, "Outlook 16.0"
+    CB_T.Eq second, "Passed 9; failed 0"
+    CB_T.Truth Not CB_PcCheck.WriteReport(Environ$("CB_TEST_DIR"), "x"), "says when it can't be"
 End Sub
 
 Private Function Check(ByVal f As CBFakeFactory) As String
