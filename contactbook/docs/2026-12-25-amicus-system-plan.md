@@ -72,7 +72,7 @@ Words used below: an **entry** is one amicus on a list, a `TMMap` with `Amicus` 
 
 `Connect` opens the file, reads the version, and when it is older: `BackUp`, then each step whose `Probe` (`SELECT [OnList] FROM [Listings] WHERE 1 = 0`) fails, then in one transaction the counters of the new tables, `SeedNew` and the version. Probing makes an upgrade that was cut off finish at the next opening. `BackUp` closes and reopens the file through the private opening that `Connect` also uses, so it can't start an upgrade itself. `SeedNew` adds only what version 2 brought, so a heading or status the person deleted stays deleted; it removes `export_records_contacted`.
 
-- [ ] **Step 1: Merge `origin/feature/templatemerge` into the branch.** `docs/build-decisions.md` conflicts: keep both sides' lines. Run `contactbook/scripts/check_vba.sh`; expected `Passed 537`. Commit.
+- [ ] **Step 1: Merge `origin/feature/templatemerge` into the branch**, or `origin/feature/email-viewer` (one commit on top of it) while the email viewer isn't merged; Part 3 uses it. `docs/build-decisions.md` conflicts: keep both sides' lines. Run `contactbook/scripts/check_vba.sh`; expected `Passed 537`. Commit.
 - [ ] **Step 2: Failing tests** in `CB_TestUpgrade`
   - `Statements`: `CreateStatements(1)` has no `OnList` and no `[Sheets]`; `CreateStatements(2)` has both; `UpgradeSteps(1)` holds one statement per new column (Access adds one at a time), such as `ALTER TABLE [Listings] ADD COLUMN [OnList] VARCHAR(255)`, and one per new table; `UpgradeSteps(2)` is empty.
   - `UpgradesOnOpening`: a fake book with no version row logs, in order, close, copy, open, the steps, `begin`, the version, `commit`; the messages from `BackUp` tests still pass.
@@ -296,17 +296,17 @@ Home rows: Attorney sheet, Bring back a sheet, Apply. **Apply** replaces Apply i
 
 ### Task 10: TemplateMerge changes the book needs
 
-**Files:** Modify `templatemerge/src/templatemerge/rowplan.py`, `build.py`, `templatemerge/tests/test_rowplan.py`, `templatemerge/scripts/export_vba_cases.py`, `templatemerge/vba/TM_RowPlan.bas`, `TM_Engine.bas`, `TMReport.cls`, `TMClassicOutlook.cls` (comment), `TM_Main.bas` (`APP_VERSION`), `vba/tests/TM_Tests.bas`; `contactbook/scripts/check_vba.sh`, `package.sh`.
+**Files:** Modify `templatemerge/src/templatemerge/rowplan.py`, `build.py`, `templatemerge/tests/test_rowplan.py`, `templatemerge/scripts/export_vba_cases.py`, `templatemerge/vba/TM_RowPlan.bas`, `TM_Engine.bas` (the call), `TMClassicOutlook.cls` (comment), `TM_Main.bas` (`APP_VERSION`), `vba/tests/TM_Tests.bas`; `contactbook/scripts/check_vba.sh`, `package.sh`.
 
 **Interfaces:**
 - `unused_columns(headers, infos, file_name)` and `TM_RowPlan.UnusedColumns(headers, infos, fileName)`: fields in the File name setting count as used, and the columns `amicusid` and `personid` are never reported.
-- `TMReport.BuiltRows As Collection`: the Recipients row number of each file in `Built`, in the same order.
-- Both contact book scripts also take `TM_CellText, TM_Engine, TM_Excel, TM_Fonts, TM_Merge, TM_Overrides, TM_RowPlan, TM_Workbook, TMBatch, TMClassicOutlook, TMProblem, TMRecipientEdit, TMReport, TMRow, TMRowPlan, TMSettings, TMSheet, TMTemplateInfo`, `tests/TMFakeOutlook.cls`, and `TM_Win` (its `lo-stubs` version for the tests, the real one for the PC). Not `TM_Main`, `TM_Start` or the TemplateMerge window.
+- Already there, from the email viewer: `TMReport.BuiltRows As Collection` (the Recipients row number of each file in `Built`, in the same order), `TM_View.SaveFields(report)`, `TM_View.OpenViewer(form, folder, ol)`.
+- Both contact book scripts also take `TM_CellText, TM_Engine, TM_Excel, TM_Fonts, TM_Merge, TM_Overrides, TM_RowPlan, TM_Workbook, TM_View, TMBatch, TMClassicOutlook, TMEmail, TMProblem, TMRecipientEdit, TMReport, TMRow, TMRowPlan, TMSettings, TMSheet, TMTemplateInfo`, `tests/TMFakeOutlook.cls`, and `TM_Win` (its `lo-stubs` version for the tests, the real one for the PC). The zip also takes `TMViewForm.txt`. Not `TM_Main`, `TM_Start` or the TemplateMerge window.
 
 - [ ] **Step 1: Failing pytest tests**: a column used only by the File name setting isn't reported; `Amicus ID` isn't; `notes` still is. Run `pytest templatemerge/tests/test_rowplan.py`; they fail. Implement in Python; they pass.
-- [ ] **Step 2: Export the golden cases, then the VBA**: `templatemerge/scripts/check_vba.sh` fails on the new cases, then passes. Add a `BuiltRows` check to the engine tests with one row failing.
+- [ ] **Step 2: Export the golden cases, then the VBA**: `templatemerge/scripts/check_vba.sh` fails on the new cases, then passes.
 - [ ] **Step 3: Load the modules** in both contact book scripts; `contactbook/scripts/check_vba.sh` still passes.
-- [ ] **Step 4: Ruling**: the adapter may now be given an Application that Excel obtained with `CreateObject`; `ContactBookOutlookCheck` is the evidence. **Commit** `templatemerge: report built rows; ignore the contact book's ID columns`.
+- [ ] **Step 4: Ruling**: the adapter may now be given an Application that Excel obtained with `CreateObject`; `ContactBookOutlookCheck` is the evidence. **Commit** `templatemerge: ignore the contact book's ID columns`.
 
 ### Task 11: The email sheet
 
@@ -348,7 +348,7 @@ A later email sheet is a copy of the last one, saved beside it so its relative p
   - `CB_Generate.Build(store, caseId, path, ol, xl, nowStamp, progress) As TMMap`: `Report`, `Marked`, `Unknown`
   - `CB_Generate.HandOver(path)`: `SaveSetting "TemplateMerge", "Window", "Workbook", path`
 
-`Build` runs `TM_Engine.RunBuild`, then raises the amici of `BuiltRows` to Drafted, or to Contacted when `counts_as_contacted` = generated. A row pairs with the list by Amicus ID, else by email; the ones that don't are counted in `Unknown`. If the records can't be saved, the message says the emails were built and where. `generate_in` = templatemerge turns off everything that touches Outlook. If `ContactBookOutlookCheck` came back refused or `ASKED`, make that the default.
+`Build` runs `TM_Engine.RunBuild`, calls `TM_View.SaveFields` so the email viewer knows the batch, then raises the amici of `BuiltRows` to Drafted, or to Contacted when `counts_as_contacted` = generated. A row pairs with the list by Amicus ID, else by email; the ones that don't are counted in `Unknown`. If the records can't be saved, the message says the emails were built and where. `generate_in` = templatemerge turns off everything that touches Outlook. If `ContactBookOutlookCheck` came back refused or `ASKED`, make that the default.
 
 - [ ] **Step 1: Failing tests** with `TMFakeOutlook`
   - `BuildMarks`: two of three rows build and one fails with `Disk full`: two Drafted, one still Listed, `Marked` = 2.
@@ -356,6 +356,7 @@ A later email sheet is a copy of the last one, saved beside it so its relative p
   - `HandAdded`: a row with no ID and an unknown email builds, and `Unknown` = 1.
   - `CheckChangesNothing`: `Dump()` is the same and no file is written.
   - `Stopped`: cancelling after one email leaves one Drafted.
+  - `ViewerData`: the build's folder has `viewer-data.txt`; if it can't be written, the two are still Drafted.
 - [ ] **Step 2: Run, implement, run** module 21.
 - [ ] **Step 3: Commit** `contact book: generate the emails`.
 
@@ -363,11 +364,11 @@ A later email sheet is a copy of the last one, saved beside it so its relative p
 
 **Files:** Create `vba/CBGenerateForm.txt`; modify `vba/CB_Start.bas`, `vba/CB_Main.bas`, `vba/tests/CB_SelfTest.bas`, `docs/install.md`, `docs/smoke-test.md`, `README.md`, `scripts/package.sh`.
 
-The window (UserForm `CBGenerate`) stays open while the email sheet is edited in Excel, so it is shown modeless. Top to bottom: the case; Template with Browse; Attachments with Add and Remove; Email sheet with New, Choose and Show; Check, Generate, Stop, Mark as sent, Open folder, Open in TemplateMerge; the report. Template, attachments and folder are kept on the case. Check and Generate read the saved file, so with unsaved edits in the open sheet they say `Save the email sheet first`. New asks `3 organizations already have drafts or were contacted. Leave them out?`
+The window (UserForm `CBGenerate`) stays open while the email sheet is edited in Excel, so it is shown modeless. Top to bottom: the case; Template with Browse; Attachments with Add and Remove; Email sheet with New, Choose and Show; Check, Generate, Stop, Mark as sent, Open folder, View emails (the email viewer on the last folder), Open in TemplateMerge; the report. Template, attachments and folder are kept on the case. Check and Generate read the saved file, so with unsaved edits in the open sheet they say `Save the email sheet first`. New asks `3 organizations already have drafts or were contacted. Leave them out?`
 
 - [ ] **Step 1: Write the window** with every rule in `CB_Flow` or `CB_Generate`; it only moves text. Home: Generate emails replaces Export.
 - [ ] **Step 2: Self-test**: the scenario also writes an email sheet, builds it with `TMFakeOutlook` and marks it sent, on both stores.
-- [ ] **Step 3: Docs**: the second UserForm in `install.md`; the whole route in the smoke test, from Add to this case to Mark as sent, with a made-up template; that nothing is sent.
+- [ ] **Step 3: Docs**: the two new UserForms, `CBGenerate` and `TMViewForm`, in `install.md`; the whole route in the smoke test, from Add to this case to Mark as sent, with a made-up template; that nothing is sent.
 - [ ] **Step 4: Full run**: `contactbook/scripts/check_vba.sh`, `templatemerge/scripts/check_vba.sh`, `pytest`. Package.
 - [ ] **Step 5: Commit** `contact book: Generate emails window`.
 
