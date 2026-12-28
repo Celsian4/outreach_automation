@@ -1,4 +1,7 @@
 <!-- Copy of the design Carter approved on 2026-12-25 (https://claude.ai/artifact/Md7QN4uZqLVGAEzt15GKum), taken that day. -->
+
+> **Since 2026-12-28** the macros run in Outlook, not in an Excel workbook: see [the move](2026-12-28-outlook-move.md). Code in Outlook is trusted by Outlook, so the question of Excel driving Outlook and the fallback to the TemplateMerge window no longer arise.
+
 # Amicus system: attorney sheets and generated emails
 
 ## Summary

@@ -14,8 +14,8 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 
 | Do this | You should see |
 | --- | --- |
-| **Choose case**, type `Doe v. Sample`, **Yes** to add it, brief due `2026-06-01` | `C1001 Doe v. Sample` on Home |
-| **Import a sheet**, pick `Past sheet.xlsx` | Review: Category, New, With row 3, Category, New. Past cases on row 3 lists both cases |
+| **Choose case**, type `Doe v. Sample`, **Yes** to add it, brief due `2026-06-01` | `C1001 Doe v. Sample` beside Case in the window |
+| **Import a sheet**, **Yes**, pick `Past sheet.xlsx` | Excel comes to the front with the Review sheet and the next step in the bar at its bottom. Review: Category, New, With row 3, Category, New. Past cases on row 3 lists both cases |
 | **Apply import**, then **Cases, tags, settings** | Cases also has Smith v. Example (Supreme Court, 2019) and Roe v. Sample (9th Cir., 2020). The import said `Added 2 amici and 4 people; matched 0; 2 newly listed ...` and a dated backup beside the book |
 | **Import a sheet** again, then **Apply import** | `Added 0 amici and 0 people; matched 2; 0 newly listed ..., 2 already there` |
 | **Find or edit**, search `poe` | A10001 Example Rights League with three people |
@@ -24,5 +24,14 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | **List rules**: `Include tag`, `Advocacy organization; Academic`; **Build list** | 2 amici, Ann and Dee ticked |
 | **Export** to a folder | Two new files. TemplateMerge's **Check** reads the merge one once its Template is set |
 | Open `Past sheet.xlsx` | Unchanged |
+
+Then what only the real programs can show:
+
+| Do this | You should see |
+| --- | --- |
+| **Import a sheet**, start typing in a cell on Review, and without pressing Enter click **Apply import** | `Excel is busy. Press Enter in the cell you're typing in, then try again.` (Outlook may first show its own message about waiting for another program) |
+| Press Enter, close `Trial sheets.xlsx` without saving, click **Apply import** | The sheets open again and nothing is saved. A second click applies |
+| **Find duplicates** or **Book check**, leave Excel open, close and restart Outlook, open the Contact Book, **Show sheets** | The same workbook comes to the front, not a second copy |
+| Leave the window open and work in Outlook: open an email, switch folders | Outlook works normally |
 
 If anything differs, send a screenshot of the sheet or message.

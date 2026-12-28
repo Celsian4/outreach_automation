@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the contact book's VBA tests in headless LibreOffice, one process per test module and as
+# Runs the contact book's VBA tests, and its window's, in headless LibreOffice, one process per test module and as
 # many at a time as there are processors, then has templatemerge read the merge workbook they
 # wrote. All of templatemerge's modules are loaded too, as in Outlook, so a name both tools use
 # shows up here. LibreOffice shows no compile errors:
@@ -10,6 +10,11 @@ cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/vba" "$work/files" "$work/out"
+# Outlook compiles these modules, and LibreOffice can't tell what only Excel has.
+if grep -nE '\b(ThisWorkbook|ActiveWorkbook|ActiveSheet)\b|\bApplication\.(Work|Range|Cells|File|Get|Cursor|Status|Screen|Display)|(^|[ (=])(Workbooks|Worksheets|Range|Cells)[.(]' \
+    vba/*.bas vba/*.cls vba/*.txt vba/tests/*.bas vba/tests/*.cls; then
+  echo "Those lines need Excel's own macro project"; exit 1
+fi
 export CB_TEST_DIR="$work/files" work
 merge=../templatemerge/vba
 cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls $merge/*.bas $merge/*.cls "$work/vba"
@@ -22,8 +27,15 @@ run_one() {
 }
 export -f run_one
 seq "$count" | xargs -P "$(nproc)" -I{} bash -c 'run_one {}'
+# The window's own code, on templatemerge's stand-in controls, with every module of both tools.
+cp -r "$work/vba" "$work/window"
+cp $merge/tests/*.bas $merge/tests/*.cls $merge/lo-stubs/*.bas $merge/lo-stubs/*.cls "$work/window"
+cp vba/lo-stubs/*.bas "$work/window"
+python3 ../templatemerge/scripts/vba_forms_for_lo.py "$work/window" vba/CBHome.txt
+timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_HomeTests.RunHome \
+  >"$work/out/window" 2>/dev/null || true
 passed=0 bad=0
-for n in $(seq "$count"); do
+for n in $(seq "$count") window; do
   first="$(head -1 "$work/out/$n")"
   if [[ "$first" =~ ^Passed\ ([1-9][0-9]*)\;\ failed\ 0$ ]]; then
     passed=$((passed + BASH_REMATCH[1]))

@@ -1,4 +1,7 @@
 <!-- Copy of the design Carter approved on 2026-12-23 (https://claude.ai/artifact/6iGtXKwRPLu1SH6dadvfLq), taken that day. The import section includes the sheet layout Carter described. -->
+
+> **Since 2026-12-28** the macros run in Outlook, not in an Excel workbook: see [the move](2026-12-28-outlook-move.md). Where it says Contact Book.xlsm, read the Contact Book window in Outlook and the plain sheets workbook beside the database.
+
 # Amicus contact book: draft design
 
 Dec 17, 2026 · @Carter

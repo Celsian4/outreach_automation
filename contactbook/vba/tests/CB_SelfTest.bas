@@ -1,25 +1,30 @@
 Attribute VB_Name = "CB_SelfTest"
-' Run ContactBookSelfTest on the work PC: every test in Excel itself, then the same work done on
-' a scratch Access file and in memory, which must end up the same. Touches only its own new
-' folder in Temp.
+' The Self-test button, or the ContactBookSelfTest macro: every test with the real Excel, then the
+' same work done on a scratch Access file and in memory, which must end up the same. Touches only
+' its own new folder in Temp. The results also open in Notepad, to copy and send back.
 Option Explicit
 
 Public Sub ContactBookSelfTest()
-    Dim folder As String, report As String, ws As Object, parts As Variant, i As Long
+    MsgBox Left$(SelfTest(), 900), vbInformation, "Contact book self-test"
+End Sub
+
+Public Function SelfTest() As String
+    Dim folder As String, report As String, path As String
     folder = Environ$("TEMP") & "\ContactBookSelfTest-" & Format$(Now, "yyyymmdd-hhnnss")
     MkDir folder
     CB_TestExcel.TestFolder = folder
-    report = "Excel " & Application.Version & vbLf & "Tests: " & CB_Tests.RunAll() & vbLf & "Access file: " & DatabaseReport(folder & "\Scratch.accdb")
+    report = CB_Main.WindowTitle() & vbLf & Application.Name & " " & Application.Version & vbLf & _
+             "Tests: " & CB_Tests.RunAll() & vbLf & "Access file: " & DatabaseReport(folder & "\Scratch.accdb")
     CB_TestExcel.TestFolder = ""
-    parts = Split(report, vbLf)
-    Set ws = Workbooks.Add.Worksheets(1)
-    ws.Columns(1).NumberFormat = "@"
-    ws.Columns(1).ColumnWidth = 120
-    For i = 0 To UBound(parts)
-        ws.Cells(i + 1, 1).Value = parts(i)
-    Next i
-    MsgBox "Done. The results are in the new workbook. Copy column A and send it back.", vbInformation, "Contact book self-test"
-End Sub
+    path = folder & "\Results.txt"
+    If CB_PcCheck.WriteReport(path, report) Then
+        On Error Resume Next
+        Shell "notepad.exe """ & path & """", vbNormalFocus
+        On Error GoTo 0
+        report = report & vbLf & vbLf & "The results are open in Notepad, and in " & path
+    End If
+    SelfTest = report
+End Function
 
 Private Function DatabaseReport(ByVal path As String) As String
     Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double, dateBefore As String

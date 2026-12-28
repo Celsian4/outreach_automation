@@ -44,6 +44,7 @@ Public Sub Run()
         Set CB_Excel.FakeExcel = Application
     End If
     On Error GoTo Failed
+    CB_Main.Leave                         ' the self-test can run while a real book is open
     folder = CB_TestScreens.Begin()
     Set mAnswers = New CBFakeAnswers
     Set CB_Ask.Fake = mAnswers

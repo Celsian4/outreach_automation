@@ -1,63 +1,69 @@
-# Installing the contact book on the work PC
+# Installing the Contact Book in Outlook
 
-The contact book is an Excel workbook with macros (`Contact Book.xlsm`: the screens) and one
-Access database file (`Contact Book.accdb`: the data). Microsoft Access isn't needed. Everything
-stays on the PC, and it never sends email. Allow about 15 minutes.
+The Contact Book runs in classic Outlook, beside TemplateMerge. It has a window with the buttons, one
+Access database file for the data (`Contact Book.accdb`), and one plain Excel workbook without macros
+for the sheets you review (`Contact Book sheets.xlsx`, made beside the database). Microsoft Access
+isn't needed, no Excel macro runs, everything stays on the PC, and it never sends email. Allow about
+15 minutes.
 
-Run the [PC check](pc-check.md) first if you haven't.
+**Install or update TemplateMerge first**, to version 2026-12-28 or later (the title bar of its window
+shows the version): [its guide](../../templatemerge/docs/vba-install.md). The Contact Book uses some
+of its modules. If you do both in one sitting, sign once, at the end.
 
 ## 1. Get the files
 
 Save `ContactBook.zip` to the PC, right-click it, choose **Properties**, tick **Unblock** if it's
-there, and unzip it. You get `CBForm.txt` and a `modules` folder.
+there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
 
-(From GitHub instead: **Code > Download ZIP** on the branch, then use `contactbook\vba`,
-`contactbook\vba\tests`, and `TMMap.cls`, `TMSb.cls` and `TM_Util.bas` from `templatemerge\vba`.)
+(From GitHub instead: **Code > Download ZIP** on the branch, then use `contactbook\vba` and
+`contactbook\vba\tests`. Leave out `contactbook\vba\lo-stubs`.)
 
-## 2. Make the workbook
+## 2. Put the code into Outlook
 
-1. In Excel open a blank workbook. **File > Save As**, type **Excel Macro-Enabled Workbook
-   (.xlsm)**, name `Contact Book.xlsm`.
-2. Press **Alt+F11**. In the **Project** pane on the left, click `VBAProject (Contact Book.xlsm)`.
-3. **The window.** Choose **Insert > UserForm**. Press **F4** and change **(Name)** from
-   `UserForm1` to `CBForm`. Press **F7**, select everything in the code pane, delete it, and
-   paste the whole of `CBForm.txt` (open it in Notepad, **Ctrl+A**, **Ctrl+C**).
-4. **The modules.** Drag every file in the `modules` folder onto `VBAProject (Contact Book.xlsm)`
-   in the Project pane. If dragging doesn't work, use **File > Import File...** once per file.
-   The Project pane should then list 1 form (`CBForm`), 10 class modules and 35 modules.
-5. Choose **Debug > Compile VBAProject**. No message means no errors. *User-defined type not
-   defined* means a piece is missing or misnamed; the word after `As` on the highlighted line says
-   which:
+1. In Outlook press **Alt+F11** and click `Project1 (VbaProject.OTM)` in the Project pane. If
+   `CB_PcCheck` is still there from the PC check, right-click it, choose **Remove CB_PcCheck...** and
+   answer **No** to exporting.
+2. **The two windows.** Choose **Insert > UserForm**. Press **F4** and change **(Name)** from
+   `UserForm1` to `CBHome`. Press **F7**, select everything in the code pane, delete it, and paste
+   the whole of `CBHome.txt` (open it in Notepad, **Ctrl+A**, **Ctrl+C**). Do the same again for a
+   second form named `CBForm`, with `CBForm.txt`. Leave both empty in the designer.
+3. **The modules.** Drag every file in the `modules` folder onto `Project1` in the Project pane. If
+   dragging doesn't work, use **File > Import File...** once per file. There should then be
+   10 class modules and 36 modules whose names start with `CB`.
+4. Choose **Debug > Compile Project1**. No message means no errors. *User-defined type not defined*
+   means a piece is missing or misnamed; the word after `As` on the highlighted line says which:
 
    | Word | Fix |
    | --- | --- |
-   | `CBForm` | Click the form, press **F4**, and set **(Name)** to exactly `CBForm` |
-   | `TMMap`, `TMSb` | Drag in `TMMap.cls`, `TMSb.cls` and `TM_Util.bas`. The copies in Outlook don't count: Excel needs its own |
+   | `CBHome` or `CBForm` | Click that form, press **F4**, and set **(Name)** to exactly that |
+   | `TMMap` or `TMSb` | TemplateMerge's modules aren't in this project. Install it first |
    | Another `CB...` name | Drag in the file with that name |
-   | `MSForms....` | `CBForm.txt` was pasted into a module. Paste it into a form made with **Insert > UserForm** |
+   | `MSForms....` | A window's code was pasted into a module. Paste it into a form made with **Insert > UserForm** |
 
-   For any other message, send a screenshot of the highlighted line.
-6. Press **Ctrl+S**. If Excel won't run the macros when you open the file again, sign it as you
-   did for TemplateMerge: **Tools > Digital Signature... > Choose...**, then **Ctrl+S**.
+   *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
+   twice: remove the copy. For any other message, send a screenshot of the highlighted line.
+5. Press **Ctrl+S**, then sign the project as you did for TemplateMerge: **Tools > Digital
+   Signature... > Choose...**, pick the certificate, **OK**, **Ctrl+S**. Restart Outlook.
+6. Add the button: **File > Options > Quick Access Toolbar**, choose **Macros**, add
+   `Project1.ContactBook`, and name it `Contact Book`.
 
 ## 3. Check it
 
-1. Press **Alt+F8**, choose **ContactBookSelfTest**, **Run**. It takes a few minutes and works
-   only in a new folder in Temp.
-2. A new workbook opens. You want `failed 0` on the Tests line, and
-   `Access file: same as expected`. Copy column A and send it back if either differs.
-3. With Outlook open, press **Alt+F8**, choose **ContactBookOutlookCheck**, **Run**. It takes about a
-   minute, writes one scratch email to your Temp folder and deletes it, and sends nothing. If
-   Outlook asks whether to allow access, choose **Allow**. Copy column A and send it back: it
-   decides whether the Contact Book can generate emails itself in the next version.
+Click **Contact Book**, then **Self-test**. It takes a few minutes, works only in a new folder in Temp,
+and starts Excel out of sight. Outlook doesn't respond while it runs. The results open in Notepad: you
+want `failed 0` on the Tests line and `Access file: same as expected`. Copy all of it and send it back.
 
 ## 4. Start using it
 
-1. Press **Alt+F8**, choose **ContactBookSetup**, **Run**. This makes the **Home** sheet with the
-   buttons.
-2. Press **New or open book**, **No** for a new one, and choose where to keep it. Use a folder on
-   the PC or your work OneDrive, not a shared one: one person at a time should use it.
-3. Work through [the first run](smoke-test.md) with the made-up sheet before importing a real one.
+1. Click **New or open book**, **No** for a new one, and choose where to keep it. Use a folder on the
+   PC or your work OneDrive, not a shared one: one person at a time should use it.
+2. Work through [the first run](smoke-test.md) with the made-up sheet before importing a real one.
+
+The window stays open while you work in Outlook and Excel. When a button makes a sheet, Excel comes to
+the front with the next step in the bar at the bottom of its window. Edit the sheet, then go back to
+the Contact Book window and press the next button. You don't have to save the sheet, but press
+**Enter** first if you're typing in a cell. If you closed the sheets in between, the button opens
+them again and does nothing else, so you can check them before you press it a second time.
 
 ## The buttons
 
@@ -68,6 +74,7 @@ there, and unzip it. You get `CBForm.txt` and a `modules` folder.
 | Find or edit | Search by name, other name, tag, person, email or ID; edit one amicus and its people |
 | Import a sheet | Reads a past sheet (never changes it) and writes the **Review** and **Categories** sheets |
 | Apply import | Backs up the book, then saves what the Review sheet says |
+| Show sheets | Brings the sheets forward in Excel |
 | Find duplicates | Lists pairs that look alike. Type the ID to keep, or *Not the same* |
 | Apply merges | Backs up the book, then merges those pairs |
 | List rules | The case's rules for who to approach |
@@ -109,6 +116,7 @@ Delete old copies whenever you like.
 
 ## Updating to a new version
 
-The data is untouched by an update. In the editor, right-click each `CB...` and `TM...` module and choose
-**Remove**, answering **No** to exporting; paste the new `CBForm.txt` over the old code; drag in
-the new `modules`; compile and save.
+The data is untouched by an update. In the editor, right-click each module and class whose name starts
+with `CB` and choose **Remove**, answering **No** to exporting. Keep the two forms, and paste the new
+`CBHome.txt` and `CBForm.txt` over their code. Drag in the new `modules`, compile, save and sign. The
+window's title bar shows the version.

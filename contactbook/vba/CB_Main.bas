@@ -4,6 +4,7 @@ Attribute VB_Name = "CB_Main"
 Option Explicit
 
 Private Const APP As String = "ContactBook"
+Private Const APP_VERSION As String = "2026-12-28"       ' change it with every new install file
 Private Const CANCELLED As String = "Cancelled."
 Private Const EDITED As String = "Edit the sheets in Excel, then press Save those sheets."
 
@@ -18,6 +19,14 @@ Private mBusy As Boolean
 Private Sub Fail(ByVal text As String)
     Err.Raise CB_Schema.CB_ERROR, "CB_Main", text
 End Sub
+
+Public Function WindowTitle() As String
+    WindowTitle = "Contact Book (version " & APP_VERSION & ")"
+End Function
+
+Public Function IsBusy() As Boolean
+    IsBusy = mBusy
+End Function
 
 ' Runs the button with this caption and returns what to say.
 Public Function Press(ByVal button As String) As String

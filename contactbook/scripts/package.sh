@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Puts everything the work PC needs into one zip, with Windows line ends: scripts/package.sh OUT.zip
+# Puts the contact book's files for the work PC into one zip, with Windows line ends:
+# scripts/package.sh OUT.zip. TemplateMerge's modules, which it uses, are installed from its own zip.
 set -euo pipefail
 out="$(realpath -m "$1")"
 cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/ContactBook/modules"
-cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls ../templatemerge/vba/{TMMap.cls,TMSb.cls,TM_Util.bas} "$work/ContactBook/modules"
-cp vba/CBForm.txt docs/install.md docs/smoke-test.md "$work/ContactBook"
+cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls "$work/ContactBook/modules"
+cp vba/CBHome.txt vba/CBForm.txt docs/install.md docs/smoke-test.md "$work/ContactBook"
 find "$work" -type f \( -name '*.bas' -o -name '*.cls' -o -name '*.txt' \) -exec sed -i 's/\r*$/\r/' {} +
 python3 - "$work" "$out" <<'P'
 import sys, zipfile

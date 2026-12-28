@@ -1,0 +1,129 @@
+Attribute VB_Name = "CB_HomeTests"
+' Tests of the Contact Book window's own code (vba/CBHome.txt), for LibreOffice only, on
+' templatemerge's stand-in controls. How it looks and behaves for real is in docs/smoke-test.md.
+' Never import this file into Outlook.
+Option Explicit
+
+Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnApplyImport|btnShowSheets|btnDuplicates|btnMerges|btnCheck|btnRules|btnList|btnExport|btnTables|btnSaveTables"
+
+Private mHome As CBHome
+Private mAnswers As CBFakeAnswers
+Private mStore As CBFakeStore
+Private mSeen As String
+
+Public Function RunHome() As String
+    CB_T.Reset
+    CB_Schema.FixedToday = "2026-12-23"
+    On Error GoTo Failed
+    Set mAnswers = New CBFakeAnswers
+    Set mStore = New CBFakeStore
+    CB_Schema.SeedDefaults mStore
+    Set CB_Ask.Fake = mAnswers
+    Set CB_Main.FakeState = New TMMap
+    Set CB_Main.FakeStore = mStore
+    Set CB_Excel.FakeExcel = Application
+    CB_TestScreens.Begin
+    Set mHome = New CBHome
+    Layout
+    Presses
+    RunHome = CB_T.Summary()
+    Exit Function
+Failed:
+    CB_T.Stopped Err.Description
+    RunHome = CB_T.Summary()
+End Function
+
+Private Function Said() As String
+    Said = mHome.Ctl("txtResult").Text
+End Function
+
+Private Sub Click(ByVal button As String, ByVal answers As String)
+    mAnswers.Give answers
+    CallByName mHome, button & "_Click", VbMethod
+End Sub
+
+Private Sub Layout()
+    Dim c As Object, d As Object, i As Long, j As Long, items As Collection
+    CB_T.Start "Layout"
+    CB_T.Has mHome.Host.Caption, "Contact Book (version "
+    Set items = mHome.Host.Controls.Items
+    For i = 1 To items.Count
+        Set c = items.Item(i)
+        CB_T.Truth c.Left >= 0 And c.Left + c.Width <= mHome.Host.InsideWidth() And c.Top >= 0 And c.Top + c.Height <= mHome.Host.InsideHeight(), c.Name & " fits in the window"
+        For j = i + 1 To items.Count
+            Set d = items.Item(j)
+            If c.Left < d.Left + d.Width And d.Left < c.Left + c.Width And c.Top < d.Top + d.Height And d.Top < c.Top + c.Height Then CB_T.Truth False, c.Name & " covers " & d.Name
+        Next j
+    Next i
+    CB_T.Truth mHome.Ctl("txtResult").Locked And mHome.Ctl("txtResult").MultiLine, "the answers can be read and copied, not changed"
+End Sub
+
+Private Sub Presses()
+    Dim names As Variant, i As Long, cancelIt As Integer
+    CB_T.Start "NothingOpen"
+    CB_T.Eq mHome.Ctl("lblBook").Caption, "none yet: press New or open book"
+    CB_T.Eq mHome.Ctl("lblCase").Caption & "|" & mHome.Ctl("lblImport").Caption & "|" & mHome.Ctl("lblList").Caption, "none|none|none"
+
+    CB_T.Start "EveryButton"
+    names = Split(BUTTONS, "|")
+    For i = 0 To UBound(names)
+        CB_Start.Answer = "Press New or open book first."
+        Click names(i), ""
+        If names(i) = "btnOpenBook" Then
+            CB_T.Eq Said(), "Cancelled."
+        Else
+            CB_T.EqNote Said(), "Press New or open book first.", names(i)
+        End If
+        CB_T.Truth mHome.Ctl(names(i)).Enabled, names(i) & " is on again"
+    Next i
+
+    CB_T.Start "ShowsWhatIsOpen"
+    Click "btnOpenBook", "yes|/books/Main.accdb"
+    CB_T.Eq Said(), "The contact book is open: /books/Main.accdb"
+    CB_T.Eq mHome.Ctl("lblStatus").Caption, "New or open book:"
+    CB_T.Eq mHome.Ctl("lblBook").Caption, "/books/Main.accdb"
+    Click "btnChooseCase", "Doe v. Sample|yes|"
+    CB_T.Eq mHome.Ctl("lblCase").Caption, "C1001 Doe v. Sample"
+    Click "btnRules", ""
+    CB_T.Eq mHome.Ctl("lblList").Caption, "C1001 Doe v. Sample"
+
+    CB_T.Start "LinesAndProblems"
+    Click "btnApplyImport", ""
+    CB_T.Eq mHome.Ctl("lblStatus").Caption, "Apply import couldn't be done:"
+    CB_T.Eq Said(), "There is no import to apply. Press Import a sheet first."
+    CB_TestScreens.TypeIn "List rules", 2, 1, "Include tag"
+    CB_TestScreens.TypeIn "List rules", 2, 2, "Academic"
+    Click "btnList", ""
+    CB_T.Has Said(), "0 amici on the list." & vbCrLf & vbCrLf & "In Excel"
+
+    CB_T.Start "BusyWhileItWorks"
+    mSeen = ""
+    CB_Start.Answer = ""
+    Click "btnFind", ""
+    CB_T.Eq mSeen, "Export off, still open, still open"
+    CB_T.Eq Said(), ""
+
+    CB_T.Start "SelfTestStops"
+    Click "btnSelfTest", ""
+    CB_T.Has Said(), "Excel is missing"
+    CB_T.Truth mHome.Ctl("btnSelfTest").Enabled, "on again"
+
+    CB_T.Start "Closing"
+    cancelIt = 0
+    mHome.UserForm_QueryClose cancelIt, 0
+    CB_T.Eq cancelIt, 0
+    CB_T.Eq mStore.Path(), ""
+    CB_T.Truth CB_Screens.SheetsFile Is Nothing, "lets go of Excel"
+    mHome.btnClose_Click
+    CB_T.Truth mHome.Host.Unloaded, "Close closes it"
+End Sub
+
+' Called by the stand-in for the search window while Find or edit runs.
+Public Sub TryWhileBusy()
+    Dim cancelIt As Integer
+    mSeen = "Export " & IIf(mHome.Ctl("btnExport").Enabled, "on", "off")
+    mHome.UserForm_QueryClose cancelIt, 0
+    mSeen = mSeen & IIf(cancelIt <> 0, ", still open", ", closed")
+    mHome.btnClose_Click
+    mSeen = mSeen & IIf(mHome.Host.Unloaded, ", closed", ", still open")
+End Sub

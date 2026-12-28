@@ -28,11 +28,12 @@ Public Function IsOpen() As Boolean
 End Function
 
 Public Function OpenFile(ByVal path As String) As Boolean
-    Dim saved As TMMap, i As Long, ws As Object
+    Dim saved As TMMap, i As Long, ws As Object, xl As Object
     If path = mPath Then OpenFile = IsOpen()
     If OpenFile Then Exit Function
     mPath = path
-    Set mBook = Application.Workbooks.Add
+    Set xl = Application                 ' LibreOffice's; Outlook's has no Workbooks, so it wouldn't compile there
+    Set mBook = xl.Workbooks.Add
     mBook.Worksheets(1).Name = "Contact Book"
     If Not mDisk.Exists(path) Then
         SaveFile
