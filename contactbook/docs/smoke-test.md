@@ -31,7 +31,7 @@ Then what only the real programs can show:
 | --- | --- |
 | **Import a sheet**, start typing in a cell on Review, and without pressing Enter click **Apply import** | `Excel is busy. Press Enter in the cell you're typing in, then try again.` (Outlook may first show its own message about waiting for another program) |
 | Press Enter, close `Trial sheets.xlsx` without saving, click **Apply import** | The sheets open again and nothing is saved. A second click applies |
-| **Find duplicates** or **Book check**, leave Excel open, close and restart Outlook, open the Contact Book, **Show sheets** | The same workbook comes to the front, not a second copy |
+| **Book check**, type something in an empty cell of that sheet and don't save, leave Excel open, close and restart Outlook, open the Contact Book, **Show sheets** | The same workbook comes to the front with what you typed, not a second copy |
 | Leave the window open and work in Outlook: open an email, switch folders | Outlook works normally |
 
 If anything differs, send a screenshot of the sheet or message.

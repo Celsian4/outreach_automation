@@ -19,6 +19,17 @@ Public Sub CloseHidden(ByRef xl As Object)
     Set xl = Nothing
 End Sub
 
+' What to tell the person about an error: Excel refuses every call while a cell is being typed in,
+' with one of these numbers and a message that says nothing.
+Public Function Explain(ByVal number As Long, ByVal description As String) As String
+    Explain = description
+    If IsBusy(number) Then Explain = "Excel is busy. Press Enter in the cell you're typing in, then try again."
+End Function
+
+Public Function IsBusy(ByVal number As Long) As Boolean
+    IsBusy = (number = &H800AC472 Or number = &H80010001 Or number = &H8001010A)
+End Function
+
 ' The names of the workbook's visible sheets.
 Public Function SheetNames(ByVal xl As Object, ByVal path As String) As Collection
     Dim wb As Object, ws As Object, out As Collection

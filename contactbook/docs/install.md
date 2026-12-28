@@ -6,9 +6,11 @@ for the sheets you review (`Contact Book sheets.xlsx`, made beside the database)
 isn't needed, no Excel macro runs, everything stays on the PC, and it never sends email. Allow about
 15 minutes.
 
-**Install or update TemplateMerge first**, to version 2026-12-28 or later (the title bar of its window
-shows the version): [its guide](../../templatemerge/docs/vba-install.md). The Contact Book uses some
-of its modules. If you do both in one sitting, sign once, at the end.
+**TemplateMerge has to be there first, in version 2026-12-28 or later**, because the Contact Book uses
+some of its modules. The title bar of the TemplateMerge window shows the version. If yours is older,
+[download this one](https://github.com/Celsian4/outreach_automation/archive/refs/heads/feature/email-viewer.zip)
+and follow [its update steps](https://github.com/Celsian4/outreach_automation/blob/feature/email-viewer/templatemerge/docs/vba-install.md#updating-to-a-new-version).
+If you do both in one sitting, sign once, at the end.
 
 ## 1. Get the files
 
@@ -40,7 +42,8 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
    | Another `CB...` name | Drag in the file with that name |
    | `MSForms....` | A window's code was pasted into a module. Paste it into a form made with **Insert > UserForm** |
 
-   *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
+   *Method or data member not found* on a line with `TM_Excel.` or `TM_Win.` means TemplateMerge is
+   older than 2026-12-28. *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
    twice: remove the copy. For any other message, send a screenshot of the highlighted line.
 5. Press **Ctrl+S**, then sign the project as you did for TemplateMerge: **Tools > Digital
    Signature... > Choose...**, pick the certificate, **OK**, **Ctrl+S**. Restart Outlook.
@@ -56,7 +59,10 @@ want `failed 0` on the Tests line and `Access file: same as expected`. Copy all 
 ## 4. Start using it
 
 1. Click **New or open book**, **No** for a new one, and choose where to keep it. Use a folder on the
-   PC or your work OneDrive, not a shared one: one person at a time should use it.
+   PC that isn't shared or synced, such as `C:\Users\you\Contact Book`: one person at a time should
+   use it, and syncing a database while it is open can damage it. On many work PCs Desktop and
+   Documents are synced by OneDrive (a cloud or tick mark beside the files). For a backup, copy the
+   `.accdb` to OneDrive while the Contact Book window is closed.
 2. Work through [the first run](smoke-test.md) with the made-up sheet before importing a real one.
 
 The window stays open while you work in Outlook and Excel. When a button makes a sheet, Excel comes to

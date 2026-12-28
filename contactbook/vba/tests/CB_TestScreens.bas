@@ -52,6 +52,12 @@ Failed:
     ReadError = Err.Description
 End Function
 
+Private Function SamePlace(ByVal fullName As String, ByVal path As String) As Boolean
+    Dim f As CBSheetsFile
+    Set f = New CBSheetsFile
+    SamePlace = f.SamePlace(fullName, path)
+End Function
+
 Private Function Small(ByVal word As String) As CBGrid
     Dim g As CBGrid
     Set g = New CBGrid
@@ -86,6 +92,12 @@ Public Sub Run()
         CB_T.Has ReadError("Review", mark), "Excel is busy"
         fake.Busy = False
     End If
+
+    CB_T.Start "SameWorkbook"
+    CB_T.Truth SamePlace("C:\Work\Contact Book sheets.xlsx", "c:\work\contact book sheets.xlsx"), "same path"
+    CB_T.Truth Not SamePlace("D:\Work\Contact Book sheets.xlsx", "C:\Work\Contact Book sheets.xlsx"), "another drive"
+    CB_T.Truth SamePlace("https://firm-my.sharepoint.com/personal/x/Documents/Work/Contact Book sheets.xlsx", "C:\Users\x\OneDrive - Firm\Work\Contact Book sheets.xlsx"), "on OneDrive"
+    CB_T.Truth Not SamePlace("https://firm-my.sharepoint.com/personal/x/Documents/Old/Contact Book sheets.xlsx", "C:\Users\x\OneDrive - Firm\Work\Contact Book sheets.xlsx"), "another OneDrive folder"
 
     CB_T.Start "EditsCountWithoutSaving"
     TypeIn "Review", 2, 1, "Skip"

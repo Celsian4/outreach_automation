@@ -13,6 +13,7 @@ Option Explicit
 
 Public Fronted As String         ' the last sheet brought forward, and what was said with it
 Public Busy As Boolean
+Public Allow As Long             ' how many more times the sheets answer before Excel refuses; -1 = always
 
 Private mDisk As TMMap           ' path -> TMMap of sheet name -> CBGrid
 Private mBook As Object
@@ -20,6 +21,7 @@ Private mPath As String
 
 Private Sub Class_Initialize()
     Set mDisk = New TMMap
+    Allow = -1
 End Sub
 
 Public Function IsOpen() As Boolean
@@ -50,6 +52,8 @@ Public Function OpenFile(ByVal path As String) As Boolean
 End Function
 
 Public Function Sheets() As Object
+    If Allow = 0 Then Err.Raise &H800AC472, "Excel", "Automation error"
+    If Allow > 0 Then Allow = Allow - 1
     Set Sheets = mBook.Worksheets
 End Function
 

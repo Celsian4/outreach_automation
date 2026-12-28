@@ -10,7 +10,9 @@ End Sub
 
 Public Function SelfTest() As String
     Dim folder As String, report As String, path As String
-    folder = Environ$("TEMP") & "\ContactBookSelfTest-" & Format$(Now, "yyyymmdd-hhnnss")
+    folder = Environ$("LOCALAPPDATA") & "\Temp"           ' TEMP can be a short name (LONGNA~1), which Excel doesn't use
+    If Not TM_Util.FolderExists(folder) Then folder = Environ$("TEMP")
+    folder = folder & "\ContactBookSelfTest-" & Format$(Now, "yyyymmdd-hhnnss")
     MkDir folder
     CB_TestExcel.TestFolder = folder
     report = CB_Main.WindowTitle() & vbLf & Application.Name & " " & Application.Version & vbLf & _

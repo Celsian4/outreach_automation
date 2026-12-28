@@ -15,6 +15,7 @@ Public Function RunSome(ByVal only As String) As String
     CB_Schema.FixedToday = "2026-12-23"
     For i = 1 To MODULE_COUNT
         If only = "" Or only = CStr(i) Then RunModule i
+        TM_Util.FakeFsOff                   ' in case a test stopped before turning it off
     Next i
     CB_Schema.FixedToday = ""
     RunSome = CB_T.Summary()

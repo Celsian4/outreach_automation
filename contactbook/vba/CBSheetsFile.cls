@@ -23,23 +23,50 @@ Private Sub Fail(ByVal text As String)
     Err.Raise CB_Schema.CB_ERROR, "CBSheetsFile", text
 End Sub
 
-' Excel refuses every call while a cell is being typed in.
-Private Function IsBusy(ByVal errorNumber As Long) As Boolean
-    IsBusy = (errorNumber = &H800AC472 Or errorNumber = &H80010001 Or errorNumber = &H8001010A)
+' Excel still has the workbook. Looked up afresh each time: the person may have closed it and
+' opened it again. (By number, because after a failed For Each VBA goes on into the loop.)
+Public Function IsOpen() As Boolean
+    Dim number As Long
+    If mExcel Is Nothing Or Len(mPath) = 0 Then Exit Function
+    IsOpen = FindIn(mExcel, number)
+    If Not IsOpen And CB_Excel.IsBusy(number) Then Fail CB_Excel.Explain(number, "")
 End Function
 
-' Excel still has the workbook. Looked up by name: on OneDrive its full name is a web address.
-Public Function IsOpen() As Boolean
-    Dim wb As Object, number As Long
-    If mExcel Is Nothing Or Len(mPath) = 0 Then Exit Function
+' Points mBook at the workbook if this Excel has it. number is the last error it gave.
+Private Function FindIn(ByVal xl As Object, ByRef number As Long) As Boolean
+    Dim books As Object, wb As Object, i As Long, n As Long, found As String
     On Error Resume Next
-    For Each wb In mExcel.Workbooks
-        If LCase$(wb.Name) = LCase$(TM_Util.PathName(mPath)) Then IsOpen = True
-    Next wb
+    Set books = xl.Workbooks
+    n = books.Count
     number = Err.Number
-    On Error GoTo 0
-    If IsBusy(number) Then Fail "Excel is busy. Press Enter in the cell you're typing in, then try again."
-    If number <> 0 Then IsOpen = False
+    For i = 1 To n
+        Err.Clear
+        found = ""
+        Set wb = books.Item(i)
+        found = wb.FullName
+        If Err.Number <> 0 Then number = Err.Number
+        If SamePlace(found, mPath) Then
+            Set mBook = wb
+            FindIn = True
+        End If
+    Next i
+End Function
+
+' The same file. In a OneDrive folder Excel gives a web address, so there the last folder and the
+' file name must agree.
+Public Function SamePlace(ByVal fullName As String, ByVal path As String) As Boolean
+    Dim a As String, b As String, parts As Variant, n As Long
+    a = LCase$(fullName)
+    b = LCase$(path)
+    If Left$(a, 4) = "http" Then
+        parts = Split(b, "\")
+        n = UBound(parts)
+        If n < 1 Then Exit Function
+        b = "/" & parts(n - 1) & "/" & parts(n)
+        SamePlace = (Right$(Replace(a, "%20", " "), Len(b)) = b)
+    Else
+        SamePlace = (Len(a) > 0 And a = b)
+    End If
 End Function
 
 ' Opens the workbook, making it the first time. True when Excel already had it open.
@@ -50,8 +77,10 @@ Public Function OpenFile(ByVal path As String) As Boolean
     mPath = path
     If Not TM_Util.FileExists(path) Then
         MakeNew
+    ElseIf InRunningExcel() Then
+        OpenFile = True
     ElseIf InUse(path) Then
-        FindInExcel
+        FindByFile
         OpenFile = True
     Else
         StartExcel
@@ -94,24 +123,48 @@ Failed:
     Fail "Couldn't make " & TM_Util.PathName(mPath) & ": " & failure
 End Sub
 
-' Another program has the file open, or Excel has had it open since before Outlook restarted.
+' The Excel that Windows names first has it, as after Outlook restarted. On OneDrive this is the
+' only way to tell: the file isn't locked there.
+Private Function InRunningExcel() As Boolean
+    Dim xl As Object, number As Long
+    On Error Resume Next
+    Set xl = GetObject(, "Excel.Application")
+    On Error GoTo 0
+    If xl Is Nothing Then Exit Function
+    InRunningExcel = FindIn(xl, number)
+    If InRunningExcel Then Set mExcel = xl
+End Function
+
+' Something has the file open for writing. (Programs that only read it, such as a virus scan or a
+' backup, don't count.)
 Private Function InUse(ByVal path As String) As Boolean
     Dim n As Integer
     On Error GoTo Failed
     n = FreeFile
-    Open path For Binary Access Read Write Lock Read Write As #n
+    Open path For Binary Access Read Write Shared As #n
     Close #n
     Exit Function
 Failed:
     InUse = (Err.Number = 70)            ' permission denied; anything else is for Excel to explain
 End Function
 
-Private Sub FindInExcel()
+' Another Excel has it. When none can be reached, GetObject opens the saved file itself, out of
+' sight; what is in that isn't what is on somebody's screen, so it is closed again.
+Private Sub FindByFile()
+    Dim wb As Object, xl As Object, unseen As Boolean
     On Error GoTo Failed
-    Set mBook = GetObject(mPath)
-    Set mExcel = mBook.Application
-    Exit Sub
+    Set wb = GetObject(mPath)
+    Set xl = wb.Application
+    unseen = (Not wb.Windows(1).Visible) And wb.Saved
+    If Not unseen Then
+        Set mBook = wb
+        Set mExcel = xl
+        Exit Sub
+    End If
+    wb.Close False
+    If xl.Workbooks.Count = 0 And Not xl.Visible Then xl.Quit
 Failed:
+    On Error GoTo 0
     Set mBook = Nothing
     Fail TM_Util.PathName(mPath) & " is open somewhere the macro can't reach. Close it, then try again."
 End Sub

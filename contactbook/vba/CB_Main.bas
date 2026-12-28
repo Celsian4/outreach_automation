@@ -42,7 +42,7 @@ Public Function Press(ByVal button As String) As String
     mBusy = False
     Exit Function
 Failed:
-    Press = Err.Description
+    Press = CB_Excel.Explain(Err.Number, Err.Description)
     Problem = True
     mBusy = False
     On Error Resume Next
@@ -86,7 +86,7 @@ End Function
 
 ' ---------------------------------------------------------------- what is remembered
 
-' Book, Case, ImportFile, ImportCase and ListCase, kept in Windows' settings for this user, so
+' Book, Case, ImportFile, ImportCase, ListCase and TablesSaved, kept in Windows' settings for this user, so
 ' an import under review outlasts a restart.
 Public Function State(ByVal name As String) As String
     If FakeState Is Nothing Then
@@ -170,6 +170,7 @@ Private Function OpenBook() As String
         Remember "ImportFile", ""
         Remember "ImportCase", ""
         Remember "ListCase", ""
+        Remember "TablesSaved", ""
     End If
     Remember "Book", path
     CB_Screens.UseBook path
@@ -226,6 +227,19 @@ Private Function SheetFor(ByVal name As String, ByVal caseId As Long) As CBGrid
     Set SheetFor = CB_Screens.ReadBack(name, MarkFor(caseId))
 End Function
 
+' Clears sheets whose contents are now in the book. Excel may refuse; what was saved stands.
+Private Function Cleared(ByVal names As String) As String
+    Dim list As Variant, i As Long
+    On Error GoTo Failed
+    list = Split(names, "|")
+    For i = 0 To UBound(list)
+        CB_Screens.Wipe list(i)
+    Next i
+    Exit Function
+Failed:
+    Cleared = vbLf & vbLf & "This is saved, but Excel couldn't clear the " & Replace(names, "|", " and ") & " sheet. You can ignore what is on it."
+End Function
+
 ' ---------------------------------------------------------------- import
 
 Private Function ImportSheet() As String
@@ -279,8 +293,7 @@ Private Function ApplyImport() As String
     ApplyImport = CB_Flow.ApplyImport(Book(), review, categories, caseId, State("ImportFile"))
     Remember "ImportFile", ""
     Remember "ImportCase", ""
-    CB_Screens.Wipe "Review"
-    CB_Screens.Wipe "Categories"
+    ApplyImport = ApplyImport & Cleared("Review|Categories")
 End Function
 
 ' ---------------------------------------------------------------- duplicates
@@ -298,7 +311,7 @@ End Function
 
 Private Function ApplyMerges() As String
     ApplyMerges = CB_Flow.ApplyDuplicates(Book(), SheetFor("Duplicates", 0))
-    CB_Screens.Wipe "Duplicates"
+    ApplyMerges = ApplyMerges & Cleared("Duplicates")
 End Function
 
 ' ---------------------------------------------------------------- lists
@@ -348,6 +361,7 @@ Private Sub PutTables()
         CB_Screens.Fill names(i), CB_Edit.TableGrid(Book(), names(i)), MarkFor(0)
     Next i
     CB_Screens.Show names(0), CB_Edit.TableGrid(Book(), names(0)), MarkFor(0), "edit these sheets, then press Save those sheets in Outlook."
+    Remember "TablesSaved", ""
 End Sub
 
 Private Function ShowTables() As String
@@ -357,13 +371,21 @@ End Function
 
 Private Function SaveTables() As String
     Dim names As Variant, i As Long, grids As TMMap
+    CB_Main.Book
+    If State("TablesSaved") = "yes" Then Fail "These sheets were saved already. Press Cases, tags, settings to get them as they are now, then edit."
     names = Split(CB_Edit.EDIT_TABLES, " ")
     Set grids = New TMMap
     For i = 0 To UBound(names)
         grids.Add names(i), SheetFor(names(i), 0)
     Next i
     SaveTables = CB_Edit.SaveTables(Book(), grids)
-    PutTables                           ' new rows now show their IDs
+    ' Until the sheets show the IDs of their new rows, saving them again would add those rows twice.
+    Remember "TablesSaved", "yes"
+    On Error GoTo Failed
+    PutTables
+    Exit Function
+Failed:
+    SaveTables = SaveTables & vbLf & "The changes are saved, but Excel couldn't refresh the sheets. Press Cases, tags, settings before you edit them again."
 End Function
 
 Private Function CheckBook() As String

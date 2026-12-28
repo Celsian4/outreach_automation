@@ -253,7 +253,7 @@ Private Sub btnProfile_Click()
     Unload Me
     Exit Sub
 Failed:
-    MsgBox Err.Description, vbExclamation, "Contact book"
+    MsgBox CB_Excel.Explain(Err.Number, Err.Description), vbExclamation, "Contact book"
 End Sub
 
 ' ---------------------------------------------------------------- people

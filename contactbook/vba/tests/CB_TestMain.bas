@@ -68,6 +68,42 @@ Private Sub PutBack()
     Set CB_Main.FakeStore = Nothing
 End Sub
 
+' Excel stops answering, as while a cell is being typed in: before a button has saved, and after.
+Private Sub ExcelRefuses()
+    Dim fake As Object, before As String, text As String, tables As Long
+    Set fake = CB_Screens.SheetsFile
+    tables = UBound(Split(CB_Edit.EDIT_TABLES, " ")) + 1
+    CB_T.Start "ExcelRefuses"
+    text = Press("Cases, tags, settings", "")
+    CB_TestScreens.TypeIn "Cases", mStore.Rows("Cases").Count + 2, CB_Edit.TableGrid(mStore, "Cases").ColumnOf("ShortName"), "Poe v. City"
+    before = mStore.Dump()
+    fake.Allow = 0
+    CB_T.Eq Press("Save those sheets", ""), "Excel is busy. Press Enter in the cell you're typing in, then try again."
+    CB_T.EqNote mStore.Dump(), before, "nothing saved"
+
+    fake.Allow = tables
+    text = Press("Save those sheets", "")
+    fake.Allow = -1
+    CB_T.Has text, "Cases: 1 added"
+    CB_T.Has text, "The changes are saved, but Excel couldn't refresh the sheets."
+    CB_T.Truth Not CB_Main.Problem, "saved, so not a problem"
+    before = mStore.Dump()
+    CB_T.Has Press("Save those sheets", ""), "These sheets were saved already"
+    CB_T.EqNote mStore.Dump(), before, "the new case isn't added twice"
+    text = Press("Cases, tags, settings", "")
+    CB_T.Has Press("Save those sheets", ""), "Cases: 0 added"
+
+    mStore.Insert "Amici", CB_Schema.RowOf("AmicusName", "Prof. Dee Lnae", "Kind", "Individual", "Status", "Active")
+    mStore.Insert "Amici", CB_Schema.RowOf("AmicusName", "Exmaple Rights League", "Kind", "Organization", "Status", "Active")
+    text = Press("Find duplicates", "")
+    CB_TestScreens.TypeIn "Duplicates", 2, 7, "Not the same"
+    fake.Allow = 1
+    text = Press("Apply merges", "")
+    fake.Allow = -1
+    CB_T.Truth Not CB_Main.Problem, "applied, so not a problem"
+    CB_T.Has text, "Excel couldn't clear"
+End Sub
+
 Private Sub Steps(ByVal folder As String, ByVal files As String)
     Dim book As String, one As String, two As String, text As String, sheets As Object
     book = TM_Util.PathJoin(folder, "Main.accdb")
@@ -140,6 +176,8 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_Main.ShowProfile 10001
     Set sheets = CB_Screens.SheetsFile.Sheets()
     CB_T.Has CB_Excel.GridOfSheet(sheets.Item("Profile"), False).Text(2, 2) & CB_Excel.GridOfSheet(sheets.Item("Profile"), False).Text(1, 2), "Example Rights League"
+
+    If Not CB_TestScreens.OnReal() Then ExcelRefuses
 
     CB_T.Start "ClosedSheetsAreNotApplied"
     text = Press("Import a sheet", "yes|" & one)

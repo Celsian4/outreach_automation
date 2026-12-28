@@ -24,7 +24,10 @@ Rules for the sheets workbook (`CB_Screens`):
   status bar. The person edits and needn't save: the open sheet is what gets read.
 - **A button never acts on a sheet that wasn't open.** If the workbook had been closed, unsaved edits
   are gone, so the button opens it again, changes nothing, and asks for another look.
-- If Outlook restarted while Excel stayed open, the macro finds the open workbook again.
+- If Outlook restarted while Excel stayed open, the macro finds the open workbook again: in the Excel
+  Windows names first, else through the file. A copy that only opened out of sight doesn't count.
+- When Excel refuses after the database was saved, the answer says it is saved. The tables' sheets then
+  can't be saved a second time until they are made again, because their new rows still lack IDs.
 - If a cell is being edited, Excel refuses to answer: `Excel is busy. Press Enter in the cell you're
   typing in, then try again.`
 - Stamps (book and case) are checked as before.
