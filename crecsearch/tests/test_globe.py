@@ -679,3 +679,12 @@ def test_appendix_pages_keep_their_own_dates_in_any_order():
     *_, dates = _dated([(["APPENDIX TO THE CONGRESSIONAL GLOBE.", d], "x") for d in
                         ("March 4,", "February 1,", "Dec. 1867.", "June 2,")], first=1, appendix=True)
     assert dates == ["03-04", "02-01", "12-02", "06-02"]
+
+
+def test_a_stretch_printed_out_of_order_keeps_its_own_dates():
+    # 40th Cong., 1st Sess.: the Senate's April sittings come after the House's November
+    days = ["March 20,", "March 21,", "November 25,", "November 26,", "November 30,", "November 30,", "November 30,",
+            "April 2,", "April 2,", "April 3,", "April 3,"]
+    *_, dates = _dated([([G, d], "x") for d in days] + [([G], "x")], session=(40, 1))
+    assert dates == ["03-20", "03-21", "11-25", "11-26", "11-30", "11-30", "11-30",
+                     "04-02", "04-02", "04-03", "04-03", "04-03"]

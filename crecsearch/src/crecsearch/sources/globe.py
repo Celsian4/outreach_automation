@@ -332,8 +332,9 @@ def page_dates(heads: list[list[str]], texts: list[str], span: tuple[date, date]
     Debates are printed day after day, so of all the days the pages' heads (3 each), day lines
     (3) and short lines at the top of the text, where a head can end up (1), only those on the
     heaviest chain that never goes back count: one misread date, or a date mentioned in the
-    text, loses to the pages around it and never runs on. A head within 3 days of the chain
-    also counts (the Senate's Tuesday may be printed after the House's). The Appendix prints
+    text, loses to the pages around it and never runs on. A head within 3 days of the day in
+    force also counts (the Senate's Tuesday may be printed after the House's), and so does one
+    that two of the six nearest printed heads bear out (weeks printed out of order). The Appendix prints
     speeches in any order: there each page's own date counts."""
     events = []  # (page, place on it, weight, days, line)
     months: list[date | None] = []
@@ -371,6 +372,15 @@ def page_dates(heads: list[list[str]], texts: list[str], span: tuple[date, date]
     while link:
         chain[link[1]] = link[2]
         link = link[3]
+    # the days printed in heads, to tell a stretch printed out of order from a misread head
+    printed = [(n, e[3]) for n, e in enumerate(events) if e[1] == 0 and e[2] == 3]
+    place_of = {n: k for k, (n, _) in enumerate(printed)}
+
+    def backed(n: int, day: date) -> bool:
+        k = place_of.get(n)
+        near = printed[max(0, k - 3):k] + printed[k + 1:k + 4] if k is not None else []
+        return sum(any(abs((d - day).days) <= 1 for d in days) for _, days in near) >= 2
+
     # each page: its head's day, else the day in force when it begins
     now, at = None, 0
     for i in range(len(heads)):
@@ -379,14 +389,14 @@ def page_dates(heads: list[list[str]], texts: list[str], span: tuple[date, date]
             _, place, weight, days, line = events[at]
             day = chain.get(at)
             if day is None and now and weight == 3:
-                day = next((d for d in days if abs((d - now).days) <= 3), None)
+                day = next((d for d in days if abs((d - now).days) <= 3 or backed(at, d)), None)
             if day and place == 0:
                 start = day
             elif day:
                 lines[line] = day
                 if start is None and now is None:
                     start = day
-            now = chain.get(at) or now
+            now = day or now
             at += 1
         if start is None:
             before = max((d for d in [out[i - 1][0], *out[i - 1][1].values()] if d), default=None) if i else None
@@ -771,8 +781,11 @@ class GlobeSource:
             if first is None:
                 continue
             # (IN SENATE. / TUESDAY, February 25, 1868. / Prayer...: the line stands just below)
-            day = next((d for text in (heading or "", *(x.text for x in group[:3]))
-                        if (d := first["day_lines"].get(_flat(text)))), None)
+            day = None
+            for text in (heading or "", *(x.text for x in group[:4])):
+                day = first["day_lines"].get(_flat(text))
+                if day or not (ocr.is_heading(text) or chamber_mark(_flat(text)) or not text):
+                    break
             day = day or day_at.get(group[0].page) or first["date"]
             for text, leaf in [(heading or "", group[0].page), *((x.text, x.page) for x in group)]:
                 if found := (by_leaf.get(leaf or "") or {}).get("day_lines", {}).get(_flat(text)):
