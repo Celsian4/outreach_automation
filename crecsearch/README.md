@@ -358,3 +358,23 @@ set your own rate in the notebook's first cell). The notebook's timing step prin
 estimate for your run; checkpoints add a few minutes per chunk. Drive needs room for about
 more than twice the index (the packed copy, two checkpoints without the raw files, and the final copy);
 the 15 GB free Drive may not be enough.
+
+### The Globe PDFs read by OCR: imported and embedded on Colab from Drive
+
+`globe-paddle` is the Congressional Globe read again from Congress.gov's PDFs (`ocr_pdfs.py`). The
+PDFs and the pages stay on Drive. In a Colab terminal, with Drive connected, run the command at the
+top of `crecsearch/scripts/colab_globe_index.sh`: on a CPU runtime it imports the pages, and run again on an
+L4 it embeds them (on an L4 alone it does both). It works inside tmux and carries on from the last
+copy in `globe-index` on Drive. Then, on the Mac:
+
+    crecsearch/scripts/unpack_from_colab.sh --home ~/CRECSearch-globe-ocr "<Drive>/globe-index"
+    .venv/bin/python -m crecsearch search "tariff on wool" --home ~/CRECSearch-globe-ocr
+
+This leaves the main index alone. To search both together, with nothing running on either:
+
+    .venv/bin/python crecsearch/scripts/add_source_index.py ~/CRECSearch-globe-ocr ~/CRECSearch globe-paddle
+
+Every page is kept. Roman-numbered pages (indexes, appropriations lists) have the chamber `index`
+and pages with no readable number `unnumbered`; `search --no-index-pages` leaves both out.
+`globe` (Internet Archive's scans) holds the same debates, so searching both sources shows many twice:
+name one with `--source`.

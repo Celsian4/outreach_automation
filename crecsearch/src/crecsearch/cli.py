@@ -632,6 +632,9 @@ def _search_groups(args, registry: Registry, indexed) -> list[tuple[str, frozens
                 continue
         else:
             chambers = frozenset(own - hidden) if hidden else None
+            if args.no_index_pages and any(getattr(s, "imported", False) for s in srcs):
+                # the Globe PDFs' indexes and unnumbered pages; laws and the like are "unknown"
+                chambers = frozenset({*CHAMBERS, *own, "unknown"} - hidden)
         out.append((title, frozenset(names), chambers))
     return out
 
@@ -1134,6 +1137,8 @@ def _add_search_options(sp: argparse.ArgumentParser) -> None:
                     help="a Record chamber or a kind of statute (repeatable)")
     sp.add_argument("--source", action="append", metavar="NAME")
     sp.add_argument("--private", action="store_true", help="include private laws (hidden by default)")
+    sp.add_argument("--no-index-pages", action="store_true",
+                    help="leave out the Globe PDFs' indexes, front matter and unnumbered pages")
     sp.add_argument("--passages", type=int, default=1, metavar="N",
                     help="best passages to show per debate (default 1, at most 3)")
     sp.add_argument("--width", type=int, default=300, metavar="CHARS", help="excerpt length (default 300)")

@@ -657,7 +657,7 @@ def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
     texts = ocr._strip_controls(raw.html.decode("utf-8", errors="replace")).split("\f")
     notes: list[str] = []
     try:
-        kept = {p["leaf"]: p for p in src._pages(raw)}
+        kept = {p["leaf"]: p for p in src._pages(raw, front=src.imported)}
     except Exception as e:
         kept = {}
         notes.append(f"Its leaves could not be read: {e}")
@@ -691,6 +691,8 @@ def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
             c, n = leaf["session"]
             label = (f"{session_label(c, n)}{' Appendix' if leaf['appendix'] else ''} · "
                      f"{leaf['date'].isoformat()} · {leaf['chamber'] or 'chamber unknown'}")
+            if leaf["kind"]:
+                label += " · index and front matter" if leaf["kind"] == "index" else " · unnumbered"
             if meta.get("dropped"):
                 label += f" · {meta['dropped']} sliver words dropped"
         pages.append(PageTrace(i, printed, lines, [], [], {}, label))

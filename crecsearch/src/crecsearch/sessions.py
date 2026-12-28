@@ -71,6 +71,27 @@ def _day(text: str) -> date:
     return date(int(y), _M[mon], int(d))
 
 
+# the Senate's special sessions printed in the Globe, in order (Congressional Directory, "Sessions
+# of Congress"): some sat between two sessions or after the first, so `session_of` can't name them
+_SPECIAL = {
+    25: ["Mar 4 1837|Mar 10 1837"], 27: ["Mar 4 1841|Mar 15 1841"], 29: ["Mar 4 1845|Mar 20 1845"],
+    31: ["Mar 5 1849|Mar 23 1849"], 32: ["Mar 4 1851|Mar 13 1851"], 33: ["Mar 4 1853|Apr 11 1853"],
+    35: ["Mar 4 1857|Mar 14 1857", "Jun 15 1858|Jun 16 1858"],
+    36: ["Mar 4 1859|Mar 10 1859", "Jun 26 1860|Jun 28 1860"],
+    37: ["Mar 4 1861|Mar 28 1861"], 38: ["Mar 4 1863|Mar 14 1863"], 39: ["Mar 4 1865|Mar 11 1865"],
+    40: ["Apr 1 1867|Apr 20 1867"], 41: ["Apr 12 1869|Apr 22 1869"], 42: ["May 10 1871|May 27 1871"],
+}
+
+
+def special_session(congress: int, number: int = 1) -> tuple[date, date] | None:
+    """First and last day of a Congress's `number`th special session of the Senate, 1837-1871."""
+    spans = _SPECIAL.get(congress, [])
+    if not 1 <= number <= len(spans):
+        return None
+    first, last = spans[number - 1].split("|")
+    return _day(first), _day(last)
+
+
 SESSIONS: list[tuple[int, int, date, date]] = [
     (c, s, _day(span.split("|")[0]), _day(span.split("|")[1]))
     for c, spans in _TABLE.items() for s, span in enumerate(spans, 1)]
