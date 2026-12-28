@@ -24,8 +24,19 @@ there, and unzip it. You get `CBForm.txt` and a `modules` folder.
    paste the whole of `CBForm.txt` (open it in Notepad, **Ctrl+A**, **Ctrl+C**).
 4. **The modules.** Drag every file in the `modules` folder onto `VBAProject (Contact Book.xlsm)`
    in the Project pane. If dragging doesn't work, use **File > Import File...** once per file.
-5. Choose **Debug > Compile VBAProject**. No message means no errors. If a line is highlighted,
-   send a screenshot of it.
+   The Project pane should then list 1 form (`CBForm`), 10 class modules and 35 modules.
+5. Choose **Debug > Compile VBAProject**. No message means no errors. *User-defined type not
+   defined* means a piece is missing or misnamed; the word after `As` on the highlighted line says
+   which:
+
+   | Word | Fix |
+   | --- | --- |
+   | `CBForm` | Click the form, press **F4**, and set **(Name)** to exactly `CBForm` |
+   | `TMMap`, `TMSb` | Drag in `TMMap.cls`, `TMSb.cls` and `TM_Util.bas`. The copies in Outlook don't count: Excel needs its own |
+   | Another `CB...` name | Drag in the file with that name |
+   | `MSForms....` | `CBForm.txt` was pasted into a module. Paste it into a form made with **Insert > UserForm** |
+
+   For any other message, send a screenshot of the highlighted line.
 6. Press **Ctrl+S**. If Excel won't run the macros when you open the file again, sign it as you
    did for TemplateMerge: **Tools > Digital Signature... > Choose...**, then **Ctrl+S**.
 
