@@ -3,26 +3,19 @@ Attribute VB_Name = "CB_Excel"
 ' A sheet to import is opened read-only and closed without saving.
 Option Explicit
 
+Public FakeExcel As Object       ' tests put a stand-in here; otherwise a new Excel is started
+
 ' A fresh, hidden Excel with macros off, never the person's own. Quit it with CloseHidden.
 Public Function NewHidden() As Object
-    Dim xl As Object
-    Set xl = CreateObject("Excel.Application")
-    xl.Visible = False
-    xl.DisplayAlerts = False
-    xl.AutomationSecurity = 3          ' msoAutomationSecurityForceDisable
-    xl.EnableEvents = False
-    Set NewHidden = xl
+    If FakeExcel Is Nothing Then
+        Set NewHidden = TM_Excel.NewHiddenExcel()
+    Else
+        Set NewHidden = FakeExcel
+    End If
 End Function
 
 Public Sub CloseHidden(ByRef xl As Object)
-    Dim i As Long
-    If xl Is Nothing Then Exit Sub
-    On Error Resume Next
-    For i = xl.Workbooks.Count To 1 Step -1
-        xl.Workbooks(i).Close False
-    Next i
-    xl.Quit
-    On Error GoTo 0
+    If FakeExcel Is Nothing Then TM_Excel.CloseExcel xl
     Set xl = Nothing
 End Sub
 

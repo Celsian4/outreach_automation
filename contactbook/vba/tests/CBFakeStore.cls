@@ -15,6 +15,7 @@ Private mLast As TMMap         ' table name -> last ID given out
 Private mSavedTables As TMMap
 Private mSavedLast As TMMap
 Private mFailAfter As Long
+Private mPath As String
 Public BackUps As Long
 
 Private Sub Class_Initialize()
@@ -27,6 +28,23 @@ Private Sub Class_Initialize()
         mTables.Add names(i), empt
         mLast.Add names(i), CB_Schema.FirstId(names(i)) - 1
     Next i
+End Sub
+
+' Nothing is opened: only the path is kept.
+Public Function Path() As String
+    Path = mPath
+End Function
+
+Public Sub Connect(ByVal dbPath As String)
+    mPath = dbPath
+End Sub
+
+Public Sub CreateNew(ByVal dbPath As String)
+    mPath = dbPath
+End Sub
+
+Public Sub Disconnect()
+    mPath = ""
 End Sub
 
 ' The nth insert from now raises an error, like a lost connection.

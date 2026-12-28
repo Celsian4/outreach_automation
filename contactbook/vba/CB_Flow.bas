@@ -1,5 +1,5 @@
 Attribute VB_Name = "CB_Flow"
-' What each button does, from grid to grid, with no message boxes or sheets, so the whole path
+' What each button does, from grid to grid, with no questions or sheets, so the whole path
 ' can be tested. CB_Main puts these on screen.
 Option Explicit
 
@@ -19,7 +19,7 @@ Public Function CaseFor(ByVal store As Object, ByVal text As String) As Long
     If CaseFor = 0 Then CaseFor = CB_Cases.FindCase(store, text)
 End Function
 
-' What a sheet is made for: the book, and the case ("" when the sheet isn't about one). CB_Main
+' What a sheet is made for: the book, and the case ("" when the sheet isn't about one). CB_Screens
 ' writes it as an extra heading, so a sheet left over from another book or case can't be applied.
 Public Function StampText(ByVal bookPath As String, ByVal caseId As String) As String
     StampText = STAMP_START & bookPath
@@ -31,10 +31,10 @@ Public Sub CheckStamp(ByVal g As CBGrid, ByVal mark As String, ByVal sheetName A
     For c = 1 To g.ColCount()
         If Left$(g.Text(1, c), Len(STAMP_START)) = STAMP_START Then found = g.Text(1, c)
     Next c
-    If Len(found) = 0 Then Fail "The " & sheetName & " sheet is empty or has lost its headings. Make it again with its button on Home."
+    If Len(found) = 0 Then Fail "The " & sheetName & " sheet is empty or has lost its headings. Make it again with its button."
     If found <> mark Then
         Fail "The " & sheetName & " sheet was made for " & Mid$(found, Len(STAMP_START) + 1) & ", not for " & Mid$(mark, Len(STAMP_START) + 1) & _
-             ". Nothing was changed. Make it again with its button on Home."
+             ". Nothing was changed. Make it again with its button."
     End If
 End Sub
 
@@ -44,6 +44,9 @@ Public Function AddCase(ByVal store As Object, ByVal name As String, ByVal brief
     Set row = CB_Schema.RowOf("ShortName", c.GetText("CaseName"), "Kind", "Outreach", "BriefDue", Trim$(briefDue))
     row.Add "Court", c.GetText("Court")
     row.Add "Decided", c.GetText("Year")
+    If Len(row.GetText("BriefDue")) > 0 And Not IsDate(row.GetText("BriefDue")) Then
+        Fail "The brief due date must be a date such as 2026-06-01, not """ & row.GetText("BriefDue") & """. Nothing was saved."
+    End If
     CB_Edit.TidyDate row, "BriefDue"
     AddCase = store.Insert("Cases", row)
 End Function

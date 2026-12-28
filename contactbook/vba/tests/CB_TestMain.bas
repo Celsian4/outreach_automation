@@ -1,0 +1,158 @@
+Attribute VB_Name = "CB_TestMain"
+' Presses the window's buttons through a whole case, answering the questions, with the book in
+' memory and the sheets workbook of CB_TestScreens.
+Option Explicit
+
+Private mAnswers As CBFakeAnswers
+Private mStore As CBFakeStore
+
+' Presses a button with these answers ("|" apart, nothing = Cancel) and returns what it says.
+Private Function Press(ByVal button As String, ByVal answers As String) As String
+    mAnswers.Give answers
+    Press = CB_Main.Press(button)
+    If mAnswers.Unused() > 0 And Len(answers) > 0 Then CB_T.Truth False, button & " left " & mAnswers.Unused() & " answers unused"
+End Function
+
+Private Sub Same(ByVal what As String, ByVal button As String, ByVal answers As String)
+    Dim before As String
+    before = mStore.Dump()
+    CB_T.EqNote Press(button, answers), "Cancelled.", what
+    CB_T.EqNote mStore.Dump(), before, what & " changes nothing"
+End Sub
+
+Private Function Past(ByVal folder As String, ByVal name As String) As String
+    Dim grids As Collection, xl As Object
+    Past = TM_Util.PathJoin(folder, name)
+    Set grids = New Collection
+    grids.Add CB_TestSheets.Sample("Organization")
+    If name = "two sheets.xlsx" Then grids.Add CB_TestSheets.Sample("Name")
+    Set xl = CB_Excel.NewHidden()
+    If grids.Count = 1 Then
+        CB_Excel.WriteNewWorkbook xl, Past, Array("Amici"), grids
+    Else
+        CB_Excel.WriteNewWorkbook xl, Past, Array("Old", "Amici"), grids
+    End If
+    CB_Excel.CloseHidden xl
+End Function
+
+Public Sub Run()
+    Dim folder As String, files As String
+    files = CB_TestExcel.TestFolder
+    If Len(files) = 0 Then
+        files = Environ("CB_TEST_DIR")            ' set by check_vba.sh
+        If Len(files) = 0 Then Exit Sub
+        Set CB_Excel.FakeExcel = Application
+    End If
+    On Error GoTo Failed
+    folder = CB_TestScreens.Begin()
+    Set mAnswers = New CBFakeAnswers
+    Set CB_Ask.Fake = mAnswers
+    Set CB_Main.FakeState = New TMMap
+    Set mStore = New CBFakeStore
+    Set CB_Main.FakeStore = mStore
+    Steps folder, files
+    PutBack
+    Exit Sub
+Failed:
+    CB_T.Stopped Err.Description
+    PutBack
+End Sub
+
+Private Sub PutBack()
+    CB_TestScreens.Finish
+    CB_Main.Leave
+    Set CB_Excel.FakeExcel = Nothing
+    Set CB_Ask.Fake = Nothing
+    Set CB_Main.FakeState = Nothing
+    Set CB_Main.FakeStore = Nothing
+End Sub
+
+Private Sub Steps(ByVal folder As String, ByVal files As String)
+    Dim book As String, one As String, two As String, text As String, sheets As Object
+    book = TM_Util.PathJoin(folder, "Main.accdb")
+    one = Past(files, "past.xlsx")
+    two = Past(files, "two sheets.xlsx")
+
+    CB_T.Start "ButtonsNeedABook"
+    CB_T.Eq Press("Find duplicates", ""), "Press New or open book first."
+    CB_T.Truth CB_Main.Problem, "said as a problem"
+    CB_T.Has Press("Nonsense", ""), "no button called Nonsense"
+
+    CB_T.Start "OpenBook"
+    CB_T.Eq Press("New or open book", ""), "Cancelled."
+    CB_T.Eq Press("New or open book", "no|"), "Cancelled."
+    CB_T.Eq Press("New or open book", "no|" & book), "The contact book is open: " & book
+    CB_T.Truth Not CB_Main.Problem, "not a problem"
+    CB_T.Eq CB_Main.State("Book"), book
+    CB_Schema.SeedDefaults mStore
+
+    CB_T.Start "ChooseCase"
+    Same "no name", "Choose case", ""
+    Same "a new name, not added", "Choose case", "Doe v. Sample|no"
+    CB_T.Eq Press("Choose case", "Doe v. Sample|yes|soon"), "The brief due date must be a date such as 2026-06-01, not ""soon"". Nothing was saved."
+    CB_T.Eq Press("Choose case", "Doe v. Sample|yes|2026-06-01"), "The case is C1001 Doe v. Sample."
+    CB_T.Eq CB_Main.State("Case"), "C1001 Doe v. Sample"
+    CB_T.Eq Press("Choose case", "c1001"), "The case is C1001 Doe v. Sample."
+
+    CB_T.Start "Import"
+    CB_T.Has Press("Apply import", ""), "There is no import to apply. Press Import a sheet first."
+    Same "not this case", "Import a sheet", "no"
+    Same "no file", "Import a sheet", "yes|"
+    Same "no sheet chosen", "Import a sheet", "yes|" & two & "|"
+    CB_T.Has Press("Import a sheet", "yes|" & two & "|7"), "There is no sheet number 7."
+    CB_T.Has mAnswers.Asked, "2  Amici"
+    text = Press("Import a sheet", "yes|" & one)
+    CB_T.Has text, "Nothing is saved yet"
+    CB_T.Has text, "press Apply import"
+    CB_T.Eq CB_Main.State("ImportFile") & " for " & CB_Main.State("ImportCase"), "past.xlsx for C1001 Doe v. Sample"
+    Same "keep the first import", "Import a sheet", "no"
+    CB_T.Has mAnswers.Asked, "The import of past.xlsx is still on the Review sheet"
+    CB_T.Has Press("Apply import", ""), "Added 2 amici"
+    CB_T.EqNote CB_Main.State("ImportFile"), "", "nothing left to apply"
+    CB_T.Has Press("Apply import", ""), "There is no import to apply"
+
+    CB_T.Start "Merge"
+    mStore.Insert "Amici", CB_Schema.RowOf("AmicusName", "Exmaple Rights League", "Kind", "Organization", "Status", "Active")
+    CB_T.Has Press("Find duplicates", ""), "Merged into"
+    CB_TestScreens.TypeIn "Duplicates", 2, 7, "A10001"
+    CB_T.Eq Press("Apply merges", ""), "Merged 1."
+    CB_T.Eq Press("Find duplicates", ""), "No likely duplicates."
+    CB_T.Has Press("Apply merges", ""), "The Duplicates sheet is empty"
+
+    CB_T.Start "ListAndExport"
+    CB_T.Has Press("Build list", ""), "Press List rules first"
+    CB_T.Has Press("List rules", ""), "press Build list"
+    CB_TestScreens.TypeIn "List rules", 2, 1, "Include tag"
+    CB_TestScreens.TypeIn "List rules", 2, 2, "Advocacy organization; Academic"
+    CB_T.Has Press("Build list", ""), "2 amici on the list."
+    Same "no grouping", "Export", ""
+    Same "no folder", "Export", "Type|"
+    CB_T.Has Press("Export", "Type|" & files), "(2 emails to build)"
+
+    CB_T.Start "TablesAndCheck"
+    CB_T.Has Press("Cases, tags, settings", ""), "Save those sheets"
+    CB_TestScreens.TypeIn "Cases", 2, CB_Edit.TableGrid(mStore, "Cases").ColumnOf("Court"), "9th Cir."
+    CB_T.Has Press("Save those sheets", ""), "Cases: 0 added, 1 changed, 0 deleted"
+    CB_T.Eq mStore.Find("Cases", 1001).GetText("Court"), "9th Cir."
+    CB_T.Eq Press("Show sheets", ""), "The sheets are in Excel."
+    CB_T.Has Press("Book check", ""), "problem"
+    CB_Main.ShowProfile 10001
+    Set sheets = CB_Screens.SheetsFile.Sheets()
+    CB_T.Has CB_Excel.GridOfSheet(sheets.Item("Profile"), False).Text(2, 2) & CB_Excel.GridOfSheet(sheets.Item("Profile"), False).Text(1, 2), "Example Rights League"
+
+    CB_T.Start "ClosedSheetsAreNotApplied"
+    text = Press("Import a sheet", "yes|" & one)
+    CB_TestScreens.CloseUnsaved
+    text = mStore.Dump()
+    CB_T.Has Press("Apply import", ""), "had been closed, so nothing was done"
+    CB_T.EqNote mStore.Dump(), text, "nothing saved"
+    CB_T.Has Press("Apply import", ""), "Added 0 amici"
+
+    CB_T.Start "AnotherBookStartsClean"
+    CB_T.Has Press("New or open book", "yes|" & TM_Util.PathJoin(folder, "Second.accdb")), "is open"
+    CB_T.Eq CB_Main.State("Case") & CB_Main.State("ImportFile") & CB_Main.State("ListCase"), ""
+
+    CB_T.Start "OpensTheLastBookAgain"
+    CB_Main.Leave
+    CB_T.Eq CB_Main.Book().Path(), TM_Util.PathJoin(folder, "Second.accdb")
+End Sub

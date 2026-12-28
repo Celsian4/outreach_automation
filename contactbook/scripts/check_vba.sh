@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the contact book's VBA tests in headless LibreOffice, one process per test module and as
 # many at a time as there are processors, then has templatemerge read the merge workbook they
-# wrote. The shared classes come from templatemerge/vba. LibreOffice shows no compile errors:
+# wrote. All of templatemerge's modules are loaded too, as in Outlook, so a name both tools use
+# shows up here. LibreOffice shows no compile errors:
 # no output means a module didn't compile (templatemerge/scripts/vba_lo_bisect.py finds which
 # procedure).
 set -euo pipefail
@@ -10,10 +11,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/vba" "$work/files" "$work/out"
 export CB_TEST_DIR="$work/files" work
-cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls ../templatemerge/vba/{TMMap.cls,TMSb.cls,TM_Util.bas} "$work/vba"
+merge=../templatemerge/vba
+cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls $merge/*.bas $merge/*.cls "$work/vba"
+cp $merge/lo-stubs/TM_Win.bas "$work/vba"
+rm "$work/vba/CB_Start.bas" "$work/vba/TM_Start.bas"        # they name windows, which this run lacks
 count="$(sed -n 's/.*MODULE_COUNT As Long = \([0-9]*\).*/\1/p' vba/tests/CB_Tests.bas)"
 run_one() {
-  timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" --skip CB_Start.bas \
+  timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" \
     --entry CB_Tests.RunSome --arg "$1" >"$work/out/$1" 2>/dev/null || true
 }
 export -f run_one
