@@ -179,3 +179,38 @@ def test_the_launcher_parses_and_names_real_files():
     sh = SCRIPTS / "colab_globe_index.sh"
     assert subprocess.run(["bash", "-n", str(sh)]).returncode == 0
     assert "tmux new-session" in sh.read_text() and "globe_index_colab.py" in sh.read_text()
+
+
+redate = _load("redate_globe")
+
+
+def test_redate_corrects_dates_without_touching_text_or_vectors(drive, capsys):
+    assert _go(drive) == 0
+    db = drive.home / "record.db"
+    import sqlite3
+
+    def rows():
+        c = sqlite3.connect(db)
+        try:
+            return (c.execute("SELECT debate_id, date FROM debates ORDER BY 1").fetchall(),
+                    c.execute("SELECT passage_id, text, citation FROM passages ORDER BY 1").fetchall())
+        finally:
+            c.close()
+    good, vectors = rows(), {p: p.read_bytes() for p in (drive.home / "vectors").rglob("*.npy")}
+    c = sqlite3.connect(db)
+    c.execute("UPDATE debates SET date='1854-07-07' WHERE unit_id=?", (STEMS[0],))
+    c.execute("UPDATE passages SET citation=replace(citation, '1854', '1853')")
+    c.commit()
+    c.close()
+    bad = rows()
+    r = redate.redate(drive.home, "globe-paddle", dry_run=True, processes=2)
+    assert r["redated"] > 0 and r["citations"] > 0 and not r["unmatched"] and rows() == bad
+    assert redate.main([str(drive.home), "globe-paddle", "--processes", "2"]) == 0
+    assert rows() == good
+    assert vectors == {p: p.read_bytes() for p in (drive.home / "vectors").rglob("*.npy")}
+    c = sqlite3.connect(db)
+    c.execute("UPDATE passages SET text='other' WHERE id=1")
+    c.commit()
+    c.close()
+    assert redate.main([str(drive.home), "globe-paddle", "--processes", "2"]) == 1
+    assert "left as it was" in capsys.readouterr().out

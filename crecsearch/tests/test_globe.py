@@ -630,3 +630,50 @@ def test_an_imported_file_not_named_appendix_still_reads_the_appendix_from_its_h
                                             date="1862-12-01"))
     assert passages and all(p.citation.startswith("Cong. Globe App., 37th Cong., 3d Sess.")
                             for p in passages)
+
+
+# ---- dates of an imported session PDF: heads in order, a stray body date never runs on ----------
+def _dated(pages, *, session=(40, 2), first=1357, appendix=False):
+    """[(head lines besides the number, body)] as an imported unit; its pages' dates."""
+    info = [{"leaf": i, "ia": "", "head": [str(first + i), *head]} for i, (head, _) in enumerate(pages)]
+    summary = {"identifier": "congress-40-session-2-part-2", "title": "t", "date": "1867-12-02",
+               "year": "1867", "volume": "", "session": list(session), "appendix": appendix,
+               "pdf_url": "https://x.gov/a.pdf", "pages": info}
+    raw = RawUnit(UnitRef("globe-paddle", summary["identifier"], summary["identifier"]), summary,
+                  "\f".join(b for _, b in pages).encode())
+    src = GlobeSource("globe-paddle", imported=True)
+    return src, raw, [p["date"].isoformat()[5:] for p in src._pages(raw, front=True)]
+
+
+G = "THE CONGRESSIONAL GLOBE."
+PROSE = "Mr. INGERSOLL. By the act of September 10, 1867, the officer was paid, and that is all there is to say on it."
+
+
+def test_a_date_in_the_text_does_not_run_on_over_the_heads():
+    *_, dates = _dated([([G, "February 6,"], "x"), (["1868.", G], PROSE), ([G, "February", "22,"], "x"),
+                        (["1868.", G], "x"), ([G, "February 22,"], "x"), ([G, "February 24,"], "x")])
+    assert dates == ["02-06", "02-06", "02-22", "02-22", "02-22", "02-24"]
+
+
+def test_one_misread_head_loses_to_its_neighbours():
+    *_, dates = _dated([([G, "February 6,"], "x"), ([G, "June 7,"], "x"), ([G, "February 8,"], "x"),
+                        ([G, "February 10,"], "x"), ([G, "January 11,"], "x"), ([G, "February 12,"], "x")])
+    assert dates == ["02-06", "02-06", "02-08", "02-10", "02-10", "02-12"]
+
+
+def test_day_lines_in_the_text_date_what_follows_them():
+    src, raw, dates = _dated([
+        ([G], "MONDAY, February 24, 1868.\n\nPRAYER.\n\nMr. A. One.\n\nTUESDAY, February 25, 1868.\n\n"
+              "PENSIONS.\n\nMr. B. " + "Two words here. " * 20),
+        ([G], "TAXES.\n\nMr. C. " + "Three words here. " * 20),
+        ([G], "MONDAY, February 26, 1868.\n\nMr. D. That line's weekday is wrong. " + "Four words. " * 20)])
+    assert dates == ["02-24", "02-25", "02-25"]
+    split = src.split(src.parse(raw), raw, Config(sqlite3.connect(":memory:")))
+    day = {d.heading: d.date.isoformat()[5:] for d, _ in split}
+    assert day["PENSIONS."] == "02-25" and day["TAXES."] == "02-25"
+
+
+def test_appendix_pages_keep_their_own_dates_in_any_order():
+    *_, dates = _dated([(["APPENDIX TO THE CONGRESSIONAL GLOBE.", d], "x") for d in
+                        ("March 4,", "February 1,", "Dec. 1867.", "June 2,")], first=1, appendix=True)
+    assert dates == ["03-04", "02-01", "12-02", "06-02"]

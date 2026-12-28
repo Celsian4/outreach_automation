@@ -70,6 +70,8 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
            "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 _DAY = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,?\s+(\d{1,2})\b")
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WEEKDAY = re.compile(r"\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b", re.IGNORECASE)
 _YEAR = re.compile(r"\b(1[78]\d\d)\b")
 _NUMBER = re.compile(r"^\[?(\d{1,4})[.,;:\]]*$")
 _SENATE = re.compile(r"^\s*(?:SENATE\s*[.,]?\s*$|IN\s+(?:THE\s+)?SENATE\b)", re.IGNORECASE)
@@ -296,6 +298,107 @@ def head_appendix(head: list[str]) -> bool:
     return bool(_APPENDIX.search(" ".join(x for x in head if len(x.split()) <= 10)))
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _days(text: str, span: tuple[date, date]) -> list[date]:
+    """The days in the session that the first month and day in `text` can be (the year printed
+    beside it, if one fits, else every year of the session it fits in)."""
+    m = _DAY.search(text)
+    if not m:
+        return []
+    month, day = _MONTHS[m.group(1).lower()[:3]], int(m.group(2))
+    days = [d for y in range(span[0].year, span[1].year + 1)
+            for d in [_safe_date(y, month, day)] if d and span[0] <= d <= span[1]]
+    printed = {int(y) for y in _YEAR.findall(text)}
+    return [d for d in days if d.year in printed] or days
+
+
+def day_line(line: str, span: tuple[date, date]) -> date | None:
+    """The day a line of its own opens (`TUESDAY, February 25, 1868.`, `IN SENATE. Monday, March
+    2.`): only if it falls in the session and on that weekday, so a misread one is not taken."""
+    flat = _flat(line)
+    if len(flat) > 90 or len(flat.split()) > 10 or not (w := _WEEKDAY.search(flat)):
+        return None
+    want = _WEEKDAYS.index(w.group(1).lower()[:3])
+    return next((d for d in _days(flat[w.start():].title(), span) if d.weekday() == want), None)
+
+
+def page_dates(heads: list[list[str]], texts: list[str], span: tuple[date, date], *,
+               appendix: bool = False) -> list[tuple[date | None, dict[str, date]]]:
+    """(date or None, {day line: its day}) per page, for pages of one session in order.
+
+    Debates are printed day after day, so of all the days the pages' heads (3 each), day lines
+    (3) and short lines at the top of the text, where a head can end up (1), only those on the
+    heaviest chain that never goes back count: one misread date, or a date mentioned in the
+    text, loses to the pages around it and never runs on. A head within 3 days of the chain
+    also counts (the Senate's Tuesday may be printed after the House's). The Appendix prints
+    speeches in any order: there each page's own date counts."""
+    events = []  # (page, place on it, weight, days, line)
+    months: list[date | None] = []
+    for i, (head, text) in enumerate(zip(heads, texts)):
+        lines = text.split("\n")
+        # (a day line on the wrong weekday was misread: not evidence)
+        top = [x for x in lines[:TOP_LINES] if not _WEEKDAY.search(x)
+               and (len(x.split()) <= 5 or (len(x.split()) <= 12 and _GLOBE.search(x)))]
+        if days := _days(" ".join(head), span):
+            events.append((i, 0, 3, days, None))
+        elif days := _days(" ".join(top), span):
+            events.append((i, 0, 1, days, None))
+        months.append(_month_year(head + top, (0, 0), span))
+        for k, x in enumerate(lines, 1):
+            if d := day_line(x, span):
+                events.append((i, k, 3, [d], _flat(x)))
+    out: list[tuple[date | None, dict[str, date]]] = [(None, {}) for _ in heads]
+    if appendix:
+        for i, place, _, days, _line in events:
+            if out[i][0] is None or place == 0:
+                out[i] = (days[0], {})
+        return [(d or m, x) for (d, x), m in zip(out, months)]
+    # heaviest chain: best[day] = (weight, last event, its day, the chain before)
+    best: dict[date, tuple] = {}
+    for n, (_, _, weight, days, _) in enumerate(events):
+        new = {}
+        for d in days:
+            before = max((v for day, v in best.items() if day <= d), key=lambda v: v[0], default=None)
+            new[d] = ((before[0] if before else 0) + weight, n, d, before)
+        for d, v in new.items():
+            if d not in best or v[0] > best[d][0]:
+                best[d] = v
+    chain: dict[int, date] = {}
+    link = max(best.values(), key=lambda v: v[0], default=None)
+    while link:
+        chain[link[1]] = link[2]
+        link = link[3]
+    # each page: its head's day, else the day in force when it begins
+    now, at = None, 0
+    for i in range(len(heads)):
+        start, lines = None, {}
+        while at < len(events) and events[at][0] == i:
+            _, place, weight, days, line = events[at]
+            day = chain.get(at)
+            if day is None and now and weight == 3:
+                day = next((d for d in days if abs((d - now).days) <= 3), None)
+            if day and place == 0:
+                start = day
+            elif day:
+                lines[line] = day
+                if start is None and now is None:
+                    start = day
+            now = chain.get(at) or now
+            at += 1
+        if start is None:
+            before = max((d for d in [out[i - 1][0], *out[i - 1][1].values()] if d), default=None) if i else None
+            month = months[i]
+            if month and not (before and (before.year, before.month) == (month.year, month.month)):
+                start = month if before is None or before <= month else before
+            else:
+                start = before
+        out[i] = (start, lines)
+    return out
+
+
 def head_date(lines: list[str], prev: date | None, fallback_year: int | None, *,
               years: tuple[int, int] | None = None,
               session: tuple[int, int] | None = None,
@@ -487,8 +590,8 @@ class GlobeSource:
         each page's month and day in one of the run's years (1), each year printed (0.5).
         A page whose own head names another session that fits the run's years (pages bound in
         from another session) keeps its own. A page's date is its head's day within its
-        session, else its `Dec. 1843` month, else carried from the page before or after in the
-        same session, else the item's date (or the session's first day) brought into the
+        session, where the days run on in order (page_dates), else its `Dec. 1843` month, else
+        carried from the page before or after in the same session, else the item's date (or the session's first day) brought into the
         session."""
         info = raw.summary["pages"]
         texts = raw.html.decode("utf-8").split("\f")
@@ -572,28 +675,28 @@ class GlobeSource:
             for i in run:
                 sessions[i] = own[i] if own[i] and own[i] != chosen else chosen
 
-        # dates within each page's session
+        # dates within each page's session (see page_dates)
         dates: list[date | None] = [None] * len(info)
-        prev = None
-        for i, top in enumerate(tops):
-            ses = sessions[i]
-            if ses is None:
-                continue
-            span = span_of(ses)
-            carried = prev if prev and (span[0] <= prev <= span[1] if days else
-                                        session_of(prev) == ses) else None
-            d = (head_date(top, carried, None, years=(span[0].year, span[1].year), session=ses,
-                           span=days)
-                 or _month_year(top, ses, days))
-            if d is not None:
-                dates[i] = prev = d
+        day_lines: list[dict[str, date]] = [{} for _ in info]
+        block: list[int] = []
+        for i in range(len(info) + 1):
+            same = (i < len(info) and block and sessions[i] == sessions[block[0]]
+                    and appendix[i] == appendix[block[0]])
+            if block and not same:
+                if (ses := sessions[block[0]]) is not None:
+                    found = page_dates([heads[k] for k in block], [texts[k] for k in block],
+                                       span_of(ses), appendix=appendix[block[0]])
+                    for k, (day, lines) in zip(block, found):
+                        dates[k], day_lines[k] = day, lines
+                block = []
+            block.append(i)
         for order in (range(len(info)), range(len(info) - 1, -1, -1)):
             last = None
             for i in order:
                 if sessions[i] is None:
                     continue
                 if dates[i] is not None:
-                    last = dates[i]
+                    last = max([dates[i], *day_lines[i].values()]) if order[0] == 0 else dates[i]
                 elif last is not None and span_of(sessions[i])[0] <= last <= span_of(sessions[i])[1]:
                     dates[i] = last
         for i, ses in enumerate(sessions):
@@ -617,7 +720,7 @@ class GlobeSource:
                 number = to_roman(roman) if roman is not None else f"[PDF p. {p['leaf'] + 1}]"
                 app = raw.summary.get("appendix") is True or head_appendix(top)
             out.append({"leaf": p["leaf"], "page": number, "date": day, "session": ses, "kind": kind,
-                        "chamber": chamber, "own_chamber": mine, "appendix": app, "text": text})
+                        "day_lines": day_lines[p["leaf"]], "chamber": chamber, "own_chamber": mine, "appendix": app, "text": text})
         if skipped and log_skipped:
             log.warning("%s: %d leaves left out (no agreed page number or session): %s",
                         raw.ref.granule_id, len(skipped), _ranges(skipped))
@@ -660,12 +763,18 @@ class GlobeSource:
         # (split_debates keeps the text's order, so it is carried from debate to debate)
         chamber = None
         out = []
+        day_at: dict[str, date] = {}  # leaf -> the last day line read on it (TUESDAY, February 25, 1868.)
         for heading, group in _by_own_chamber(ocr.split_debates(paras), by_leaf):
             if not group:
                 continue
             first = by_leaf.get(group[0].page or "")
             if first is None:
                 continue
+            day = first["day_lines"].get(_flat(heading or "")) or first["day_lines"].get(_flat(group[0].text))
+            day = day or day_at.get(group[0].page) or first["date"]
+            for text, leaf in [(heading or "", group[0].page), *((x.text, x.page) for x in group)]:
+                if found := (by_leaf.get(leaf or "") or {}).get("day_lines", {}).get(_flat(text)):
+                    day_at[leaf] = found
             marks = [m for para in group for m in [chamber_mark(" ".join(para.text.split()))] if m]
             if is_law(group):
                 ch = None  # the laws printed in the Appendix are neither chamber's
@@ -682,7 +791,7 @@ class GlobeSource:
             debate = Debate(source=unit.source, debate_id=f"{unit.unit_id}-d{ordinal}",
                             unit_id=unit.unit_id,
                             heading=heading or f"{unit.title} (page {first['page']})",
-                            date=first["date"], chamber=ch, ordinal=ordinal)
+                            date=day, chamber=ch, ordinal=ordinal)
             passages = self._passages(debate, group, by_leaf, raw, cfg, supplement)
             if passages:
                 out.append((debate, passages))
