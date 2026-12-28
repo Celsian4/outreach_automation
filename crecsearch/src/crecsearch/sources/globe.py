@@ -770,7 +770,9 @@ class GlobeSource:
             first = by_leaf.get(group[0].page or "")
             if first is None:
                 continue
-            day = first["day_lines"].get(_flat(heading or "")) or first["day_lines"].get(_flat(group[0].text))
+            # (IN SENATE. / TUESDAY, February 25, 1868. / Prayer...: the line stands just below)
+            day = next((d for text in (heading or "", *(x.text for x in group[:3]))
+                        if (d := first["day_lines"].get(_flat(text)))), None)
             day = day or day_at.get(group[0].page) or first["date"]
             for text, leaf in [(heading or "", group[0].page), *((x.text, x.page) for x in group)]:
                 if found := (by_leaf.get(leaf or "") or {}).get("day_lines", {}).get(_flat(text)):

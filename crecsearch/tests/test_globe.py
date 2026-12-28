@@ -663,14 +663,16 @@ def test_one_misread_head_loses_to_its_neighbours():
 
 def test_day_lines_in_the_text_date_what_follows_them():
     src, raw, dates = _dated([
-        ([G], "MONDAY, February 24, 1868.\n\nPRAYER.\n\nMr. A. One.\n\nTUESDAY, February 25, 1868.\n\n"
-              "PENSIONS.\n\nMr. B. " + "Two words here. " * 20),
-        ([G], "TAXES.\n\nMr. C. " + "Three words here. " * 20),
+        ([G], "IN SENATE.\n\nMONDAY, February 24, 1868.\n\nMr. A. One.\n\nOTHER BUSINESS HERE.\n\nMr. A. Two.\n\n"
+              "TUESDAY, February 25, 1868.\n\nPrayer.\n\n"
+              "NAVY PENSIONS.\n\nMr. B. " + "Two words here. " * 20),
+        ([G], "WOOL TAXES.\n\nMr. C. " + "Three words here. " * 20),
         ([G], "MONDAY, February 26, 1868.\n\nMr. D. That line's weekday is wrong. " + "Four words. " * 20)])
     assert dates == ["02-24", "02-25", "02-25"]
     split = src.split(src.parse(raw), raw, Config(sqlite3.connect(":memory:")))
     day = {d.heading: d.date.isoformat()[5:] for d, _ in split}
-    assert day["PENSIONS."] == "02-25" and day["TAXES."] == "02-25"
+    assert day["OTHER BUSINESS HERE."] == "02-24"
+    assert day["NAVY PENSIONS."] == "02-25" and day["WOOL TAXES."] == "02-25"
 
 
 def test_appendix_pages_keep_their_own_dates_in_any_order():
