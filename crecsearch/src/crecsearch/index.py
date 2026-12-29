@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS pending_vectors(
 CREATE TABLE IF NOT EXISTS shards(
     source TEXT NOT NULL, year INTEGER NOT NULL, rows INTEGER NOT NULL,
     gen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source, year));
+CREATE TABLE IF NOT EXISTS retexting(passage_id TEXT PRIMARY KEY);
 """
 
 _UNIT_COLS = ("source, unit_id, package_id, date, congress, session, chamber, edition, volume, "
@@ -247,10 +248,14 @@ class Index:
             (self.home / "vectors").mkdir(exist_ok=True)
             self.conn = sqlite3.connect(self.home / DB_NAME, isolation_level=None,
                                         check_same_thread=False, timeout=30)
+            self._dir_fd = os.open(self.home, os.O_RDONLY)
+            before = self._stamp()[:-1]
             self.conn.executescript(_SCHEMA)
+            after = self._stamp()[:-1]
+            if after != before:     # tables an older index lacks were added: no passage changed
+                table_mod.carry((*before, 0), (*after, 0))
             self.config = Config(self.conn)
             self._recover()
-            self._dir_fd = os.open(self.home, os.O_RDONLY)
         except BaseException:
             self.close()
             raise
@@ -388,6 +393,79 @@ class Index:
         except BaseException:
             c.execute("ROLLBACK")
             raise
+
+    def set_texts(self, changes: Sequence[tuple[str, str]], vectors: np.ndarray) -> None:
+        """Give stored passages another text: [(passage_id, new text)] and one vector for each.
+
+        The vectors are written first and the texts (with their keyword rows) after them, in one
+        transaction. Stopped in between, a passage has its old text and perhaps the new vector: it
+        stays in `unfinished_texts`, and must be given a text (the same one will do) again. Nothing
+        else about a passage changes, so the passage table in memory stays good and is carried over
+        to the new state of the index."""
+        self._writable()
+        if not isinstance(vectors, np.ndarray) or vectors.dtype != np.int8 or vectors.ndim != 2:
+            raise ValueError("vectors must be a 2-D int8 array")
+        if len(vectors) != len(changes) or len({pid for pid, _ in changes}) != len(changes):
+            raise ValueError("one vector for each passage, and each passage once")
+        width = self._width()
+        if width is not None and vectors.shape[1] != width:
+            raise ValueError(f"vectors have {vectors.shape[1]} dims; the index holds {width}")
+        c = self.conn
+        before = self._stamp()[:-1]
+        todo: list[tuple[int, str, str]] = []                      # rowid, old text, new text
+        waiting: list[tuple[bytes, int]] = []                      # vectors not in a shard yet
+        shards: dict[tuple[str, int], list[tuple[int, np.ndarray]]] = {}
+        for (passage_id, text), vec in zip(changes, vectors):
+            row = c.execute("SELECT id, text, source, year FROM passages WHERE passage_id=?", (passage_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"no passage {passage_id!r}")
+            rowid, old, source, year = row
+            todo.append((rowid, old, text))
+            if c.execute("SELECT 1 FROM pending_vectors WHERE passage=?", (rowid,)).fetchone():
+                waiting.append((vec.tobytes(), rowid))
+            else:
+                shards.setdefault((source, year), []).append((rowid, vec))
+        files = []
+        for (source, year), wanted in shards.items():
+            mat_path, ids_path = self._paths(source, year)
+            rows = (self._shard_row(source, year) or (0, 0))[0]
+            mat = np.load(mat_path)[:rows] if rows else np.zeros((0, vectors.shape[1]), dtype=np.int8)
+            ids = np.load(ids_path)[:rows] if rows else np.zeros(0, dtype=np.int64)
+            for rowid, vec in wanted:
+                at = np.flatnonzero(ids == rowid)
+                if len(at) != 1:
+                    raise self._damaged(source, year, f"it has no vector for passage row {rowid}")
+                mat[at[0]] = vec
+            files.append((mat_path, mat))
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO retexting(passage_id) VALUES (?)", [(pid,) for pid, _ in changes])
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        for mat_path, mat in files:
+            _atomic_save(mat_path, mat)
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("DELETE FROM retexting WHERE passage_id=?", [(pid,) for pid, _ in changes])
+            c.executemany("UPDATE pending_vectors SET vec=? WHERE passage=?", waiting)
+            for rowid, old, text in todo:
+                c.execute("INSERT INTO passages_fts(passages_fts, rowid, text) VALUES ('delete', ?, ?)", (rowid, old))
+                c.execute("UPDATE passages SET text=? WHERE id=?", (text, rowid))
+                c.execute("INSERT INTO passages_fts(rowid, text) VALUES (?, ?)", (rowid, text))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        table_mod.carry((*before, 0), (*self._stamp()[:-1], 0))
+
+    def unfinished_texts(self) -> list[str]:
+        """The passages a `set_texts` was stopped on: their vector may not be their text's."""
+        try:
+            return [r[0] for r in self.conn.execute("SELECT passage_id FROM retexting")]
+        except sqlite3.OperationalError:     # an index never opened for writing since this was added
+            return []
 
     def flush_shards(self) -> int:
         """Append pending vectors to their shards; returns how many vectors were written."""
@@ -723,6 +801,11 @@ class Index:
         is read on the first call, which takes a few seconds on a large index, and again only after
         the index has changed; every opening of the same index in this process shares it."""
         return table_mod.current(self._stamp(), self.conn)
+
+    def held_table(self) -> table_mod.PassageTable | None:
+        """The table of the index as it is now if it is in memory already. While it stays the same
+        object, nothing but the texts of passages has changed (see `table.carry`)."""
+        return table_mod.held(self._stamp())
 
     def _stamp(self) -> tuple:
         """What tells one state of the database from another: the file (device, inode), its size and

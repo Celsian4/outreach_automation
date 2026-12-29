@@ -175,6 +175,18 @@ def set_totp(conn: sqlite3.Connection, username: str, on: bool, *, now=None) -> 
     return _otpauth_uri(name, secret) if secret else None
 
 
+def set_correct(conn: sqlite3.Connection, username: str, on: bool, *, now=None) -> None:
+    """Allow an account to correct misread text on the search site, or stop allowing it."""
+    name = _require_user(conn, username)["username"]
+    conn.execute("UPDATE users SET can_correct = ? WHERE username = ?", (int(on), name))
+    db.audit(conn, f"correcting text {'allowed' if on else 'not allowed'} {name}", at=_wall_clock(now))
+
+
+def may_correct(conn: sqlite3.Connection, username: str | None) -> bool:
+    row = _user(conn, normalise_username(username or ""))
+    return row is not None and bool(row["can_correct"])
+
+
 def remove_user(conn: sqlite3.Connection, username: str, *, now=None) -> str:
     """Delete an account and end its sessions. Returns the stored name (KeyError if none)."""
     name = _require_user(conn, username)["username"]

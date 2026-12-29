@@ -244,6 +244,7 @@ class Facts:
     stamp: tuple
     coverage: dict[str, dict[int, int]]   # passages per source and year
     chambers: dict[str, frozenset[str]]   # the chambers (or kinds of statute) each source has
+    table: object = None                  # the passage table of that index state, if it was in memory
 
     @property
     def passages(self) -> int:
@@ -306,6 +307,10 @@ class _Locked:
         with self._lock:
             return self._embedder.query(text)
 
+    def documents(self, texts):
+        with self._lock:
+            return self._embedder.documents(texts)
+
     def __getattr__(self, name):
         return getattr(self._embedder, name)
 
@@ -358,6 +363,7 @@ class RecordSearch:
         self._facts_lock = threading.Lock()
         self.warm_thread: threading.Thread | None = None   # the warm-up, when one was started
         self._warming = False
+        self.corrections = None                            # webapp.corrections.Corrections, once the site has one
         self._model_problem: str | None = None             # what the last try at the model said, until one works
 
     # ---- settings and the index -------------------------------------------------------------
@@ -388,18 +394,37 @@ class RecordSearch:
         raise IndexMissing(NOT_INDEXED)  # not reached
 
     def facts(self, ix: Index, stamp: tuple) -> Facts:
+        table = self._table_of(ix, stamp)
         with self._facts_lock:
-            if self._facts is not None and self._facts.stamp == stamp:
-                return self._facts
+            kept = self._facts
+            if kept is not None and (kept.stamp == stamp or (table is not None and kept.table is table)):
+                # the same table under another stamp: a correction changed texts, which these are not about
+                if kept.stamp != stamp or kept.table is None:
+                    kept = self._facts = replace(kept, stamp=stamp, table=table)
+                return kept
         try:
             coverage = ix.coverage()
             chambers = {name: frozenset(found) for name, found in ix.chambers().items()}
         except sqlite3.DatabaseError:
             raise IndexMissing(NOT_INDEXED) from None
-        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers)
+        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers,
+                      table=table if self._table_of(ix, stamp) is table else None)
         with self._facts_lock:
             self._facts = facts
         return facts
+
+    def _table_of(self, ix: Index, stamp: tuple):
+        """The passage table in memory for the index state `stamp`; None if there is none, or if the
+        index has moved on since."""
+        table = ix.held_table()
+        try:
+            return table if index_stamp(self.home) == stamp else None
+        except IndexMissing:
+            return None
+
+    def corrected_labels(self, passages) -> dict[str, str]:
+        """{passage id: "Corrected by Ann, Dec. 29, 2026"} for those of `passages` that were."""
+        return self.corrections.labels(passages) if self.corrections else {}
 
     # ---- the status line and the warm-up ----------------------------------------------------
     def status(self) -> dict[str, str]:
@@ -436,6 +461,7 @@ class RecordSearch:
                 self.facts(ix, stamp)
                 try:
                     ix.table()   # each passage's debate, source, year and chamber: read here, so no search waits for it
+                    self.facts(ix, stamp)   # tied to the table: a correction leaves both as they are
                 except (sqlite3.DatabaseError, OSError):
                     log.exception("Record search: the passage table could not be read")
                 embedder = self._embedder(ix)
@@ -818,13 +844,14 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     count = int(answer.settings["search_passages"])
     width = int(answer.settings["search_excerpt_chars"])
     cards = []
+    corrected = search.corrected_labels([ph.passage for hit in answer.hits for ph in hit.passages[:count]])
     for number, hit in enumerate(answer.hits, answer.first + 1):
         info = source_info(search.registry, hit.debate.source)
         passages = []
         for ph in hit.passages[:count]:
             text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width,
                                                  ph.phrases[0] if ph.phrases else None)
-            passages.append({"passage": ph.passage,
+            passages.append({"passage": ph.passage, "corrected": corrected.get(ph.passage.passage_id),
                              "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
         cards.append({
             "number": number, "hit": hit, "passages": passages, "source": info.label,
@@ -982,11 +1009,14 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
                 return form_page(request, search.missing_text)
         finally:
             ix.close()
+        labels = search.corrected_labels(passages)
+        if search.corrections:                       # one still on its way into the index reads right here already
+            passages = search.corrections.as_corrected(passages)
         spans = search_mod.highlights([p.text for p in passages], search_mod.highlight_terms(q))
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
-                       "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                       "corrected": labels, "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
                        "record": info.group == RECORD_GROUP})
 

@@ -1,0 +1,35 @@
+{% extends "record_base.html" %}
+{% block title %}Corrections{% endblock %}
+{% block content %}
+  <p><a class="back" href="/record">Back to the search</a></p>
+  <h1>Corrections</h1>
+  {% if message %}<p class="message error">{{ message }}</p>{% endif %}
+  {% if entries %}
+  <p class="past-about">Every change made to text that was misread from a scan, newest first. Undoing one puts the earlier text back.</p>
+  <ol class="fix-list">
+    {% for e in entries %}
+    <li class="fix{% if e.c.undone_at is not none %} undone{% endif %}" id="correction-{{ e.c.id }}">
+      <p class="fix-head"><strong>{{ e.c.citation }}</strong>
+        <span>{{ e.c.who }}, <time datetime="{{ e.stamp }}">{{ e.when }}</time></span></p>
+      {% if e.undone %}<p class="fix-state">Undone by {{ e.c.undone_by }}, <time datetime="{{ e.undone[0] }}">{{ e.undone[1] }}</time></p>{% endif %}
+      {% if e.state %}<p class="fix-state">{{ e.state }}</p>{% endif %}
+      <details><summary>Show the change</summary><div class="fix-text">{{ e.text }}</div></details>
+      {% if e.c.passages > 1 %}<p class="fix-state">Also made in {{ e.c.passages - 1 }} neighboring passage{{ "" if e.c.passages == 2 else "s" }}.</p>{% endif %}
+      {% if may and e.c.can_undo %}
+      <form method="post" action="/record/corrections/undo">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="number" value="{{ e.c.id }}">
+        <button type="submit" class="quiet">Undo</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% elif page == 1 %}
+  <p>No corrections yet. Open a result with "See it on the page", then choose "Correct the text".</p>
+  {% else %}
+  <p>No more corrections.</p>
+  {% endif %}
+  <p class="actions">{% if newer %}<a href="/record/corrections?page={{ page - 1 }}">Newer</a>{% endif %}
+    {% if older %}<a href="/record/corrections?page={{ page + 1 }}">Older</a>{% endif %}</p>
+{% endblock %}

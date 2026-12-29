@@ -12,6 +12,7 @@
   {% for shown in card.passages %}
   {% set p = shown.passage %}
   <blockquote>{{ shown.excerpt }}</blockquote>
+  {% if shown.corrected %}<p class="corrected">{{ shown.corrected }}</p>{% endif %}
   <p class="cite"><span class="citation">{{ p.citation }}</span>
     <button type="button" class="copy-citation" data-citation="{{ p.citation }}">Copy citation</button>
     <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}"{% set page_from = helpers.page_from(p) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>

@@ -392,7 +392,21 @@
     var asked = 0;                                                // only the latest answer is drawn
     pane.setAttribute("tabindex", "-1");
 
+    /* A correction typed and not saved: ask before it is lost. */
+    function dirty() {
+      return Boolean(state && state.draft && state.draft.value !== state.draft.original);
+    }
+
+    function mayLeave() {
+      return !dirty() || window.confirm("Leave without saving your correction?");
+    }
+
+    window.addEventListener("beforeunload", function (event) {
+      if (dirty()) { event.preventDefault(); event.returnValue = ""; }
+    });
+
     function close() {
+      if (!mayLeave()) return;
       pane.hidden = true;
       asked += 1;
       if (!state) return;
@@ -421,17 +435,124 @@
       pane.appendChild(el("p", "pane-wait", text));
     }
 
+    /* The passage in the page itself (the whole debate shows all of it; a result an excerpt). */
+    function refresh(card, answer) {
+      if (!card) return;
+      var button = all(".see-page", card).filter(function (b) { return b.getAttribute("data-passage") === answer.passage; })[0];
+      var cite = button && button.closest(".cite"), said = cite && cite.previousElementSibling;
+      if (!cite) return;
+      if (card.classList.contains("passage")) card.querySelector("blockquote").innerHTML = answer.text;   // escaped by the site
+      if (!said || !said.classList.contains("corrected")) {
+        said = el("p", "corrected");
+        cite.parentNode.insertBefore(said, cite);
+      }
+      said.textContent = answer.corrected || "";
+      said.hidden = !answer.corrected;
+    }
+
+    function refreshOthers(passages) {
+      all(".result.passage .see-page").forEach(function (button) {
+        var passage = button.getAttribute("data-passage");
+        if (passages.indexOf(passage) < 0) return;
+        ask(null, true, passage).then(function (answer) {
+          answer.passage = passage;
+          refresh(button.closest(".result"), answer);
+        }).catch(function () { /* right again when the page is opened next */ });
+      });
+    }
+
+    function send(button) {
+      var mine = state, draft = state.draft, form = new URLSearchParams();
+      if (draft.saving) return;
+      form.set("p", mine.passage);
+      form.set("base", draft.base);
+      form.set("csrf", draft.csrf);
+      form.set("text", draft.value);
+      draft.saving = true;
+      hold(true);
+      button.textContent = "Saving\u2026";
+      button.disabled = true;
+      function hold(on) {                                          // what is typed now would not be in the save
+        var area = pane.querySelector("#correct-text");
+        if (area && state === mine) area.readOnly = on;
+      }
+      function failed(text) {
+        draft.saving = false;
+        draft.problem = text;
+        hold(false);
+        if (state !== mine) return;
+        all(".pane-edit .problem", pane).forEach(function (line) { line.textContent = text; line.hidden = false; });
+        all(".pane-edit .save", pane).forEach(function (b) { b.textContent = "Save"; b.disabled = false; });
+      }
+      window.fetch("/record/correct", {method: "POST", body: form, credentials: "same-origin", redirect: "error"})
+        .then(function (response) {
+          return response.json().then(function (said) { return {ok: response.ok, said: said}; });
+        })
+        .then(function (got) {
+          if (!got.ok) { failed(got.said.message); return; }
+          draft.saving = false;
+          mine.draft = null;
+          if (state !== mine) return;
+          mine.said = got.said.message;
+          mine.fresh = true;
+          refreshOthers(got.said.passages.slice(1));
+          load(mine.page);
+        })
+        .catch(function () { failed("This couldn't be saved. Copy your text, reload the page and try again."); });
+    }
+
+    function editor() {
+      var draft = state.draft, form = el("form", "pane-edit"), label = el("label", "", "Type what the page says:");
+      var area = el("textarea"), row = el("div", "edit-row"), problem = el("p", "problem", draft.problem || "");
+      var save = el("button", "save", draft.saving ? "Saving\u2026" : "Save"), cancel = el("button", "quiet", "Cancel");
+      area.id = "correct-text";
+      label.setAttribute("for", area.id);
+      area.value = draft.value;
+      area.rows = 12;
+      area.readOnly = Boolean(draft.saving);
+      area.spellcheck = true;
+      area.addEventListener("input", function () { draft.value = area.value; });
+      problem.setAttribute("role", "alert");
+      problem.hidden = !draft.problem;
+      save.type = "submit";
+      save.disabled = Boolean(draft.saving);
+      cancel.type = "button";
+      cancel.addEventListener("click", function () {
+        if (draft.saving || !mayLeave()) return;
+        state.draft = null;
+        show(state.answer);
+        var again = pane.querySelector(".pane-correct");
+        if (again) again.focus();
+      });
+      form.addEventListener("submit", function (event) { event.preventDefault(); send(save); });
+      [label, area, el("p", "hint", "Keep the blank lines between paragraphs."), problem].forEach(function (part) { form.appendChild(part); });
+      row.appendChild(save);
+      row.appendChild(cancel);
+      form.appendChild(row);
+      return form;
+    }
+
     function show(answer) {
+      state.answer = answer;
+      state.page = answer.page;
+      answer.passage = state.passage;
+      if (state.fresh) {
+        state.fresh = false;
+        refresh(state.card, answer);
+      }
+      var editing = Boolean(state.draft);
+      pane.classList.toggle("editing", editing);
       var picture = answer.kind !== "text" && answer.image;
       var view = picture ? "image" : "text";
       var upper = el("div", "pane-top"), tools = el("div", "pane-tools"), body = el("div", "pane-body");
-      var note = el("p", "pane-note", answer.note || "");
+      var note = el("p", "pane-note", [state.said, answer.note].filter(Boolean).join(" "));
+      if (state.said) note.setAttribute("role", "status");
       var sheet = null, tabs = {};
 
       function look(which) {
         view = which;
         if (sheet) sheet.hidden = view !== "image";
-        words.hidden = view !== "text";
+        words.hidden = view !== "text" || editing;
         Object.keys(tabs).forEach(function (name) { tabs[name].setAttribute("aria-pressed", name === view ? "true" : "false"); });
       }
 
@@ -452,7 +573,7 @@
         return button;
       }
 
-      if (picture) {
+      if (picture && !editing) {
         tab("image", "Page image");
         tab("text", "Text");
       }
@@ -465,6 +586,21 @@
         pages.appendChild(step("Next page", "\u203a", answer.page + 1,
                                answer.pages !== null && answer.page >= answer.pages - 1));
         tools.appendChild(pages);
+      }
+      if (answer.correct && !editing) {
+        var fix = el("button", "pane-correct", "Correct the text");
+        fix.type = "button";
+        fix.addEventListener("click", function () {
+          // as a text box gives it back: the browser turns every line end into \n
+          var text = answer.correct.text.replace(/\r\n?/g, "\n");
+          state.draft = {value: text, original: text, base: answer.correct.base, csrf: answer.correct.csrf};
+          state.said = null;
+          show(answer);
+          var area = pane.querySelector("textarea");
+          area.focus({preventScroll: true});
+          area.setSelectionRange(0, 0);
+        });
+        tools.appendChild(fix);
       }
       if (answer.pdf_url && answer.pdf_url.indexOf("https://") === 0) {
         var out = el("a", "", /\.pdf(?:[#?]|$)/i.test(answer.pdf_url) ? "Open the PDF" : "Open the page");
@@ -490,6 +626,11 @@
           // bring the passage's first line a third of the way down: inside the pane when the
           // pane scrolls (a wide window), else by scrolling the page
           var line = image.getBoundingClientRect().top + first[1] * image.clientHeight;
+          var frame = image.closest(".sheet-box");
+          if (editing) {                                           // the page scrolls in a frame of its own
+            frame.scrollTop += line - frame.getBoundingClientRect().top - frame.clientHeight / 6;
+            return;
+          }
           if (pane.scrollHeight > pane.clientHeight + 4) {
             pane.scrollTop += line - pane.getBoundingClientRect().top - pane.clientHeight / 3;
           } else {
@@ -507,37 +648,49 @@
         image.src = answer.image;
         sheet.appendChild(image);
         sheet.appendChild(over);
-        body.appendChild(sheet);
+        var box_ = el("div", "sheet-box");
+        box_.appendChild(sheet);
+        body.appendChild(box_);
       }
       var words = el("div", "pane-text");
-      if (answer.scanned) words.appendChild(el("p", "pane-says", "Text as read from the scan, mistakes included."));
+      if (answer.scanned) words.appendChild(el("p", "pane-says", answer.corrected ? answer.corrected + (/\.$/.test(answer.corrected) ? "" : ".")
+                                                                              : "Text as read from the scan, mistakes included."));
       var quote = el("blockquote");
       quote.innerHTML = answer.text;                               // escaped by the site, words in <mark>
       words.appendChild(quote);
       body.appendChild(words);
+      if (editing) body.appendChild(editor());
 
       if (answer.pending) {                                        // the text now, the page when it has come
-        note.textContent = "Fetching this page from " + answer.pending + "\u2026 Here is the passage's text meanwhile.";
+        note.textContent = "Fetching this page from " + answer.pending + "\u2026 " + (editing ? "" : "Here is the passage's text meanwhile.");
         note.className += " fetching";
       }
-      note.hidden = !(answer.note || answer.pending);
+      note.hidden = !(answer.note || answer.pending || state.said);
       var inside = pane.contains(document.activeElement);          // the keyboard was in the pane: keep it there
+      var old = document.activeElement, typing = old && old.id === "correct-text"
+        ? [old.selectionStart, old.selectionEnd, old.scrollTop] : null;
       pane.textContent = "";
       upper.appendChild(top());
       upper.appendChild(tools);
       pane.appendChild(upper);
       pane.appendChild(note);
       pane.appendChild(body);
+      if (typing && editing) {                                     // the page came while typing: go on where it was
+        var area = pane.querySelector("textarea");
+        area.focus({preventScroll: true});
+        area.setSelectionRange(typing[0], typing[1]);
+        area.scrollTop = typing[2];
+      }
       if (inside && !pane.contains(document.activeElement)) pane.focus({preventScroll: true});
-      if (answer.bands.length) {
+      if (answer.bands.length && !editing) {
         pane.appendChild(el("p", "pane-foot", "Yellow marks the passage. Orange marks your words. " +
                                                "Click another result to change the page."));
       }
       look(view);
     }
 
-    function ask(page, quick) {
-      var address = "/record/pane?p=" + encodeURIComponent(state.passage) +
+    function ask(page, quick, passage) {
+      var address = "/record/pane?p=" + encodeURIComponent(passage || state.passage) +
                     "&q=" + encodeURIComponent(pane.getAttribute("data-q") || "") +
                     (page === null ? "" : "&page=" + page) + (quick ? "&quick=1" : "");
       return window.fetch(address, {credentials: "same-origin"}).then(function (response) {
@@ -551,6 +704,7 @@
     function load(page) {
       var mine = ++asked;
       function current() { return mine === asked && state; }
+      var last = state.answer;
       plain(state.from ? "Fetching this page from " + state.from + "\u2026" : "Opening the text\u2026");
       ask(page, true).then(function (answer) {
         if (!current()) return;
@@ -564,12 +718,16 @@
             answer.note = NO_IMAGE;
             show(answer);
           });
-      }).catch(function () { if (current()) plain("This passage couldn't be opened. Try again."); });
+      }).catch(function () {
+        if (!current()) return;
+        if (state.draft && last) show(last);                       // never hide what was typed
+        else plain("This passage couldn't be opened. Try again.");
+      });
     }
 
     document.addEventListener("click", function (event) {
       var button = event.target.closest ? event.target.closest(".see-page") : null;
-      if (!button) return;
+      if (!button || !mayLeave()) return;
       var card = button.closest(".result");
       var title = (card && card.querySelector("h2")) || document.querySelector("h1");
       all(".result.showing").forEach(function (other) { other.classList.remove("showing"); });
