@@ -126,6 +126,40 @@ def test_loading_until_the_model_is_warm_then_ready(tmp_path, small_index):
     assert len(calls) == 1 and len(queries) == 2                  # the search used the warm model
 
 
+def test_the_warm_up_reads_the_passage_table_so_no_search_has_to(tmp_path, small_index, monkeypatch):
+    from crecsearch import table as table_mod
+
+    reads = []
+    real = table_mod.PassageTable.read.__func__
+    monkeypatch.setattr(table_mod.PassageTable, "read",
+                        classmethod(lambda cls, conn: reads.append(1) or real(cls, conn)))
+    table_mod._tables.clear()
+    app = local_app(tmp_path, small_index, fake_embedder_factory, warm=True)
+    wait_for_warm_up(app)
+    assert len(reads) == 1                                        # read while the model loaded
+    c = local_client(app)
+    for q in ("wool tariff", "duties on wool"):
+        assert c.get("/record/results", params={"q": q}).status_code == 200
+    assert len(reads) == 1                                        # and shared by every search after
+
+
+def test_the_passage_table_is_read_even_when_the_model_cannot_load(tmp_path, small_index, monkeypatch):
+    from crecsearch import table as table_mod
+
+    reads = []
+    real = table_mod.PassageTable.read.__func__
+    monkeypatch.setattr(table_mod.PassageTable, "read",
+                        classmethod(lambda cls, conn: reads.append(1) or real(cls, conn)))
+    table_mod._tables.clear()
+
+    def factory(model, dims, **kw):
+        raise ModelNotInstalled("no model here")
+
+    app = local_app(tmp_path, small_index, factory, warm=True)
+    wait_for_warm_up(app)
+    assert len(reads) == 1 and status(local_client(app))["state"] == "error"   # exact words can still be searched
+
+
 def test_a_search_during_warm_up_waits_for_the_one_model(tmp_path, small_index):
     go, calls = threading.Event(), []
 

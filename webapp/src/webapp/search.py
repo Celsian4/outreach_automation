@@ -413,7 +413,7 @@ class RecordSearch:
         return {"state": "ready", "text": ready_text(facts.passages, facts.span)}
 
     def start_warm_up(self) -> threading.Thread:
-        """Load the model in the background, so the first search does not wait for it."""
+        """Load the model and read the passage table in the background, so the first search waits for neither."""
         self._warming = True
         self.warm_thread = threading.Thread(target=self._warm_up, name="record-warm-up", daemon=True)
         self.warm_thread.start()
@@ -424,6 +424,10 @@ class RecordSearch:
             ix, stamp = self.open()
             try:
                 self.facts(ix, stamp)
+                try:
+                    ix.table()   # each passage's debate, source, year and chamber: read here, so no search waits for it
+                except (sqlite3.DatabaseError, OSError):
+                    log.exception("Record search: the passage table could not be read")
                 embedder = self._embedder(ix)
                 vector = embedder.query(WARM_UP_WORDS)
                 width = next((mat.shape[1] for mat, ids in ix.vectors() if len(ids)), None)
