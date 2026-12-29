@@ -74,6 +74,137 @@ Failed:
     Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Can't read " & TM_Util.PathName(path) & ": " & failure
 End Function
 
+' A file that comes back from review, only read. Kind is "email" for a merge workbook (its
+' Recipients tab is read) or "attorney"; Grid also says which rows are struck through or have
+' comments.
+Public Function ReadReturned(ByVal xl As Object, ByVal path As String, ByVal store As Object) As TMMap
+    Dim wb As Object, ws As Object, names As TMMap, out As TMMap, g As CBGrid, failure As String, kind As String
+    Set wb = OpenToRead(xl, path)
+    On Error GoTo Failed
+    Set names = New TMMap
+    For Each ws In wb.Worksheets
+        names.Add LCase$(ws.Name), True
+    Next ws
+    kind = "attorney"
+    If names.Exists("settings") And names.Exists("recipients") Then
+        kind = "email"
+        Set ws = wb.Worksheets("Recipients")
+    ElseIf names.Exists("amici") Then
+        Set ws = wb.Worksheets("Amici")
+    Else
+        Set ws = FirstWithHeadings(wb, store)
+    End If
+    Set g = GridOfSheet(ws, True)
+    AddStruck ws, g
+    AddComments ws, g, IIf(kind = "email", 1, CB_Import.HeadingRow(store, g))
+    wb.Close False
+    Set out = CB_Schema.RowOf("Kind", kind)
+    out.Add "Grid", g
+    Set ReadReturned = out
+    Exit Function
+Failed:
+    failure = Err.Description
+    On Error Resume Next
+    wb.Close False
+    On Error GoTo 0
+    Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Can't read " & TM_Util.PathName(path) & ": " & failure
+End Function
+
+Private Function FirstWithHeadings(ByVal wb As Object, ByVal store As Object) As Object
+    Dim ws As Object, g As CBGrid
+    Set FirstWithHeadings = wb.Worksheets(1)
+    For Each ws In wb.Worksheets
+        Set g = GridOfSheet(ws, False)
+        If CB_Import.HasHeadings(store, g) Then
+            Set FirstWithHeadings = ws
+            Exit Function
+        End If
+    Next ws
+End Function
+
+' Looks at the whole sheet first, then at rows, then at cells: most sheets have nothing struck.
+Private Sub AddStruck(ByVal ws As Object, ByVal g As CBGrid)
+    Dim r As Long, c As Long, filled As Long, whole As Long, some As Long, shown() As Boolean, how As Variant
+    If IsOff(StruckIn(ws.Range(ws.Cells(1, 1), ws.Cells(g.RowCount(), g.ColCount())))) Then Exit Sub
+    ReDim shown(1 To g.ColCount())
+    For c = 1 To g.ColCount()
+        shown(c) = Not ws.Columns(c).Hidden
+    Next c
+    For r = 1 To g.RowCount()
+        If Not IsOff(StruckIn(ws.Range(ws.Cells(r, 1), ws.Cells(r, g.ColCount())))) Then
+            filled = 0
+            whole = 0
+            some = 0
+            For c = 1 To g.ColCount()
+                If shown(c) And Len(g.Text(r, c)) > 0 Then
+                    filled = filled + 1
+                    how = StruckIn(ws.Cells(r, c))
+                    If IsNull(how) Then
+                        some = some + 1
+                    ElseIf how Then
+                        whole = whole + 1
+                    End If
+                End If
+            Next c
+            If filled > 0 And whole = filled Then
+                g.SetStruck r, "all"
+            ElseIf whole + some > 0 Then
+                g.SetStruck r, "part"
+            End If
+        End If
+    Next r
+End Sub
+
+' True, False, or Null when only some of it is.
+Private Function StruckIn(ByVal target As Object) As Variant
+    StruckIn = target.Font.Strikethrough
+End Function
+
+Private Function IsOff(ByVal how As Variant) As Boolean
+    If Not IsNull(how) Then IsOff = Not CBool(how)
+End Function
+
+' Comments with their replies, then the older notes. Excel keeps a placeholder note under each
+' comment, so a cell that had a comment isn't read twice.
+Private Sub AddComments(ByVal ws As Object, ByVal g As CBGrid, ByVal top As Long)
+    Dim seen As TMMap, all As Object, i As Long, j As Long, n As Long, text As String, cell As Object, one As Object
+    Set seen = New TMMap
+    On Error Resume Next                ' an older Excel has no CommentsThreaded
+    Set all = ws.CommentsThreaded
+    If Err.Number = 0 Then n = all.Count
+    On Error GoTo 0
+    For i = 1 To n
+        Set one = all.Item(i)
+        text = one.Author.Name & ": " & one.Text
+        For j = 1 To one.Replies.Count
+            text = text & " / " & one.Replies.Item(j).Author.Name & ": " & one.Replies.Item(j).Text
+        Next j
+        NoteComment g, one.Parent, text, top
+        seen.Add one.Parent.Row & "," & one.Parent.Column, True
+    Next i
+    n = ws.Comments.Count
+    For i = 1 To g.RowCount()
+        For j = 1 To g.ColCount() + 5       ' a note can sit just right of the table
+            If n = 0 Then Exit Sub
+            Set cell = ws.Cells(i, j)
+            Set one = cell.Comment
+            If Not one Is Nothing Then
+                n = n - 1
+                If Not seen.Exists(i & "," & j) Then NoteComment g, cell, one.Text, top
+            End If
+        Next j
+    Next i
+End Sub
+
+Private Sub NoteComment(ByVal g As CBGrid, ByVal cell As Object, ByVal text As String, ByVal top As Long)
+    Dim r As Long
+    r = cell.Row
+    text = Trim$(Replace(Replace(text, vbCr, " "), vbLf, " "))
+    If Len(g.Text(top, cell.Column)) > 0 Then text = g.Text(top, cell.Column) & ": " & text
+    If Len(g.Comment(r)) > 0 Then text = g.Comment(r) & "; " & text
+    g.SetComment r, text
+End Sub
+
 ' A sheet's cells as text. Numbers and dates come as they are shown.
 Public Function GridOfSheet(ByVal ws As Object, ByVal withFormats As Boolean) As CBGrid
     Dim g As CBGrid, used As Object, lastRow As Long, lastCol As Long, r As Long, c As Long, v As Variant, one As Variant, cells() As String, first As Long

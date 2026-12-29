@@ -139,6 +139,43 @@ Private Sub Layout()
     CB_T.EqNote s.Rows("AmicusTags").Count, before, "no tags gained"
 End Sub
 
+Private Function GridError(ByVal s As CBFakeStore, ByVal g As CBGrid) As String
+    Dim out As CBGrid, rows As Collection
+    On Error GoTo Failed
+    Set out = CB_Sheets.ContactGrid(s, g, rows)
+    Exit Function
+Failed:
+    GridError = Err.Description
+End Function
+
+Private Sub EmailSheets()
+    Dim s As CBFakeStore, g As CBGrid, out As CBGrid, rows As Collection
+    CB_T.Start "EmailSheetRows"
+    Set s = TwoPicked()
+    Set g = CB_Lists.RecipientsGrid(CB_Lists.SavedList(s, 1001))
+    Set out = CB_Sheets.ContactGrid(s, g, rows)
+    CB_T.Eq RowText(out, 2), "Example Rights League|Ann Poe|Legal Director|ann@example.org|A10001|P10001"
+    CB_T.Eq RowText(out, 3), "Example Rights League|Cy Dunn|Staff Attorney|cy@example.org|A10001|P10002"
+    CB_T.Eq RowText(out, 4), "Prof. Dee Lane|Dee Lane|Professor|dee@example.edu|A10002|P10003"
+    CB_T.Eq rows.Item(1) & rows.Item(2) & rows.Item(3), "223"
+    CB_T.Start "HandMadeHeadings"
+    Set g = New CBGrid
+    g.Init 6
+    g.AddRow Array("To", "First", "LAST", "Company", "Position", "cc")
+    g.AddRow Array("ann@example.org", "Ann", "Poe", "Example Rights League", "Counsel", "cy@example.org; new@example.org")
+    g.AddRow Array("", "", "", "", "", "")
+    g.AddRow Array("hal@bright.example", "Hal", "Orr", "Bright Line Forum", "", "")
+    Set out = CB_Sheets.ContactGrid(s, g, rows)
+    CB_T.Eq out.RowCount(), 5
+    CB_T.Eq RowText(out, 2), "Example Rights League|Ann Poe|Counsel|ann@example.org||"
+    CB_T.Eq RowText(out, 3), "Example Rights League|Cy Dunn|Staff Attorney|cy@example.org||P10002"
+    CB_T.Eq RowText(out, 4), "Example Rights League|||new@example.org||"
+    CB_T.Eq RowText(out, 5) & rows.Item(4), "Bright Line Forum|Hal Orr||hal@bright.example||4"
+    g.SetCell 1, 4, "Client"
+    CB_T.Eq GridError(s, g), "The Recipients tab has no Organization column, so the book can't tell who the emails are for."
+End Sub
+
 Public Sub Run()
     Layout
+    EmailSheets
 End Sub

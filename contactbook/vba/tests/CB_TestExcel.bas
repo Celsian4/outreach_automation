@@ -76,4 +76,40 @@ Private Sub AttorneyFile(ByVal xl As Object, ByVal folder As String)
     CB_T.Eq ws.PageSetup.FitToPagesWide, 1
     CB_T.Has ws.PageSetup.CenterHeader, "Doe && Roe v. Sample, 2026-12-23"
     wb.Close False
+    Returned xl, folder, path
+End Sub
+
+' What a review leaves on the file, and which tab of a file is read.
+Private Sub Returned(ByVal xl As Object, ByVal folder As String, ByVal path As String)
+    Dim wb As Object, ws As Object, back As TMMap, g As CBGrid, edited As String, grids As Collection
+    CB_T.Start "Struck"
+    edited = TM_Util.PathJoin(folder, "attorney edited.xlsx")
+    Set wb = xl.Workbooks.Open(path)
+    Set ws = wb.Worksheets(1)
+    ws.Range(ws.Cells(3, 1), ws.Cells(3, 7)).Font.Strikethrough = True
+    ws.Cells(5, 4).Font.Strikethrough = True
+    ws.Cells(6, 4).AddComment "hello"
+    wb.SaveAs edited, 51
+    wb.Close False
+    Set back = CB_Excel.ReadReturned(xl, edited, CB_TestSheets.SeededStore())
+    CB_T.Eq back.GetText("Kind"), "attorney"
+    Set g = back.Item("Grid")
+    CB_T.Eq g.Struck(3) & "/" & g.Struck(5) & "/" & g.Struck(6) & "/" & g.Struck(1), "all/part//"
+    CB_T.Start "Comments"
+    CB_T.Has g.Comment(6), "Email: "
+    CB_T.Has g.Comment(6), "hello"
+    CB_T.Eq g.Comment(5), ""
+    CB_T.Eq g.Text(6, 2), "Cy Dunn"
+    CB_T.Start "WhichTab"
+    Set back = CB_Excel.ReadReturned(xl, TM_Util.PathJoin(folder, "merge.xlsx"), CB_TestSheets.SeededStore())
+    CB_T.Eq back.GetText("Kind") & back.Item("Grid").Text(2, 1), "emailann@example.org"
+    Set g = New CBGrid
+    g.Init 1
+    g.AddRow Array("Instructions")
+    Set grids = New Collection
+    grids.Add g
+    grids.Add CB_TestSheets.Sample("Organization")
+    CB_Excel.WriteNewWorkbook xl, TM_Util.PathJoin(folder, "own.xlsx"), Array("Read me", "Our list"), grids
+    Set back = CB_Excel.ReadReturned(xl, TM_Util.PathJoin(folder, "own.xlsx"), CB_TestSheets.SeededStore())
+    CB_T.Eq back.GetText("Kind") & back.Item("Grid").Text(3, 1), "attorneyExample Rights League"
 End Sub

@@ -47,6 +47,16 @@ Failed:
     ReadError = Err.Description
 End Function
 
+Private Sub CopyRows(ByVal source As CBGrid, ByVal into As CBGrid)
+    Dim r As Long, c As Long
+    For r = 1 To source.RowCount()
+        into.AddRow Array("")
+        For c = 1 To source.ColCount()
+            into.SetCell into.RowCount(), c, source.Text(r, c)
+        Next c
+    Next r
+End Sub
+
 Public Sub Run()
     Dim s As CBFakeStore, g As CBGrid, r As Collection, want As String
     Set s = SeededStore()
@@ -100,6 +110,19 @@ Public Sub Run()
     g.Init 2
     g.AddRow Array("Contact", "Email")
     CB_T.Eq ReadError(s, g), "Row 1 has no Organization or Name heading."
+
+    CB_T.Start "TitleAbove"
+    Set g = New CBGrid
+    g.Init 7
+    g.AddRow Array("Doe v. Sample")
+    g.AddRow Array("Amici, as of June 1", "Name")
+    Set r = New Collection
+    CopyRows Sample("Organization"), g
+    CB_T.Eq CB_Import.HeadingRow(s, g), 3
+    Set r = CB_Import.ReadRows(s, g)
+    CB_T.Eq r.Count, 5
+    CB_T.Eq r.Item(2).GetText("SheetRow") & r.Item(2).GetText("Name") & r.Item(2).GetText("Category"), "5Example Rights LeagueAdvocacy Organizations"
+    CB_T.EqNote CB_Import.HeadingRow(s, CB_TestSheets.Sample("Name")), 1, "nothing above"
 
     CB_T.Start "NoCategories"
     Set g = New CBGrid

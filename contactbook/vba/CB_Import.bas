@@ -9,15 +9,16 @@ Private Const ROW_FIELDS As String = "Name Contact Role Email Phone Website Stat
 
 Public Function ReadRows(ByVal store As Object, ByVal grid As CBGrid) As Collection
     Dim fields As Variant, out As Collection, r As Long, row As TMMap, category As String, known As TMMap, usual As TMMap
-    Dim label As String, seenData As Boolean, byFormat As Boolean
-    fields = FieldsOfColumns(store, grid)
+    Dim label As String, seenData As Boolean, byFormat As Boolean, top As Long
+    top = HeadingRow(store, grid)
+    fields = FieldsOfColumns(store, grid, top)
     Set known = KnownCategories(store)
-    Set usual = PopulatedFormats(grid)
+    Set usual = PopulatedFormats(grid, top)
     byFormat = CB_Schema.IsYes(CB_Schema.Setting(store, "category_by_format"))
     Set out = New Collection
-    For r = 2 To grid.RowCount()
+    For r = top + 1 To grid.RowCount()
         If FilledCells(grid, r) > 0 Then
-            Set row = ReadRow(grid, r, fields)
+            Set row = ReadRow(grid, r, fields, top)
             row.Add "Category", category
             If IsNameOnly(grid, r, fields) Then
                 label = row.GetText("Name")
@@ -46,18 +47,56 @@ Public Function ReadRows(ByVal store As Object, ByVal grid As CBGrid) As Collect
     Set ReadRows = out
 End Function
 
-' The field each column fills: "" = ignore the column, "?" = unknown heading (kept in Notes).
-Private Function FieldsOfColumns(ByVal store As Object, ByVal grid As CBGrid) As Variant
-    Dim out() As String, c As Long, map As TMMap, all As Collection, i As Long, key As String
-    Dim nameColumns As Long, plainName As Long, hasContact As Boolean
-    ReDim out(1 To grid.ColCount())
-    Set map = New TMMap
+Private Function Headings(ByVal store As Object) As TMMap
+    Dim all As Collection, i As Long, out As TMMap
+    Set out = New TMMap
     Set all = store.Rows("HeadingMap")
     For i = 1 To all.Count
-        map.Add CB_Text.PlainWords(all.Item(i).GetText("Heading")), all.Item(i).GetText("FieldName")
+        out.Add CB_Text.PlainWords(all.Item(i).GetText("Heading")), all.Item(i).GetText("FieldName")
     Next i
+    Set Headings = out
+End Function
+
+' The row the headings are on: titles may stand above them. The first of the first ten rows with a
+' name heading and two others the book knows, else row 1.
+Public Function HeadingRow(ByVal store As Object, ByVal grid As CBGrid) As Long
+    HeadingRow = FindHeadings(store, grid)
+    If HeadingRow = 0 Then HeadingRow = 1
+End Function
+
+Public Function HasHeadings(ByVal store As Object, ByVal grid As CBGrid) As Boolean
+    HasHeadings = (FindHeadings(store, grid) > 0)
+End Function
+
+Private Function FindHeadings(ByVal store As Object, ByVal grid As CBGrid) As Long
+    Dim map As TMMap, r As Long, c As Long, others As Long, named As Boolean, field As String
+    Set map = Headings(store)
+    For r = 1 To 10
+        others = 0
+        named = False
+        For c = 1 To grid.ColCount()
+            field = map.GetText(CB_Text.PlainWords(grid.Text(r, c)))
+            If field = "Name" Then
+                named = True
+            ElseIf Len(field) > 0 Then
+                others = others + 1
+            End If
+        Next c
+        If named And others >= 2 Then
+            FindHeadings = r
+            Exit Function
+        End If
+    Next r
+End Function
+
+' The field each column fills: "" = ignore the column, "?" = unknown heading (kept in Notes).
+Private Function FieldsOfColumns(ByVal store As Object, ByVal grid As CBGrid, ByVal top As Long) As Variant
+    Dim out() As String, c As Long, map As TMMap, key As String
+    Dim nameColumns As Long, plainName As Long, hasContact As Boolean
+    ReDim out(1 To grid.ColCount())
+    Set map = Headings(store)
     For c = 1 To grid.ColCount()
-        key = CB_Text.PlainWords(grid.Text(1, c))
+        key = CB_Text.PlainWords(grid.Text(top, c))
         out(c) = "?"
         If map.Exists(key) Then out(c) = map.GetText(key)
         If out(c) = "Ignore" Then out(c) = ""
@@ -103,16 +142,16 @@ Private Function KnownCategories(ByVal store As Object) As TMMap
 End Function
 
 ' How the rows with more than one filled cell are formatted.
-Private Function PopulatedFormats(ByVal grid As CBGrid) As TMMap
+Private Function PopulatedFormats(ByVal grid As CBGrid, ByVal top As Long) As TMMap
     Dim out As TMMap, r As Long
     Set out = New TMMap
-    For r = 2 To grid.RowCount()
+    For r = top + 1 To grid.RowCount()
         If FilledCells(grid, r) > 1 Then out.Add grid.FormatKey(r), True
     Next r
     Set PopulatedFormats = out
 End Function
 
-Private Function ReadRow(ByVal grid As CBGrid, ByVal r As Long, ByVal fields As Variant) As TMMap
+Private Function ReadRow(ByVal grid As CBGrid, ByVal r As Long, ByVal fields As Variant, ByVal top As Long) As TMMap
     Dim row As TMMap, names As Variant, i As Long, c As Long, v As String, sep As String
     Set row = New TMMap
     row.Add "SheetRow", r
@@ -124,7 +163,7 @@ Private Function ReadRow(ByVal grid As CBGrid, ByVal r As Long, ByVal fields As 
     For c = 1 To grid.ColCount()
         v = Trim$(grid.Text(r, c))
         If Len(v) > 0 And fields(c) = "?" Then
-            If Len(Trim$(grid.Text(1, c))) > 0 Then v = Trim$(grid.Text(1, c)) & ": " & v
+            If Len(Trim$(grid.Text(top, c))) > 0 Then v = Trim$(grid.Text(top, c)) & ": " & v
             AppendTo row, "Notes", v
         ElseIf Len(v) > 0 And Len(fields(c)) > 0 Then
             AppendTo row, fields(c), v

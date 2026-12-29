@@ -365,3 +365,93 @@ Private Sub AddLine(ByVal g As CBGrid, ByVal heads As Collection, ByVal values A
     Next i
     g.AddRow cells
 End Sub
+
+' ---------------------------------------------------------------- email sheets read as contacts
+
+' An email sheet as Organization, Contact, Role, Email, Amicus ID and Person ID, with a row for
+' each address in To and CC. sheetRows gets the row of the email sheet each came from. A CC address
+' the organization's people have gets that person's name.
+Public Function ContactGrid(ByVal store As Object, ByVal g As CBGrid, ByRef sheetRows As Collection) As CBGrid
+    Dim out As CBGrid, r As Long, i As Long, org As Long, mails As Collection, extra As Collection, name As String, amicusId As Long, who As TMMap, m As CBMatcher, person As String, role As String
+    org = ColumnNamed(g, "organization|organisation|amicus|company|firm")
+    If org = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Sheets", "The Recipients tab has no Organization column, so the book can't tell who the emails are for."
+    Set m = New CBMatcher
+    m.Load store
+    Set sheetRows = New Collection
+    Set out = New CBGrid
+    out.Init 6
+    out.AddRow Array("Organization", "Contact", "Role", "Email", "Amicus ID", "Person ID")
+    For r = 2 To g.RowCount()
+        Set mails = CB_Text.EmailsIn(Cell(g, r, "to|email|emailaddress"))
+        Set extra = CB_Text.EmailsIn(Cell(g, r, "cc"))
+        For i = 1 To extra.Count
+            mails.Add extra.Item(i)
+        Next i
+        name = Trim$(g.Text(r, org))
+        If Len(name) > 0 Or mails.Count > 0 Then
+            person = Trim$(Cell(g, r, "firstname|first") & " " & Cell(g, r, "lastname|last|surname"))
+            If Len(person) = 0 Then person = Cell(g, r, "name|contact|fullname")
+            person = Trim$(Cell(g, r, "prefix") & " " & person)
+            role = Cell(g, r, "title|role|position")
+            amicusId = AmicusOf(m, Cell(g, r, "amicusid"), name)
+            If mails.Count = 0 Then mails.Add ""
+            For i = 1 To mails.Count
+                If i = 1 Then
+                    out.AddRow Array(name, person, role, mails.Item(1), Cell(g, r, "amicusid"), Cell(g, r, "personid"))
+                Else
+                    Set who = PersonAt(store, amicusId, mails.Item(i))
+                    If who Is Nothing Then
+                        out.AddRow Array(name, "", "", mails.Item(i), Cell(g, r, "amicusid"), "")
+                    Else
+                        out.AddRow Array(name, CB_Text.FullName(who), who.GetText("Title"), mails.Item(i), Cell(g, r, "amicusid"), CB_Schema.ShowId("People", who.Item("PersonID")))
+                    End If
+                End If
+                sheetRows.Add r
+            Next i
+        End If
+    Next r
+    Set ContactGrid = out
+End Function
+
+' The first column with one of these headings, written without spaces and in small letters.
+Private Function ColumnNamed(ByVal g As CBGrid, ByVal names As String) As Long
+    Dim list As Variant, i As Long, c As Long
+    list = Split(names, "|")
+    For i = 0 To UBound(list)
+        For c = 1 To g.ColCount()
+            If ColumnNamed = 0 And TM_Util.NormaliseName(g.Text(1, c)) = list(i) Then ColumnNamed = c
+        Next c
+    Next i
+End Function
+
+Private Function Cell(ByVal g As CBGrid, ByVal r As Long, ByVal names As String) As String
+    Cell = Trim$(g.Text(r, ColumnNamed(g, names)))
+End Function
+
+Private Function AmicusOf(ByVal m As CBMatcher, ByVal idText As String, ByVal name As String) As Long
+    Dim id As Long, found As Collection
+    id = CB_Schema.ReadId("Amici", idText)
+    If id > 0 Then
+        If m.Knows(id) Then AmicusOf = m.Resolve(id)
+        Exit Function
+    End If
+    Set found = m.WithName(name)
+    If found.Count = 1 Then AmicusOf = found.Item(1)
+End Function
+
+' The amicus's person with this address, now or before.
+Private Function PersonAt(ByVal store As Object, ByVal amicusId As Long, ByVal email As String) As TMMap
+    Dim people As Collection, i As Long
+    Set PersonAt = Nothing
+    If amicusId = 0 Then Exit Function
+    Set people = store.RowsWith("People", "AmicusID", amicusId)
+    For i = 1 To people.Count
+        If people.Item(i).GetText("Status") <> "Merged" Then
+            If LCase$(people.Item(i).GetText("Email")) = LCase$(email) Then
+                Set PersonAt = people.Item(i)
+                Exit Function
+            End If
+            If InStr("; " & LCase$(people.Item(i).GetText("PreviousEmails")) & ";", "; " & LCase$(email) & ";") > 0 And PersonAt Is Nothing Then Set PersonAt = people.Item(i)
+        End If
+    Next i
+End Function

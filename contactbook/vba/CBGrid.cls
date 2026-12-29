@@ -15,6 +15,7 @@ Private mCells() As String     ' (column, row), so rows can be added
 Private mFormats() As String
 Private mRows As Long
 Private mCols As Long
+Private mMarks As TMMap        ' "struck 5" and "comment 5" for the few rows that have them
 
 Public Sub Init(ByVal colCount As Long)
     mCols = colCount
@@ -76,4 +77,31 @@ End Function
 ' The cell under a heading, trimmed; "" when there is no such column.
 Public Function Under(ByVal r As Long, ByVal heading As String) As String
     Under = Trim$(Text(r, ColumnOf(heading)))
+End Function
+
+' "all" when everything shown on the row is struck through, "part" when some of it is.
+Public Sub SetStruck(ByVal r As Long, ByVal how As String)
+    SetMark "struck " & r, how
+End Sub
+
+Public Function Struck(ByVal r As Long) As String
+    Struck = Mark("struck " & r)
+End Function
+
+' The Excel comments on a row's cells: "Email: hello".
+Public Sub SetComment(ByVal r As Long, ByVal text As String)
+    SetMark "comment " & r, text
+End Sub
+
+Public Function Comment(ByVal r As Long) As String
+    Comment = Mark("comment " & r)
+End Function
+
+Private Sub SetMark(ByVal key As String, ByVal text As String)
+    If mMarks Is Nothing Then Set mMarks = New TMMap
+    mMarks.Add key, text
+End Sub
+
+Private Function Mark(ByVal key As String) As String
+    If Not mMarks Is Nothing Then Mark = mMarks.GetText(key)
 End Function
