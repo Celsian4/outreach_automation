@@ -248,6 +248,8 @@ def test_a_correction_does_not_count_the_whole_index_again(ann, record_home, mon
 
 def test_after_the_warm_up_the_first_correction_counts_nothing_again(data_dir, clock, record_home, monkeypatch):
     add_units(record_home, pane_units())
+    with Index(record_home) as ix:
+        ix.conn.execute("DROP TABLE retexting")            # an index made before corrections were
     app = create_app(data_dir, secret=SECRET, clock=clock, record_home=record_home, local=True, warm=True,
                      embedder_factory=fake_embedder_factory, page_download=pane_pdf)
     app.state.record.warm_thread.join(30)

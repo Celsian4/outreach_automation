@@ -238,10 +238,14 @@ class Index:
             (self.home / "vectors").mkdir(exist_ok=True)
             self.conn = sqlite3.connect(self.home / DB_NAME, isolation_level=None,
                                         check_same_thread=False, timeout=30)
+            self._dir_fd = os.open(self.home, os.O_RDONLY)
+            before = self._stamp()[:-1]
             self.conn.executescript(_SCHEMA)
+            after = self._stamp()[:-1]
+            if after != before:     # tables an older index lacks were added: no passage changed
+                table_mod.carry((*before, 0), (*after, 0))
             self.config = Config(self.conn)
             self._recover()
-            self._dir_fd = os.open(self.home, os.O_RDONLY)
         except BaseException:
             self.close()
             raise
