@@ -2,7 +2,7 @@
 # Import and index the OCR'd Globe pages on Colab, from Google Drive. Paste into a Colab terminal
 # (Google Drive connected first):
 #
-#   curl -fsSL https://raw.githubusercontent.com/Celsian4/outreach_automation/feature/templatemerge/crecsearch/scripts/colab_globe_index.sh -o /content/globe_index.sh && bash /content/globe_index.sh
+#   curl -fsSL https://raw.githubusercontent.com/Celsian4/outreach_automation/main/crecsearch/scripts/colab_globe_index.sh -o /content/globe_index.sh && bash /content/globe_index.sh
 #
 # One command for everything: run it on a CPU runtime to import, then again on an L4 to embed
 # (or only on the L4, which does both). It runs inside tmux, so closing the tab doesn't stop
@@ -12,10 +12,10 @@
 # Settings (environment variables, defaults in brackets): TRIAL [/content/drive/MyDrive/globe-ocr-trial,
 # holding out/ and pdfs/], SAVE [/content/drive/MyDrive/globe-index], CHUNK_MINUTES [60: a copy goes
 # to Drive this often], READERS [32 page files read at once], ALLOW_MISSING [1: import PDFs with
-# pages missing too], BRANCH [feature/templatemerge], CODE [/content/crecsearch-code],
+# pages missing too], BRANCH [main], CODE [/content/crecsearch-code],
 # HOME_DIR [/content/CRECSearch-globe-ocr], HF_TOKEN.
 set -u
-BRANCH=${BRANCH:-feature/templatemerge}
+BRANCH=${BRANCH:-main}
 CODE=${CODE:-/content/crecsearch-code}
 SESSION=globe-index
 LOG=${LOG:-/content/globe-index.log}
