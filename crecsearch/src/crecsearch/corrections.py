@@ -93,11 +93,12 @@ class Saved:
 @dataclass(frozen=True)
 class Effective:
     """What a passage says once its corrections count: `who` and `at` name the latest one, None
-    without one; `waiting`: the index doesn't hold this text yet."""
+    without one; `waiting`: the index doesn't hold this text yet; `original`: as the scan was read."""
     text: str
     who: str | None = None
     at: float | None = None
     waiting: bool = False
+    original: str | None = None
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,7 @@ class _History:
     active: bool                  # a correction still counts
     who: str
     at: float
+    original: str                 # what the first correction was made from
 
 
 def fingerprint(text: str) -> str:
@@ -246,7 +248,7 @@ class Store:
             wanted = steps[last + 1]["before"] if last + 1 < len(steps) else steps[last]["after"]
             named = steps[last]
             out[passage_id] = _History(wanted, frozenset(t for s in steps for t in (s["before"], s["after"])),
-                                       last >= 0, named["who"], named["at"])
+                                       last >= 0, named["who"], named["at"], steps[0]["before"])
         return out
 
     def histories(self, ids: Iterable[str] | None = None) -> dict[str, _History]:
@@ -259,7 +261,8 @@ class Store:
     def _effective(passage: Passage, h: _History | None) -> Effective:
         if h is None or passage.text not in h.known:
             return Effective(passage.text)
-        return Effective(h.wanted, h.who if h.active else None, h.at if h.active else None, h.wanted != passage.text)
+        return Effective(h.wanted, h.who if h.active else None, h.at if h.active else None, h.wanted != passage.text,
+                         h.original)
 
     def effective(self, passages: Sequence[Passage]) -> dict[str, Effective]:
         """What these stored passages say, by passage id, corrections included."""
@@ -387,7 +390,7 @@ def bring_in_line(store: Store, home: Path, embedder: Callable[[Index], object])
             return Outcome(False, changed, reason=BUSY)
         except IndexMissing:
             return Outcome(False, changed, reason=NO_INDEX)
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError, ValueError, RuntimeError):      # the last two: vectors that don't fit it
             log.exception("corrections: the index could not be changed")
             return Outcome(False, changed, reason=NO_WRITE)
 

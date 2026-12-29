@@ -296,6 +296,10 @@ class _Locked:
         with self._lock:
             return self._embedder.query(text)
 
+    def documents(self, texts):
+        with self._lock:
+            return self._embedder.documents(texts)
+
     def __getattr__(self, name):
         return getattr(self._embedder, name)
 
@@ -348,6 +352,7 @@ class RecordSearch:
         self._facts_lock = threading.Lock()
         self.warm_thread: threading.Thread | None = None   # the warm-up, when one was started
         self._warming = False
+        self.corrections = None                            # webapp.corrections.Corrections, once the site has one
         self._model_problem: str | None = None             # what the last try at the model said, until one works
 
     # ---- settings and the index -------------------------------------------------------------
@@ -390,6 +395,10 @@ class RecordSearch:
         with self._facts_lock:
             self._facts = facts
         return facts
+
+    def corrected_labels(self, passages) -> dict[str, str]:
+        """{passage id: "Corrected by Ann, Dec. 29, 2026"} for those of `passages` that were."""
+        return self.corrections.labels(passages) if self.corrections else {}
 
     # ---- the status line and the warm-up ----------------------------------------------------
     def status(self) -> dict[str, str]:
@@ -807,12 +816,13 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     count = int(answer.settings["search_passages"])
     width = int(answer.settings["search_excerpt_chars"])
     cards = []
+    corrected = search.corrected_labels([ph.passage for hit in answer.hits for ph in hit.passages[:count]])
     for number, hit in enumerate(answer.hits, answer.first + 1):
         info = source_info(search.registry, hit.debate.source)
         passages = []
         for ph in hit.passages[:count]:
             text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width)
-            passages.append({"passage": ph.passage,
+            passages.append({"passage": ph.passage, "corrected": corrected.get(ph.passage.passage_id),
                              "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
         cards.append({
             "number": number, "hit": hit, "passages": passages, "source": info.label,
@@ -968,12 +978,15 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
                 return form_page(request, search.missing_text)
         finally:
             ix.close()
+        labels = search.corrected_labels(passages)
+        if search.corrections:                       # one still on its way into the index reads right here already
+            passages = search.corrections.as_corrected(passages)
         words = query_words(q[:MAX_QUERY])
         spans = search_mod.highlights([p.text for p in passages], words) if words else [[] for _ in passages]
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
-                       "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                       "corrected": labels, "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
                        "record": info.group == RECORD_GROUP})
 

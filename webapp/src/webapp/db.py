@@ -42,6 +42,7 @@ DEFAULTS = {
     "search_passages": "1",
     "search_excerpt_chars": "300",
     "search_page_wait_s": "120",
+    "search_corrector_name": "Carter",  # who a correction is by on a site without accounts
 }
 
 _SCHEMA = """
@@ -51,7 +52,8 @@ CREATE TABLE IF NOT EXISTS users (
     totp_secret     TEXT,
     last_totp_step  INTEGER NOT NULL DEFAULT -1,
     failed_count    INTEGER NOT NULL DEFAULT 0,
-    locked_until    REAL NOT NULL DEFAULT 0
+    locked_until    REAL NOT NULL DEFAULT 0,
+    can_correct     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash  TEXT PRIMARY KEY,
@@ -103,6 +105,11 @@ def connect(path: Path) -> sqlite3.Connection:
         try:  # a list made before each search's step times were kept
             conn.execute("ALTER TABLE searches ADD COLUMN steps TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:  # another connection added it just now
+            pass
+    if "can_correct" not in {row["name"] for row in conn.execute("PRAGMA table_info(users)")}:
+        try:  # accounts made before text could be corrected: none may until told so
+            conn.execute("ALTER TABLE users ADD COLUMN can_correct INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
             pass
     return conn
 

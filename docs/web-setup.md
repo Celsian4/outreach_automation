@@ -155,6 +155,9 @@ Connect with `ssh ubuntu@203.0.113.10`, then:
   `otpauth://` line.
 * **Forgotten password:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli reset-password NAME`
 * **New phone:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-totp NAME on`
+* **Let a person correct misread text on the search site:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-correct NAME on`
+  (`off` takes it away; `list-users` shows who may). The server mounts the index read-only for the
+  site, so corrections made there are saved but not yet searchable.
 * **Remove a person:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli remove-user NAME`
   deletes their account and their batches and signs them out at once.
 * **Time zone:** the site shows times (batch list, zip names, reports) in New York time.

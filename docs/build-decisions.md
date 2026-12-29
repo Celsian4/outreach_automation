@@ -671,3 +671,17 @@ Website Review 2: minor (deferred): the table's memory grows with the largest pa
 Website Review 2: minor (deferred): the 8-second reading of the table holds a read lock, so an indexing run's commit waits behind it (within its 30-second wait)
 Website Review 2: minor (deferred): Index.passage_meta and index._passes are no longer used by the search (tests and the check script still use them, with passage_facts and debate_totals)
 Website Review 2: minor (deferred): if the table cannot be read at start for a reason other than the database (out of memory), the status line says the search model is unavailable
+
+## Correcting misread text (2026-12-29)
+
+Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
+
+- Corrections Ruling: the site may now change the index, in one place only, `Index.set_texts`, called by `crecsearch.corrections.bring_in_line`. This narrows the search website's rule that the index is only ever read; everything else on the site still opens it read-only — why: Carter asked for corrected passages to be reindexed.
+- Corrections Ruling: `set_texts` writes the vector before the text, and the text decides whether a correction is done — a stop in between is finished by the next pass, with no new recovery step at open.
+- Corrections Ruling: the record is a file of its own in the site's data folder, with full before and after texts — an index rebuild, swap or replacement can't lose it. Include `corrections.db` in any backup.
+- Corrections Ruling: a passage whose stored text its history doesn't know is never written over; it is listed on the Corrections page — cost if wrong: after a rebuild with other passage settings, corrections must be made again.
+- Corrections Ruling: a shared stretch of fewer than 3 words at the edge of two passages counts as chance, and an edit that runs across the edge of the shared part isn't carried — cost if wrong: the neighbour keeps the misreading until it is corrected itself.
+- Corrections Ruling: permission is per account, off by default, given on the server's command line like every other account change (`webapp.cli set-correct`); the website has no account page to put it on.
+- Corrections Ruling: a corrected passage is placed on its page by its original text first, since the PDF's words hold the same misreadings.
+- Corrections Known limit: the server mounts the index folder read-only for the site, so corrections there are saved but wait until that mount is changed.
+- Corrections Known limit: `redate_globe.py` leaves a unit with a corrected passage as it is and lists it.

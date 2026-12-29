@@ -157,7 +157,11 @@ folder, default the index folder's name with `-site` added, so `~/CRECSearch-sit
 
 What is kept where:
 
-- The index folder is only read. The site never writes there, and it refuses to start if its own
+- Corrections are kept in `corrections.db` in the site's own folder, with the original text. After
+  an index rebuild the site puts them back by itself. Back that file up. The Corrections page
+  lists them and can undo them.
+- The index folder is only read, with one exception: a correction of misread text ("Correct the
+  text", beside the scanned page) is written into its passage. The site writes nothing else there, and it refuses to start if its own
   folder is inside the index folder.
 - `~/CRECSearch-site` holds the site's settings and your past searches (`site.db`) and the page
   images it has shown (`page-cache`, kept under the size set on the Settings page). Deleting the

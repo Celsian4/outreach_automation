@@ -729,7 +729,7 @@ SEARCH_PAGE_DEFAULTS = {
     "search_year_from": "0", "search_year_to": "0", "search_keep": "500", "search_default_sources": "",
     "search_hide_index_pages": "1", "search_private_laws": "0", "search_history_keep": "200",
     "search_kept_lists": "20", "search_page_cache_mb": "2000", "search_passages": "1",
-    "search_excerpt_chars": "300", "search_page_wait_s": "120"}
+    "search_excerpt_chars": "300", "search_page_wait_s": "120", "search_corrector_name": "Carter"}
 
 
 def _setting(data_dir, name):
@@ -751,7 +751,7 @@ def test_search_page_defaults_are_settings(signed_in, data_dir):
     assert "Record search: results shown at a time" in page
     assert "Record search: first year filled in on the form (0 = no limit)" in page
     assert set(webapp_app.SETTING_FLAGS) == {"search_hide_index_pages", "search_private_laws"}
-    assert set(webapp_app.SETTING_TEXT) == {"helo_name", "search_default_sources"}
+    assert set(webapp_app.SETTING_TEXT) == {"helo_name", "search_default_sources", "search_corrector_name"}
     assert all(webapp_app.SETTING_LABELS[n].startswith("Record search: ") for n in SEARCH_PAGE_DEFAULTS)
 
 

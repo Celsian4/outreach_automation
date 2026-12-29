@@ -34,7 +34,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
-from . import compare, history, pagepane
+from . import compare, corrections, history, pagepane
 from . import search as record_search
 
 HERE = Path(__file__).parent
@@ -50,6 +50,7 @@ _MB = 1 << 20
 # Suggestions for the batch page's Font box (any font name can be typed).
 FONT_CHOICES = ["same as template", "Aptos", "Arial", "Calibri", "Cambria", "Georgia", "Segoe UI",
                 "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"]
+CORRECTION_BODY = 1024 * 1024  # one passage's corrected text, as a form sends it
 SMALL_BODY = 64 * 1024  # sign-in, settings and button forms
 FORM_OVERHEAD = _MB  # multipart headers and fields around the uploaded bytes
 # Upper bounds, so one account can't switch off lockout or rate limiting, or lift the
@@ -89,7 +90,7 @@ SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
                "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
                "search_page_wait_s": 5}
 SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
-SETTING_TEXT = ("helo_name", "search_default_sources")  # everything else is a whole number
+SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")  # everything else is a whole number
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
@@ -142,6 +143,7 @@ SETTING_LABELS = {
     "search_page_wait_s": "Record search: longest wait for a page image to download (seconds)",
     "search_passages": "Record search: passages shown for each result",
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
+    "search_corrector_name": "Record search: name on corrections made on a site without accounts",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
     "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
                    "(a change takes effect after running update.sh on the server)",
@@ -346,7 +348,7 @@ class _Guard:
         if scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send_secure)
 
-        limit = SMALL_BODY
+        limit = CORRECTION_BODY if path == "/record/correct" else SMALL_BODY
         if _UPLOAD_PATH.match(path):
             limit = await run_in_threadpool(self.site.setting_int, "max_batch_mb") * _MB + FORM_OVERHEAD
         too_large = Response("That upload is too large for this site's limits.",
@@ -487,6 +489,12 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
             else:
                 values[name] = ",".join(wanted)
             continue
+        if name == "search_corrector_name":
+            if not text or len(text) > 60 or not text.isprintable():
+                errors.append(f"{label}: enter a name of up to 60 characters.")
+            else:
+                values[name] = text
+            continue
         if name == "helo_name":
             labels = text.rstrip(".").split(".") if text else []
             if text and (len(text) > 253 or not all(_HOST_LABEL.match(p) for p in labels)):
@@ -578,8 +586,11 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     app.state.record = record_search.add_routes(app, site=site, render=render, record_home=record_dir,
                                                 embedder_factory=embedder_factory, warm=warm)
+    app.state.corrections = corrections.add_routes(app, site=site, render=render, require_csrf=require_csrf,
+                                                   search=app.state.record, watch=warm and local)
     app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
-                                         download=page_download, fetch=page_fetch)
+                                         download=page_download, fetch=page_fetch, corrections=app.state.corrections,
+                                         csrf=lambda request: auth.csrf_token(request.state.token, secret=secret))
     history.add_routes(app, site=site, render=render, require_csrf=require_csrf)
     compare.add_routes(app, site=site, render=render, require_csrf=require_csrf, search=app.state.record,
                        validate=_validate_settings)

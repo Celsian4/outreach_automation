@@ -14,6 +14,7 @@
   {% for p, spans in passages %}
   <section class="result passage">
     <blockquote>{{ helpers.marked(p.text, spans) }}</blockquote>
+    <p class="corrected"{% if not corrected.get(p.passage_id) %} hidden{% endif %}>{{ corrected.get(p.passage_id, "") }}</p>
     <p class="cite"><span class="citation">{{ p.citation }}</span>
       <button type="button" class="copy-citation" data-citation="{{ p.citation }}">Copy citation</button>
       <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}"{% set page_from = helpers.page_from(p) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>
