@@ -115,7 +115,11 @@ def main(argv=None) -> int:
     if args.stand_in_model:
         from webapp.testing import fake_embedder_factory
         extra["embedder_factory"] = fake_embedder_factory
-    app = create_app(out / "site-data", secret=secrets.token_urlsafe(32), record_home=home, local=True, warm=False, **extra)
+    app = create_app(out / "site-data", secret=secrets.token_urlsafe(32), record_home=home, local=True, warm=True, **extra)
+    t = time.perf_counter()
+    app.state.record.warm_thread.join()     # as in use: the site gets ready when it starts
+    report["warm_up_s"] = round(time.perf_counter() - t, 1)
+    print(f"site ready in {report['warm_up_s']} s", flush=True)
 
     def look(passage_id: str):
         with Index(home, readonly=True) as ix:
@@ -142,12 +146,15 @@ def main(argv=None) -> int:
                                                    "text": " ".join(words)})
             took = round(time.perf_counter() - t, 2)
             got = r.json()
+            t = time.perf_counter()
+            site.get("/record/corrections")
+            page_s = round(time.perf_counter() - t, 2)
             text, vec, found = look(passage_id)
             good = r.status_code == 200 and got.get("applied") and WORD in text and found and vec != olds[passage_id][1]
             wrong += [] if good else [f"save {passage_id}: {r.status_code} {got}"]
-            report["saves"].append({"year": year, "passages_in_year": rows, "seconds": took, "ok": bool(good),
+            report["saves"].append({"year": year, "passages_in_year": rows, "seconds": took, "next_page_s": page_s, "ok": bool(good),
                                     "passages_changed": len(got.get("passages", []))})
-            print(f"{year} ({rows:,} passages): saved in {took} s, {len(got.get('passages', []))} passage(s) changed, "
+            print(f"{year} ({rows:,} passages): saved in {took} s, next page {page_s} s, {len(got.get('passages', []))} passage(s) changed, "
                   f"{'ok' if good else 'WRONG'}", flush=True)
         page = site.get("/record/corrections").text
         csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
