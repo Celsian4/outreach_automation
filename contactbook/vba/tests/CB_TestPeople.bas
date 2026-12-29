@@ -164,6 +164,15 @@ Public Sub Run()
     CB_T.Has Applied(s, g), "is now part of P10002"
     CB_T.Has PairError(s, "P10003 P10002"), "P10003 was merged into P10002"
 
+    CB_T.Start "SheetOfTheOtherAmicus"
+    Set s = TwoAnns(10002)
+    Set g = CB_People.MergeGrid(s, 10001, 10003)
+    CB_T.Has Applied(s, g), "is now part of P10001"
+    none = CB_Propose.FindPerson(s, 10002, "Anne Po", "ann@new.example") Is Nothing
+    CB_T.EqNote none, True, "their old amicus doesn't get someone else's contact"
+    CB_T.Eq CB_Propose.MergedAway(s, 10002, "Anne Po", "ann@new.example"), "P10001 Ann Poe of A10001"
+    CB_T.Eq CB_Propose.MergedAway(s, 10002, "Dee Lane", "dee@example.edu") & CB_Propose.MergedAway(s, 10001, "Anne Po", ""), ""
+
     CB_T.Start "TwoAmici"
     Set s = TwoAnns(10002)
     s.Update "People", 10002, CB_Schema.RowOf("IsPrimary", "yes", "Status", "Current")

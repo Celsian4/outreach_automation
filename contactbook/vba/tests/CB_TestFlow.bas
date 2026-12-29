@@ -47,6 +47,8 @@ Private Sub Edits()
     CB_T.Eq Found(s, "academic"), "10002 tag Academic|"
     CB_T.Eq Found(s, "a10002"), "10002 ID|"
     CB_T.Eq Found(s, "P10001"), "10001 contact Ann Poe ann@example.org|"
+    CB_T.Eq Found(s, "ann@example.org; "), "10001 contact Ann Poe ann@example.org|"
+    CB_T.EqNote Found(s, ";"), "", "nothing left to look for"
     CB_T.EqNote Found(s, "acad"), "10002 tag Academic|", "a tag while it is typed"
     CB_T.EqNote Found(s, "demic"), "", "but only from its start"
     s.Insert "Amici", CB_Schema.RowOf("AmicusName", "Civil Copyrights Group", "Status", "Active")

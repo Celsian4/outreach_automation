@@ -177,6 +177,7 @@ Private Function OpenBook() As String
         Remember "Case", ""
         Remember "ImportFile", ""
         Remember "ImportPath", ""
+        Remember "ImportChoices", ""
         Remember "ImportCase", ""
         Remember "ListCase", ""
         Remember "TablesSaved", ""
@@ -311,7 +312,9 @@ Private Sub CheckColumns(ByVal caseId As Long)
     now0 = ChoicesOn(SheetFor("Columns", caseId))
     On Error GoTo 0
     If now0 <> State("ImportChoices") Then Fail "The Columns sheet was changed after Review was made, so nothing was saved. Press Use these columns to make Review again with the change, or put the Columns sheet back as it was."
+    Exit Sub
 Unreadable:
+    If InStr(Err.Description, "There is no Columns sheet") = 0 Then Fail Err.Description
 End Sub
 
 Private Sub PutReview(ByVal both As TMMap, ByVal path As String, ByVal caseId As Long, ByVal choices As String)
@@ -377,6 +380,7 @@ Private Function ApplyImport() As String
     ApplyImport = CB_Flow.ApplyImport(Book(), review, categories, caseId, State("ImportFile"))
     Remember "ImportFile", ""
     Remember "ImportPath", ""
+    Remember "ImportChoices", ""
     Remember "ImportCase", ""
     ApplyImport = ApplyImport & Cleared("Review|Categories|Columns")
 End Function

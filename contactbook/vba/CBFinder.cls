@@ -140,6 +140,9 @@ Public Function Find(ByVal text As String) As Collection
     End If
     words = CB_Text.PlainWords(text)
     plain = LCase$(Trim$(text))
+    Do While Len(plain) > 0 And InStr(";,>", Right$(plain, 1)) > 0      ' a pasted address
+        plain = Trim$(Left$(plain, Len(plain) - 1))
+    Loop
     If Len(words) > 0 Then
         For pass = 1 To 2
             For i = 1 To mCount

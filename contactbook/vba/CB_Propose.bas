@@ -232,6 +232,16 @@ Public Function FindPerson(ByVal store As Object, ByVal amicusId As Long, ByVal 
             Exit Function
         End If
     Next i
+    Set hit = MergedInto(store, people, contact, email)
+    If hit Is Nothing Then Exit Function
+    If hit.Item("AmicusID") = amicusId Then Set FindPerson = hit
+End Function
+
+' Whoever the person on the sheet was merged into, or Nothing.
+Private Function MergedInto(ByVal store As Object, ByVal people As Collection, ByVal contact As String, ByVal email As String) As TMMap
+    Dim i As Long, p As TMMap, hit As TMMap, name As String
+    Set MergedInto = Nothing
+    name = CB_Text.NormalPerson(contact)
     For i = 1 To people.Count
         Set p = people.Item(i)
         If p.GetText("Status") = "Merged" Then
@@ -239,13 +249,23 @@ Public Function FindPerson(ByVal store As Object, ByVal amicusId As Long, ByVal 
                 Set hit = store.Find("People", CB_People.Survivor(store, p.Item("PersonID")))
                 If Not hit Is Nothing Then
                     If hit.GetText("Status") <> "Merged" Then
-                        Set FindPerson = hit
+                        Set MergedInto = hit
                         Exit Function
                     End If
                 End If
             End If
         End If
     Next i
+End Function
+
+' "P10001 Ann Poe of A10001" when the person was merged into someone of another amicus, or "".
+' An import then adds them as a new contact of the amicus on the sheet, and Review says so.
+Public Function MergedAway(ByVal store As Object, ByVal amicusId As Long, ByVal contact As String, ByVal email As String) As String
+    Dim hit As TMMap
+    Set hit = MergedInto(store, store.RowsWith("People", "AmicusID", amicusId), contact, email)
+    If hit Is Nothing Then Exit Function
+    If hit.Item("AmicusID") = amicusId Then Exit Function
+    MergedAway = CB_Schema.ShowId("People", hit.Item("PersonID")) & " " & CB_Text.FullName(hit) & " of " & CB_Schema.ShowId("Amici", hit.Item("AmicusID"))
 End Function
 
 ' The address is the person's (with earlier, also one they had before), and the names don't say otherwise.
@@ -268,8 +288,11 @@ Private Sub CompareContact(ByVal store As Object, ByVal m As CBMatcher, ByVal ro
         row.Add "Differences", "New contact"
         If Len(row.GetText("Email")) > 0 Then Set p = FindPerson(store, m.Resolve(amicusId), "", row.GetText("Email"))
         If Not p Is Nothing Then row.Add "Differences", "New contact (that email is also " & CB_Text.FullName(p) & "'s)"
+        d = MergedAway(store, m.Resolve(amicusId), row.GetText("Contact"), row.GetText("Email"))
+        If Len(d) > 0 Then row.Add "Differences", "New contact (merged earlier into " & d & ")"
         Exit Sub
     End If
+    If CB_Apply.IsEarlier(p, row.GetText("Email")) Then AddReason row, row.GetText("Email") & " is an earlier address of " & Trim$(CB_Schema.ShowId("People", p.Item("PersonID")) & " " & CB_Text.FullName(p))
     If Not CB_Apply.IsEarlier(p, row.GetText("Email")) Then d = Difference("Email", p.GetText("Email"), row.GetText("Email"))
     d = d & _
         Difference("Role", p.GetText("Title"), row.GetText("Role")) & _
