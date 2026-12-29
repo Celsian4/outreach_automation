@@ -9,7 +9,7 @@ the first time.
 
 ## 1. Get the files
 
-1. Open <https://github.com/Celsian4/outreach_automation/tree/feature/templatemerge> (sign in to GitHub),
+1. Open <https://github.com/Celsian4/outreach_automation> (sign in to GitHub),
    click **Code > Download ZIP**, and unzip it, for example to
    `Documents\TemplateMerge`.
 2. You will use two folders from it: `templatemerge\vba` (the macro) and `templatemerge\vba\tests`
