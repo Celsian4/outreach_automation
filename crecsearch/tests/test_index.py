@@ -758,3 +758,98 @@ def test_fts_equal_scores_order_by_rowid(ix):
     hits = ix.fts(["wool"], ALL, 10)
     assert [h[0] for h in hits] == sorted(h[0] for h in hits)
     assert ix.fts(["wool"], ALL, 2) == hits[:2]
+
+
+# ---- keyword ranking inside the keyword index (and the small lookups beside it) -------------
+
+def reference_fts(ix: Index, words, flt, limit):
+    """The join query `fts` used before, kept here as the yardstick."""
+    expr = index_mod._match_expression(words)
+    if not expr or limit <= 0:
+        return []
+    flt = flt or IndexFilters()
+    sql = ("SELECT p.id, bm25(passages_fts) AS score FROM passages_fts "
+           "JOIN passages p ON p.id = passages_fts.rowid WHERE passages_fts MATCH ?")
+    params: list = [expr]
+    if flt.year_from is not None:
+        sql += " AND p.year >= ?"
+        params.append(flt.year_from)
+    if flt.year_to is not None:
+        sql += " AND p.year <= ?"
+        params.append(flt.year_to)
+    for col, values in (("chamber", flt.chambers), ("source", flt.sources)):
+        if values is not None:
+            values = sorted(values)
+            sql += f" AND p.{col} IN ({','.join('?' * len(values))})"
+            params += values
+    sql += " ORDER BY score, p.id LIMIT ?"
+    params.append(limit)
+    return [(rowid, -float(score)) for rowid, score in ix.conn.execute(sql, params)]
+
+
+def _fts_texts(tag: str, n: int) -> list[str]:
+    """n passages: "tariff" in all of them (1-3 times, so scores differ and some tie), "wool" in
+    every other one, "duty" in every third; padded with words no query uses."""
+    out = []
+    for i in range(n):
+        words = ["tariff"] * (1 + i % 3) + (["wool"] if i % 2 == 0 else []) + (["duty"] if i % 3 == 0 else [])
+        out.append(" ".join(words + [f"{tag}{i}w{j}" for j in range(4 + i % 5)]))
+    return out
+
+
+@pytest.fixture
+def fts_corpus(tmp_path):
+    home = tmp_path / "fts"
+    units = [
+        (f.unit("S1875", source="CRECB-scanned", day=date(1875, 2, 3), chamber="senate", edition="bound"), 12),
+        (f.unit("H1885", source="CRECB-scanned", day=date(1885, 2, 3), chamber="house", edition="bound"), 11),
+        (f.unit("G1860", source="globe", day=date(1860, 5, 1), chamber="house", edition="bound"), 9),
+        (f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound"), 8),
+    ]
+    with Index(home) as ix:
+        for seed, (u, n) in enumerate(units):
+            texts = _fts_texts(u.unit_id, n)
+            add(ix, u, texts[: n // 2], texts[n // 2:], seed=seed)
+        ix.flush_shards()
+    index = Index(home, readonly=True)
+    yield index
+    index.close()
+
+
+FTS_FILTERS = [IndexFilters(), IndexFilters(year_from=1880), IndexFilters(year_to=1875),
+               IndexFilters(chambers={"house"}), IndexFilters(sources={"statutes"}),
+               IndexFilters(1870, 1890, {"senate"}, {"CRECB-scanned", "globe"})]
+
+
+@pytest.mark.parametrize("flt", FTS_FILTERS)
+@pytest.mark.parametrize("limit", [1, 3, 500])
+def test_fts_matches_the_join_query(fts_corpus, flt, limit):
+    for words in (["tariff"], ["tariff", "wool", "duty"], ["absentword"]):
+        assert fts_corpus.fts(words, flt, limit) == reference_fts(fts_corpus, words, flt, limit)
+    assert len(reference_fts(fts_corpus, ["tariff"], IndexFilters(), 500)) == 40  # the yardstick sees them all
+
+
+def test_fts_fetches_again_when_filters_drop_rows(fts_corpus, monkeypatch):
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    for flt in FTS_FILTERS:
+        assert fts_corpus.fts(["tariff"], flt, 5) == reference_fts(fts_corpus, ["tariff"], flt, 5)
+
+
+def test_fts_ranks_without_joining_passages(fts_corpus):
+    seen: list[str] = []
+    fts_corpus.conn.set_trace_callback(seen.append)
+    try:
+        assert len(fts_corpus.fts(["tariff"], None, 3)) == 3
+    finally:
+        fts_corpus.conn.set_trace_callback(None)
+    assert seen and not any("JOIN passages" in s for s in seen)
+
+
+def test_passage_meta_passage_and_chambers(fts_corpus):
+    rowid, _ = fts_corpus.fts(["tariff"], IndexFilters(sources={"statutes"}), 1)[0]
+    p = fts_corpus.passages([rowid])[0]
+    assert fts_corpus.passage_meta([rowid, 10 ** 9]) == {rowid: ("statutes", 1890, "public-law")}
+    assert fts_corpus.passage(p.passage_id) == p
+    assert fts_corpus.passage("nope") is None
+    assert fts_corpus.chambers() == {"CRECB-scanned": {"senate", "house"}, "globe": {"house"},
+                                     "statutes": {"public-law"}}
