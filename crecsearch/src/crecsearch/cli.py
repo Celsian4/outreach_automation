@@ -1030,7 +1030,7 @@ INSPECT_CACHE = "viewer-cache"
 def cmd_inspect(args, deps: Deps, argv) -> int:
     """A local page showing how units go from PDF to OCR text to paragraphs and passages."""
     from crecsearch.viewer.catalog import Catalog
-    from crecsearch.viewer.pdfcache import PdfCache, can_render
+    from crecsearch.pagecache import PdfCache, can_render
     from crecsearch.viewer.server import Viewer, load_words, make_server
 
     home = _home(args, deps)

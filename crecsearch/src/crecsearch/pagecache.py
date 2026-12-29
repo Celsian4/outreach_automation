@@ -1,7 +1,8 @@
-"""Granule PDFs for the viewer: downloaded from govinfo's public links on first view (no API key),
-kept in a cache folder of bounded size (oldest viewed removed first), and pages rendered to PNG
-with pypdfium2 when it is installed (`pip install -e "./crecsearch[viewer]"`). Without it the page
-shows the PDF itself in the browser's own viewer.
+"""Page images, for the viewer (`crecsearch inspect`) and the search website: granule PDFs
+downloaded from govinfo's public links on first view (no API key), kept in a cache folder of
+bounded size (oldest viewed removed first), and pages rendered to PNG with pypdfium2 when it is
+installed (`pip install -e "./crecsearch[viewer]"`). Without it the viewer shows the PDF itself in
+the browser's own viewer. `page_link` reads which page a passage's stored link names.
 """
 from __future__ import annotations
 
@@ -10,15 +11,55 @@ import io
 import os
 import re
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-__all__ = ["PdfCache", "RendererMissing", "can_render"]
+__all__ = ["PageLink", "PdfCache", "RendererMissing", "can_render", "page_link"]
 
 ALLOWED_HOSTS = {"www.govinfo.gov"}  # public links only: no API key is ever sent
 IMAGE_HOSTS = {"archive.org"}        # Internet Archive leaf images (the Globe)
 DEFAULT_CACHE_MB = 2000
+
+
+_ITEM = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_LEAF_PATH = re.compile(rf"/details/({_ITEM})/page/n(\d+)(?:/.*)?")
+
+
+@dataclass(frozen=True)
+class PageLink:
+    """The page a passage's stored link names."""
+    kind: str        # "pdf": a govinfo PDF; "leaf": an Internet Archive page image
+    url: str         # the PDF's address without its fragment ("" for a leaf)
+    page: int        # from 0: the PDF page, or the leaf
+    ident: str = ""  # the Internet Archive item, for a leaf
+
+
+def page_link(pdf_url: str) -> PageLink | None:
+    """Which page of which PDF (`...pdf#page=3`, pages from 1; no fragment: the first page) or
+    which Internet Archive leaf (`.../details/<item>/page/n41/...`) a stored link names. None for
+    anything else: only https links to the hosts the cache may fetch from are read."""
+    try:
+        parts = urlparse(pdf_url or "")
+    except ValueError:
+        return None
+    if parts.scheme != "https":
+        return None
+    host = parts.hostname or ""
+    if host in ALLOWED_HOSTS and parts.path.lower().endswith(".pdf"):
+        page = 1
+        if parts.fragment:
+            m = re.fullmatch(r"page=(\d+)", parts.fragment)
+            if not m or int(m.group(1)) < 1:
+                return None
+            page = int(m.group(1))
+        return PageLink("pdf", pdf_url.split("#", 1)[0], page - 1)
+    if host in IMAGE_HOSTS:
+        m = _LEAF_PATH.fullmatch(parts.path)
+        if m and ".." not in m.group(1):
+            return PageLink("leaf", "", int(m.group(2)), m.group(1))
+    return None
 
 
 class RendererMissing(RuntimeError):
