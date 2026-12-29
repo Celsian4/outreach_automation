@@ -3,14 +3,18 @@
 {% block content %}
 <p><a href="/record">Record search</a></p>
 <h1>{{ debate.heading }}</h1>
-<p class="muted">{{ helpers.chamber(debate.chamber) }}, {{ helpers.date(debate.date) }}
-  ({{ helpers.congress(unit.congress, unit.session) }}) - {{ debate.source }}
-  <a href="{{ unit.details_url }}" rel="noopener noreferrer">govinfo</a></p>
+<p class="muted"><span class="source">{{ source }}</span> {{ kind }}, {{ helpers.date(debate.date) }}
+  ({{ helpers.congress(unit.congress, unit.session) }})
+  {% if unit.details_url %}<a href="{{ unit.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}</p>
 {% if unit.scanned %}<p class="scanned">{{ scanned_label }}</p>{% endif %}
 {% for p, spans in passages %}
-<section class="card">
+<section class="card passage">
   <blockquote>{{ helpers.marked(p.text, spans) }}</blockquote>
-  <p>{{ p.citation }} <a href="{{ p.pdf_url }}" rel="noopener noreferrer">PDF page</a></p>
+  <p class="cite"><span class="citation">{{ p.citation }}</span>
+    <button type="button" class="copy-citation" data-citation="{{ p.citation }}">Copy citation</button>
+    <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}">See it on the page</button>
+    {% if p.pdf_url %}<a href="{{ p.pdf_url }}" rel="noopener noreferrer">Open the PDF</a>{% endif %}</p>
 </section>
 {% endfor %}
 {% endblock %}
+{% block scripts %}<script src="/static/record.js"></script>{% endblock %}

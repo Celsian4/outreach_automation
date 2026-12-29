@@ -561,8 +561,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
             return JSONResponse({"detail": message}, status_code=exc.status_code)
         return render(request, "base.html", {"error": message}, exc.status_code)
 
-    record_search.add_routes(app, site=site, render=render, record_home=record_dir,
-                             embedder_factory=embedder_factory)
+    app.state.record = record_search.add_routes(app, site=site, render=render, record_home=record_dir,
+                                                embedder_factory=embedder_factory)
 
     # --- sign-in -------------------------------------------------------------------------
 

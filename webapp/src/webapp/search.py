@@ -1,19 +1,24 @@
-"""The Record search page: form, results, spreadsheet export and per-debate passages.
+"""The Record search page: the form, ranked results in tabs, paging, export and the whole debate.
 
-No search logic lives here: it calls ``crecsearch.search.search`` against a fresh read-only
-index per request and formats the answer. Searches run in worker threads (``def`` endpoints),
-so a slow one doesn't block other pages.
+No search logic lives here. A search is ranked once by ``crecsearch.search.rank``, one list per
+group of sources (the debates; the Statutes), and the lists are kept in memory (``rankings``), so
+another tab, "Show the next 25" or a reload opens more of them with ``open_page`` instead of
+searching again. Every request opens the index afresh, read-only. Searches run in worker threads
+(``def`` endpoints), so a slow one doesn't block other pages.
 """
 from __future__ import annotations
 
 import io
 import logging
+import os
+import re
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import openpyxl
 from fastapi import Request
@@ -25,29 +30,38 @@ from starlette.exceptions import HTTPException
 from crecsearch import search as search_mod
 from crecsearch.config import DEFAULTS as INDEX_DEFAULTS
 from crecsearch.embed import ModelNotInstalled
-from crecsearch.index import Index, IndexMissing
-from crecsearch.search import Filters, SearchSettings, query_words
+from crecsearch.groups import RECORD_CHAMBERS, RECORD_GROUP, Group, search_groups, source_info
+from crecsearch.index import DB_NAME, Index, IndexMissing
+from crecsearch.search import Filters, Ranking, SearchSettings, Timings, query_words
+from crecsearch.sources import DEFAULT_REGISTRY
 
 from . import db
+from .rankings import KeptRankings
 
 NOT_INDEXED = "The Record index isn't on this server yet. Run crecsearch sync from the Mac."
-SCANNED_LABEL = "Scanned text: check the PDF before quoting."
+LOCAL_NOT_INDEXED = "No index found at {folder}. Start the site with --index and your index folder."
+SCANNED_LABEL = "Scanned text: check the page before quoting."
 MODEL_UNAVAILABLE = "The search model couldn't be loaded, so searching is unavailable. Try again later."
 MODEL_NOT_INSTALLED = ("Search model not installed on this server, so searching is unavailable. "
                        "Whoever runs the site: see \"Search model\" in crecsearch/README.md.")
 MODEL_MISMATCH = "The search model doesn't match the index, so searching is unavailable until the index is rebuilt."
 SEARCH_FAILED = "The search hit an unexpected problem and couldn't finish. Try again, or tell whoever runs this site."
+NO_TOPIC = "Enter a topic to search for."
+NOTHING_MATCHED = "Nothing matched. Try other words, more sources or wider years."
 MODEL_RETRY_SECONDS = 60
 log = logging.getLogger("webapp")
 MAX_QUERY = search_mod.MAX_QUERY_CHARS
-CHAMBERS = {"house": "House", "senate": "Senate", "extensions": "Extensions of Remarks"}
+MAX_PER = 200
+PER_CHOICES = (25, 50, 100)
+CHAMBERS = {"senate": "Senate", "house": "House", "extensions": "Extensions of Remarks",
+            "digest": "Daily Digest"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EXPORT_COLUMNS = ("Citation", "Heading", "Date", "Chamber", "Source", "Excerpt", "PDF link",
                   "govinfo link")
-SEARCH_SETTINGS = ("search_meaning_pct", "search_candidates", "search_results", "search_focus_pct",
-                   "search_match_threshold_pct", "search_year_from", "search_slow_ms")
+SEARCH_SETTINGS = tuple(name for name in db.DEFAULTS if name.startswith("search_"))
 _MONTHS = ("Jan.", "Feb.", "Mar.", "Apr.", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec.")
 _ORDINAL = {1: "1st", 2: "2d", 3: "3d"}
+_SPACE = re.compile(r"\s")
 
 
 class _Problem(Exception):
@@ -58,8 +72,13 @@ class _Problem(Exception):
         self.message, self.status = message, status
 
 
-def chamber_label(chamber: str) -> str:
-    return CHAMBERS.get(chamber, chamber.capitalize())
+# ---- small formatting helpers ---------------------------------------------------------------
+
+def chamber_label(chamber: str, labels: dict[str, str] | None = None) -> str:
+    """A chamber, or a kind of statute (`labels`: the source's own names for its kinds)."""
+    if labels and chamber in labels:
+        return labels[chamber]
+    return CHAMBERS.get(chamber, chamber.replace("-", " ").capitalize())
 
 
 def long_date(d: date) -> str:
@@ -69,11 +88,6 @@ def long_date(d: date) -> str:
 def congress_label(congress: int, session: int) -> str:
     suffix = "th" if 10 <= congress % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(congress % 10, "th")
     return f"{congress}{suffix} Cong., {_ORDINAL.get(session, f'{session}th')} Sess."
-
-
-def focus_label(matched: int, total: int) -> str:
-    share = matched / total if total else 0
-    return "high" if share >= 0.5 else "medium" if share >= 0.2 else "low"
 
 
 def marked(text: str, spans) -> Markup:
@@ -88,6 +102,84 @@ def marked(text: str, spans) -> Markup:
         pos = end
     out.append(escape(text[pos:]))
     return Markup("").join(out)
+
+
+def excerpt(text: str, spans, width: int) -> tuple[str, list[tuple[int, int]], bool, bool]:
+    """At most `width` characters of `text` around its first marked word, cut at word ends:
+    (the cut text, the spans moved with it, whether the start was cut, whether the end was)."""
+    spans = sorted(spans)
+    if len(text) <= width:
+        return text, list(spans), False, False
+    first, first_end = spans[0] if spans else (0, 0)
+    start = min(max(first - width // 4, 0), len(text) - width)
+    end = start + width
+    if start > 0:  # begin at a word, unless that would pass the marked one
+        gap = _SPACE.search(text, start - 1, max(first, start))
+        if gap:
+            start = gap.end()
+    if end < len(text) and not text[end].isspace():  # end at a word's end, keeping the marked one
+        floor = max(first_end, start)
+        cut = max((m.start() for m in _SPACE.finditer(text, floor, end)), default=-1)
+        if cut > floor:
+            end = cut
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    moved = [(max(a, start) - start, min(b, end) - start) for a, b in spans if a < end and b > start]
+    return text[start:end], moved, start > 0, end < len(text)
+
+
+def tab_slug(title: str) -> str:
+    """A group of sources as it is named in the address: "debates" for the Record's."""
+    if title == RECORD_GROUP:
+        return "debates"
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+def tab_label(title: str) -> str:
+    return "Debates" if title == RECORD_GROUP else title
+
+
+def seconds(ms: float) -> str:
+    return f"{ms / 1000:.1f} s"
+
+
+def steps_line(timings: Timings, mix: int) -> str:
+    """How long each step of a fresh search took, in the page's words (steps that did not run
+    for this balance of meaning and exact words are left out)."""
+    steps = []
+    if mix > 0:
+        steps += [("reading your words", timings.embed), ("meaning", timings.scan),
+                  ("looking up matches", timings.lookup)]
+    if mix < 100:
+        steps.append(("exact words", timings.keyword))
+    steps += [("ranking", timings.group), ("opening results", timings.open)]
+    return f"Took {seconds(timings.total)}: " + ", ".join(f"{name} {seconds(ms)}" for name, ms in steps) + "."
+
+
+def results_line(shown: int, kept: int, found: int) -> str:
+    if kept == 1:
+        return "1 match"
+    return f"1 to {shown:,} of the {kept:,} best matches" if found > kept else f"1 to {shown:,} of {kept:,} matches"
+
+
+def years_text(first: int | None, last: int | None) -> str:
+    if first and last:
+        return str(first) if first == last else f"{first} to {last}"
+    return f"From {first}" if first else f"Up to {last}" if last else "All years"
+
+
+# ---- the index ------------------------------------------------------------------------------
+
+def index_stamp(record_home: Path) -> tuple:
+    """What tells one index from another at `record_home`: its database's inode, modified time
+    and size. A kept list or a cached fact made under another stamp is never used."""
+    try:
+        st = os.stat(Path(record_home) / DB_NAME)
+    except OSError:
+        raise IndexMissing(NOT_INDEXED) from None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
 def _open(record_home: Path) -> Index:
@@ -111,14 +203,21 @@ def index_settings(record_home: Path) -> list[tuple[str, str]] | None:
         ix.close()
 
 
-def _coverage_summary(coverage: dict) -> dict:
-    years = sorted({y for per in coverage.values() for y in per})
-    if not years:
-        return {"first": None, "last": None, "missing": [], "more": 0, "sources": []}
-    have = set(years)
-    missing = [y for y in range(years[0], years[-1] + 1) if y not in have]
-    return {"first": years[0], "last": years[-1], "missing": missing[:15],
-            "more": max(len(missing) - 15, 0), "sources": sorted(coverage)}
+@dataclass(frozen=True)
+class Facts:
+    """What an index holds, read once per index stamp."""
+    stamp: tuple
+    coverage: dict[str, dict[int, int]]   # passages per source and year
+    chambers: dict[str, frozenset[str]]   # the chambers (or kinds of statute) each source has
+
+    @property
+    def passages(self) -> int:
+        return sum(n for years in self.coverage.values() for n in years.values())
+
+    @property
+    def span(self) -> tuple[int, int] | None:
+        years = [y for per in self.coverage.values() for y in per]
+        return (min(years), max(years)) if years else None
 
 
 class _Embedders:
@@ -185,143 +284,450 @@ def _year(value: str, label: str) -> int | None:
     return int(value)
 
 
-def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -> None:
-    embedders = _Embedders(embedder_factory)
+def _whole(value, low: int, high: int) -> int | None:
+    """A whole number from the address when it is one from `low` to `high`, else None."""
+    text = (value or "").strip() if isinstance(value, str) else ""
+    if not (text.isascii() and text.isdigit() and len(text) <= 9):
+        return None
+    number = int(text)
+    return number if low <= number <= high else None
 
-    def settings() -> tuple[SearchSettings, int, int]:
-        conn = site.connect()
+
+@dataclass(frozen=True)
+class Ask:
+    """One request's search, read from the address with the site's settings filling the gaps."""
+    q: str
+    sources: tuple[str, ...]          # the indexed sources searched, sorted
+    year_from: int | None
+    year_to: int | None
+    chamber: str                      # "" for all
+    kinds: tuple[str, ...] | None     # kinds of statute named in the address; None: the default
+    hide_index: bool
+    mix: int                          # percent weight on meaning
+    per: int                          # results at a time
+    tab: str
+    shown: int
+    problem: _Problem | None = None   # what was wrong with the address, when something was
+
+
+class RecordSearch:
+    """The search behind the pages: the settings, the index's facts, the model and the kept lists."""
+
+    def __init__(self, site, record_home: Path, embedder_factory=None, registry=DEFAULT_REGISTRY):
+        self.site = site
+        self.home = Path(record_home)
+        self.registry = registry
+        self.embedders = _Embedders(embedder_factory)
+        self.kept = KeptRankings(lambda: int(self.settings()["search_kept_lists"]))
+        self._facts: Facts | None = None
+        self._facts_lock = threading.Lock()
+
+    # ---- settings and the index -------------------------------------------------------------
+    def settings(self) -> dict[str, str]:
+        conn = self.site.connect()
         try:
-            n = {name: int(db.get_setting(conn, name)) for name in SEARCH_SETTINGS}
+            return {name: db.get_setting(conn, name) for name in SEARCH_SETTINGS}
         finally:
             conn.close()
-        return (SearchSettings(meaning_pct=n["search_meaning_pct"], candidates=n["search_candidates"],
-                               results=n["search_results"], focus_pct=n["search_focus_pct"],
-                               threshold_pct=n["search_match_threshold_pct"]),
-                n["search_year_from"], n["search_slow_ms"])
 
-    def parse(q, year_from, year_to, chamber, source) -> tuple[str, Filters, dict]:
-        form = {"q": q or "", "from": (year_from or "").strip(), "to": (year_to or "").strip(),
-                "chamber": chamber or "", "source": source or ""}
-        if len(form["q"]) > MAX_QUERY:
-            raise _Problem(f"That topic is too long: please use at most {MAX_QUERY:,} characters.")
-        low, high = _year(year_from, "The first year"), _year(year_to, "The last year")
-        if chamber and chamber not in CHAMBERS:
-            raise _Problem("Choose House, Senate, Extensions of Remarks, or all chambers.")
-        flt = Filters(year_from=low, year_to=high,
-                      chambers={chamber} if chamber else None,
-                      sources={source} if source else None)
-        return form["q"].strip(), flt, form
+    @property
+    def missing_text(self) -> str:
+        return LOCAL_NOT_INDEXED.format(folder=self.home) if self.site.local else NOT_INDEXED
 
-    def page(request: Request, name: str, ctx: dict, status: int = 200):
-        return render(request, name, ctx, status)
-
-    def not_indexed(request: Request, form: dict | None = None):
-        return page(request, "record.html", {"problem": NOT_INDEXED, "form": form or _blank(0),
-                                             "cov": None, "result": None, "debates": [],
-                                             "chambers": CHAMBERS})
-
-    def _blank(year_from: int) -> dict:
-        return {"q": "", "from": str(year_from) if year_from else "", "to": "", "chamber": "",
-                "source": ""}
-
-    def run(q: str, flt: Filters, s: SearchSettings):
-        """Search a fresh read-only index; the results are plain data, so it can be closed at once."""
-        ix = _open(record_home)
-        try:
+    def open(self) -> tuple[Index, tuple]:
+        """The index, read-only, with the stamp of the database that was opened."""
+        for attempt in range(3):
+            before = index_stamp(self.home)
+            ix = _open(self.home)
             try:
-                emb = embedders.get(ix)
+                after = index_stamp(self.home)
+            except IndexMissing:
+                ix.close()
+                raise
+            if before == after or attempt == 2:
+                return ix, after
+            ix.close()  # replaced, or written to, between the two looks: look again
+        raise IndexMissing(NOT_INDEXED)  # not reached
+
+    def facts(self, ix: Index, stamp: tuple) -> Facts:
+        with self._facts_lock:
+            if self._facts is not None and self._facts.stamp == stamp:
+                return self._facts
+        try:
+            coverage = ix.coverage()
+            chambers = {name: frozenset(found) for name, found in ix.chambers().items()}
+        except sqlite3.DatabaseError:
+            raise IndexMissing(NOT_INDEXED) from None
+        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers)
+        with self._facts_lock:
+            self._facts = facts
+        return facts
+
+    # ---- reading the address ----------------------------------------------------------------
+    def kinds(self, facts: Facts | None) -> tuple[list[tuple[str, str]], set[str]]:
+        """The kinds of statute the index's sources have, as (kind, label), and the hidden ones."""
+        if facts is None:
+            return [], set()
+        labels: dict[str, str] = {}
+        hidden: set[str] = set()
+        for group in search_groups(self.registry, facts.coverage):
+            if group.title == RECORD_GROUP:
+                continue
+            hidden |= group.hidden
+            for name in sorted(group.sources):
+                own = source_info(self.registry, name).chamber_labels
+                for kind in sorted(group.own, key=lambda k: (list(own).index(k) if k in own else len(own), k)):
+                    labels.setdefault(kind, chamber_label(kind, own))
+        return list(labels.items()), hidden
+
+    def ask(self, params, s: dict[str, str], facts: Facts | None) -> Ask:
+        """The address as a search. Numbers that make no sense fall back to the settings; a bad
+        year, chamber or over-long topic is kept as `problem` and its field left at the default."""
+        problem = None
+        q = params.get("q", "")
+        if len(q) > MAX_QUERY:
+            problem = _Problem(f"That topic is too long: please use at most {MAX_QUERY:,} characters.")
+            q = q[:MAX_QUERY]
+        indexed = sorted(facts.coverage) if facts else []
+        named = [name for name in params.getlist("source") if name in indexed]
+        default = [name for name in s["search_default_sources"].split(",") if name in indexed]
+        sources = tuple(sorted(set(named or default or indexed)))
+
+        def year(name: str, label: str, setting: str) -> int | None:
+            nonlocal problem
+            if name not in params:
+                return int(s[setting]) or None
+            try:
+                return _year(params.get(name), label)
+            except _Problem as exc:
+                problem = problem or exc
+                return None
+
+        low, high = year("from", "The first year", "search_year_from"), year("to", "The last year", "search_year_to")
+        if low and high and low > high:
+            low, high = high, low
+        chamber = params.get("chamber", "")
+        if chamber and chamber not in RECORD_CHAMBERS:
+            problem = problem or _Problem("Choose Senate, House, or all chambers.")
+            chamber = ""
+        known = {kind for kind, _label in self.kinds(facts)[0]}
+        kinds = tuple(sorted({k for k in params.getlist("kind") if k in known})) or None
+        idx = (params.getlist("idx") or [""])[-1]
+        hide_index = idx == "1" if idx in ("0", "1") else s["search_hide_index_pages"] == "1"
+        mix = _whole(params.get("mix"), 0, 100)
+        mix = int(s["search_meaning_pct"]) if mix is None else (mix + 2) // 5 * 5
+        per = _whole(params.get("per"), 1, MAX_PER) or int(s["search_results"])
+        keep = max(int(s["search_keep"]), per)
+        shown = min(max(_whole(params.get("shown"), 1, 10 ** 8) or per, per), keep)
+        return Ask(q=q.strip(), sources=sources, year_from=low, year_to=high, chamber=chamber, kinds=kinds,
+                   hide_index=hide_index, mix=mix, per=per, tab=params.get("tab", ""), shown=shown,
+                   problem=problem)
+
+    def groups(self, ask: Ask, s: dict[str, str], facts: Facts) -> list[Group]:
+        """The lists this search is ranked into: the debates narrowed by chamber, every other
+        group by the kinds of statute chosen."""
+        if not ask.sources:
+            return []
+        out = []
+        for group in search_groups(self.registry, facts.coverage, sources=ask.sources,
+                                   private=s["search_private_laws"] == "1", no_index_pages=ask.hide_index):
+            if group.title == RECORD_GROUP:
+                if ask.chamber:
+                    group = replace(group, chambers=frozenset({ask.chamber}))
+            elif ask.kinds:
+                group = group.narrowed(ask.kinds) or group
+            out.append(group)
+        return out
+
+    # ---- ranking and opening ----------------------------------------------------------------
+    def lists(self, ix: Index, facts: Facts, ask: Ask, s: dict[str, str]) -> tuple[list[Group], dict[str, Ranking], bool]:
+        """(groups, {tab slug: ranked list}, whether they were ranked just now)."""
+        groups = self.groups(ask, s, facts)
+        candidates, focus, cutoff = (int(s[n]) for n in ("search_candidates", "search_focus_pct",
+                                                         "search_match_threshold_pct"))
+        keep = max(int(s["search_keep"]), ask.per)
+        key = (facts.stamp, ask.q, ask.year_from, ask.year_to, ask.mix, candidates, focus, cutoff, keep,
+               tuple((g.title, tuple(sorted(g.sources)), None if g.chambers is None else tuple(sorted(g.chambers)))
+                     for g in groups))
+        kept = self.kept.get(key)
+        if kept is not None:
+            return groups, kept, False
+        settings = SearchSettings(meaning_pct=ask.mix, candidates=candidates, results=ask.per,
+                                  focus_pct=focus, threshold_pct=cutoff)
+        qvec, embed_ms = None, 0.0
+        if ask.mix > 0 and groups:  # one reading of the words serves every list
+            try:
+                embedder = self.embedders.get(ix)
             except ModelNotInstalled:
                 raise _Problem(MODEL_NOT_INSTALLED, 503) from None
             except Exception:
                 raise _Problem(MODEL_UNAVAILABLE, 503) from None
+        ranked: dict[str, Ranking] = {}
+        try:
+            if ask.mix > 0 and groups:
+                started = time.perf_counter()
+                qvec = embedder.query(ask.q[:MAX_QUERY])
+                embed_ms = (time.perf_counter() - started) * 1000
+            for group in groups:
+                ranking = search_mod.rank(
+                    ix, None, ask.q, settings=settings, keep=keep, qvec=qvec,
+                    filters=Filters(ask.year_from, ask.year_to, group.chambers, group.sources))
+                if not ranked and embed_ms:
+                    ranking = replace(ranking, timings=replace(ranking.timings, embed=embed_ms))
+                ranked[tab_slug(group.title)] = ranking
+        except ValueError:  # model and index disagree (dims)
+            log.exception("Record search: model and index disagree")
+            raise _Problem(MODEL_MISMATCH, 503) from None
+        except sqlite3.DatabaseError:
+            log.exception("Record search: the index is unreadable")
+            raise IndexMissing(NOT_INDEXED) from None
+        except Exception:
+            log.exception("Record search failed")
+            raise _Problem(SEARCH_FAILED, 500) from None
+        self.kept.put(key, ranked)
+        return groups, ranked, True
+
+    def answer(self, params, *, start: int | None = None, count: int | None = None) -> "Answer":
+        """Run (or find kept) the search in the address and open the open tab's results:
+        the first `shown` of them, or `count` from `start`."""
+        s = self.settings()
+        ix, stamp = self.open()
+        try:
+            facts = self.facts(ix, stamp)
+            ask = self.ask(params, s, facts)
+            if ask.problem:
+                raise ask.problem
+            if not ask.q:
+                raise _Problem(NO_TOPIC, 200)
+            groups, ranked, fresh = self.lists(ix, facts, ask, s)
+            slugs = list(ranked)
+            open_slug = ask.tab if ask.tab in ranked else next((t for t in slugs if ranked[t].debates),
+                                                               slugs[0] if slugs else "")
+            ranking = ranked.get(open_slug)
+            group = next((g for g in groups if tab_slug(g.title) == open_slug), None)
+            first, many = (0, ask.shown) if start is None else (start, count if count is not None else ask.per)
             try:
-                return search_mod.search(ix, emb, q, filters=flt, settings=s)
-            except ValueError:  # model and index disagree (dims)
-                log.exception("Record search: model and index disagree")
-                raise _Problem(MODEL_MISMATCH, 503) from None
+                hits, open_ms = search_mod.open_page(ix, ranking, first, many) if ranking else ([], 0.0)
             except sqlite3.DatabaseError:
-                log.exception("Record search: the index is unreadable")
                 raise IndexMissing(NOT_INDEXED) from None
-            except Exception:
-                log.exception("Record search failed")
-                raise _Problem(SEARCH_FAILED, 500) from None
         finally:
             ix.close()
+        timings = Timings(open=open_ms)
+        if fresh:
+            for each in ranked.values():
+                timings = timings.plus(each.timings)
+        return Answer(ask=ask, settings=s, facts=facts, groups=groups, ranked=ranked, fresh=fresh,
+                      tab=open_slug, group=group, ranking=ranking, hits=hits, first=first, timings=timings)
 
-    def results_context(request, q, year_from, year_to, chamber, source):
-        s, default_from, slow_ms = settings()
-        text, flt, form = parse(q, year_from, year_to, chamber, source)
-        if not text:
-            raise _Problem("Enter a topic to search for.", 200)
-        res = run(text, flt, s)
-        ctx = {"form": form, "result": res, "debates": res.debates, "problem": None,
-               "cov": _coverage_summary(res.coverage), "chambers": CHAMBERS, "q": text,
-               "slow_note": (f"This search took {res.elapsed_ms / 1000:.1f} seconds."
-                             if res.elapsed_ms > slow_ms else None),
-               "citations": [p.passage.citation for h in res.debates for p in h.passages],
-               "helpers": _Helpers}
-        return ctx
+
+@dataclass(frozen=True)
+class Answer:
+    ask: Ask
+    settings: dict
+    facts: Facts
+    groups: list
+    ranked: dict            # {tab slug: Ranking}
+    fresh: bool             # ranked for this request (else found among the kept lists)
+    tab: str                # the open tab's slug ("" when no source is indexed)
+    group: Group | None
+    ranking: Ranking | None
+    hits: list              # the open tab's opened results (DebateHit)
+    first: int              # the position of hits[0] in the ranked list, from 0
+    timings: Timings
+
+
+# ---- what the pages show --------------------------------------------------------------------
+
+def address(path: str, params, **changes) -> str:
+    """`path` with the request's own query, `changes` applied (None takes a name out)."""
+    pairs = [(k, v) for k, v in params.multi_items() if k not in changes]
+    pairs += [(k, str(v)) for k, v in changes.items() if v is not None]
+    return f"{path}?{urlencode(pairs)}" if pairs else path
+
+
+def count_text(n: int) -> str:
+    return f"{n:,} passage" + ("" if n == 1 else "s")
+
+
+def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | None) -> dict:
+    """Everything the search form shows: the choices the index offers and what is chosen."""
+    coverage = facts.coverage if facts else {}
+    sources = []
+    for name in coverage:
+        info = source_info(search.registry, name)
+        years = coverage[name]
+        sources.append({"name": name, "label": info.label, "about": info.about, "text_from": info.text_from,
+                        "cite": info.cite, "group": info.group, "first": min(years), "last": max(years),
+                        "years": years_text(min(years), max(years)), "count": sum(years.values()),
+                        "count_text": count_text(sum(years.values())), "checked": name in ask.sources,
+                        "index_pages": info.has_index_pages})
+    sources.sort(key=lambda src: (src["group"] != RECORD_GROUP, src["first"], src["label"]))
+    chosen = sum(1 for src in sources if src["checked"])
+    if not sources:
+        source_summary = "No sources"
+    elif chosen == len(sources):
+        source_summary = sources[0]["label"] if chosen == 1 else f"All {chosen} sources"
+    else:
+        source_summary = f"{chosen} of {len(sources)} sources"
+    present = set().union(*(facts.chambers.get(src["name"], ()) for src in sources
+                            if src["group"] == RECORD_GROUP)) if sources else set()
+    chambers = [("", "All")] + [(c, CHAMBERS[c]) for c in RECORD_CHAMBERS if c in present]
+    kinds, hidden = search.kinds(facts)
+    default_kinds = {k for k, _ in kinds} - (set() if s["search_private_laws"] == "1" else hidden)
+    ticked = set(ask.kinds) if ask.kinds else default_kinds
+    kind_rows = [{"value": k, "label": label, "checked": k in ticked} for k, label in kinds]
+    if len(ticked) == len(kinds):
+        kind_summary = "All kinds"
+    elif ticked == {k for k, _ in kinds} - hidden and hidden == {"private-law"}:
+        kind_summary = "All but private laws"
+    else:
+        kind_summary = f"{len(ticked)} of {len(kinds)} kinds"
+    span = facts.span if facts else None
+    picks = [{"label": "All years", "from": "", "to": ""}]
+    picks += [{"label": f"{src['label']} years, {src['years']}", "from": src["first"], "to": src["last"]}
+              for src in sources]
+    return {
+        "q": ask.q, "sources": sources, "source_summary": source_summary, "all_sources": chosen == len(sources),
+        "from": ask.year_from or "", "to": ask.year_to or "", "year_summary": years_text(ask.year_from, ask.year_to),
+        "span": span, "picks": picks, "chamber": ask.chamber, "chambers": chambers,
+        "mix": ask.mix, "mix_text": f"Meaning {ask.mix / 100:.2f}, exact words {(100 - ask.mix) / 100:.2f}",
+        "per": ask.per, "per_choices": sorted({*PER_CHOICES, ask.per}),
+        "kinds": kind_rows, "kind_summary": kind_summary,
+        "has_index_pages": any(src["index_pages"] for src in sources), "hide_index": ask.hide_index,
+        "max_query": MAX_QUERY,
+    }
+
+
+def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
+    """The opened results as the page shows them: numbered from their place in the list."""
+    count = int(answer.settings["search_passages"])
+    width = int(answer.settings["search_excerpt_chars"])
+    cards = []
+    for number, hit in enumerate(answer.hits, answer.first + 1):
+        info = source_info(search.registry, hit.debate.source)
+        passages = []
+        for ph in hit.passages[:count]:
+            text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width)
+            passages.append({"passage": ph.passage,
+                             "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
+        cards.append({
+            "number": number, "hit": hit, "passages": passages, "source": info.label,
+            "kind": chamber_label(hit.debate.chamber, info.chamber_labels),
+            "whole": "Whole debate" if info.group == RECORD_GROUP else "Whole statute",
+            "scanned": hit.unit.scanned or any(p["passage"].scanned for p in passages)})
+    return cards
+
+
+def results_view(search: RecordSearch, params, answer: Answer) -> dict:
+    ask, ranking = answer.ask, answer.ranking
+    kept = len(ranking.debates) if ranking else 0
+    shown = min(ask.shown, kept)
+    cards = cards_view(search, answer)
+    tabs = []
+    if len(answer.ranked) > 1:
+        for group in answer.groups:
+            slug = tab_slug(group.title)
+            listed = answer.ranked[slug]
+            tabs.append({"slug": slug, "label": tab_label(group.title), "selected": slug == answer.tab,
+                         "count": f"{len(listed.debates):,}" + ("+" if listed.found > len(listed.debates) else ""),
+                         "href": address("/record/results", params, tab=slug, shown=None)})
+    more = None
+    if shown < kept:
+        more = {"count": min(ask.per, kept - shown),
+                "href": address("/record/results", params, tab=answer.tab, shown=shown + ask.per),
+                "fragment": address("/record/more", params, tab=answer.tab, shown=None, start=None)}
+    took = answer.timings.total
+    return {
+        "tabs": tabs, "tab": answer.tab, "cards": cards, "kept": kept, "shown": shown, "per": ask.per,
+        "line": results_line(shown, kept, ranking.found) if kept else None,
+        "steps": (steps_line(answer.timings, ask.mix) if answer.fresh
+                  else f"Took {seconds(took)}, from the ranked list kept for this search."),
+        "slow_note": (f"This search took {took / 1000:.1f} seconds."
+                      if answer.fresh and took > int(answer.settings["search_slow_ms"]) else None),
+        "more": more, "export": address("/record/export.xlsx", params, tab=answer.tab),
+        "citations": [p["passage"].citation for card in cards for p in card["passages"]],
+        "nothing": NOTHING_MATCHED,
+    }
+
+
+def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -> RecordSearch:
+    search = RecordSearch(site, record_home, embedder_factory)
+
+    def form_page(request: Request, problem: str | None = None, status: int = 200):
+        """The form without results: the blank page, a bad address, or no index."""
+        s = search.settings()
+        facts = None
+        try:
+            ix, stamp = search.open()
+            try:
+                facts = search.facts(ix, stamp)
+            finally:
+                ix.close()
+        except IndexMissing:
+            problem, status = search.missing_text, 200
+        ask = search.ask(request.query_params, s, facts)
+        return render(request, "record.html", {"form": form_view(search, ask, s, facts), "problem": problem,
+                                               "results": None, "q": ask.q, "helpers": _Helpers}, status)
+
+    def fragment_message(text: str, status: int = 200) -> Response:
+        return Response(f'<p class="message error">{escape(text)}</p>', status_code=status, media_type="text/html")
 
     @app.get("/record")
     def record_form(request: Request):
-        s, default_from, _slow = settings()
-        form = _blank(default_from)
-        try:
-            ix = _open(record_home)
-        except IndexMissing:
-            return not_indexed(request, form)
-        try:
-            cov = _coverage_summary(ix.coverage())
-        except sqlite3.DatabaseError:
-            return not_indexed(request, form)
-        finally:
-            ix.close()
-        return page(request, "record.html", {"form": form, "cov": cov, "result": None,
-                                             "debates": [], "problem": None, "chambers": CHAMBERS})
-
-    def shared_error(request, exc: _Problem, form: dict | None):
-        _s, default_from, _slow = settings()
-        return page(request, "record.html",
-                    {"form": form or _blank(default_from), "cov": None, "result": None,
-                     "debates": [], "problem": exc.message, "chambers": CHAMBERS}, exc.status)
+        return form_page(request)
 
     @app.get("/record/results")
-    def record_results(request: Request, q: str = "", chamber: str = "", source: str = ""):
-        qp = request.query_params
-        year_from, year_to = qp.get("from", ""), qp.get("to", "")
+    def record_results(request: Request):
         try:
-            ctx = results_context(request, q, year_from, year_to, chamber, source)
+            answer = search.answer(request.query_params)
         except IndexMissing:
-            return not_indexed(request, {"q": q, "from": year_from, "to": year_to,
-                                         "chamber": chamber, "source": source})
+            return form_page(request, search.missing_text)
         except _Problem as exc:
-            return shared_error(request, exc, {"q": q, "from": year_from, "to": year_to,
-                                               "chamber": chamber, "source": source})
-        return page(request, "record.html", ctx)
+            return form_page(request, exc.message, exc.status)
+        return render(request, "record.html", {
+            "form": form_view(search, answer.ask, answer.settings, answer.facts), "problem": None,
+            "results": results_view(search, request.query_params, answer), "q": answer.ask.q,
+            "helpers": _Helpers})
+
+    @app.get("/record/more")
+    def record_more(request: Request):
+        """The next results of the open tab, as cards to add to the page."""
+        start = _whole(request.query_params.get("start"), 0, 10 ** 8)
+        try:
+            answer = search.answer(request.query_params, start=10 ** 9 if start is None else start)
+        except IndexMissing:
+            return fragment_message(search.missing_text)
+        except _Problem as exc:
+            return fragment_message(exc.message, exc.status)
+        response = render(request, "_record_results.html", {"cards": cards_view(search, answer), "q": answer.ask.q,
+                                                            "helpers": _Helpers})
+        response.headers["X-Record-Total"] = str(len(answer.ranking.debates) if answer.ranking else 0)
+        return response
 
     @app.get("/record/export.xlsx")
-    def record_export(request: Request, q: str = "", chamber: str = "", source: str = ""):
-        qp = request.query_params
+    def record_export(request: Request):
+        """The results shown in the open tab, as a spreadsheet."""
         try:
-            ctx = results_context(request, q, qp.get("from", ""), qp.get("to", ""), chamber, source)
+            answer = search.answer(request.query_params)
         except IndexMissing:
-            return not_indexed(request)
+            return form_page(request, search.missing_text)
         except _Problem as exc:
-            return shared_error(request, exc, None)
+            return form_page(request, exc.message, exc.status)
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "Record search"
         ws.append(list(EXPORT_COLUMNS))
+
         def clean(v):  # scanned OCR text is untrusted: no control characters openpyxl rejects
             return ILLEGAL_CHARACTERS_RE.sub("", v)
 
-        for hit in ctx["debates"]:
-            for ph in hit.passages:
-                p = ph.passage
+        for card in cards_view(search, answer):
+            hit = card["hit"]
+            for shown in card["passages"]:
+                p = shown["passage"]
                 ws.append([clean(v) for v in (
-                    p.citation, hit.debate.heading, hit.debate.date.isoformat(),
-                    chamber_label(hit.debate.chamber), hit.debate.source, p.text,
-                    p.pdf_url, hit.unit.details_url)])
+                    p.citation, hit.debate.heading, hit.debate.date.isoformat(), card["kind"],
+                    hit.debate.source, p.text, p.pdf_url, hit.unit.details_url)])
         for row in ws.iter_rows():
             for cell in row:
                 if isinstance(cell.value, str):
@@ -337,30 +743,33 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
         try:
             ix = _open(record_home)
         except IndexMissing:
-            return not_indexed(request)
+            return form_page(request, search.missing_text)
         try:
             try:
                 debate, unit, passages = ix.debate(debate_id)
             except KeyError:
                 raise HTTPException(404) from None
             except sqlite3.DatabaseError:
-                return not_indexed(request)
+                return form_page(request, search.missing_text)
         finally:
             ix.close()
         words = query_words(q[:MAX_QUERY])
         spans = search_mod.highlights([p.text for p in passages], words) if words else [[] for _ in passages]
-        shown = list(zip(passages, spans))
-        return page(request, "record_debate.html",
-                    {"debate": debate, "unit": unit, "passages": shown, "helpers": _Helpers,
-                     "scanned_label": SCANNED_LABEL})
+        info = source_info(search.registry, debate.source)
+        return render(request, "record_debate.html",
+                      {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
+                       "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                       "kind": chamber_label(debate.chamber, info.chamber_labels),
+                       "record": info.group == RECORD_GROUP})
+
+    return search
 
 
 class _Helpers:
     """Formatting helpers the templates call."""
 
-    chamber = staticmethod(chamber_label)
     date = staticmethod(long_date)
     congress = staticmethod(congress_label)
-    focus = staticmethod(focus_label)
     marked = staticmethod(marked)
     quote = staticmethod(lambda s: quote(s, safe=""))
+    scanned_label = SCANNED_LABEL

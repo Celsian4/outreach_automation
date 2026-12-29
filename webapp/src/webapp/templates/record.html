@@ -1,74 +1,83 @@
 {% extends "base.html" %}
-{% block title %}Record search - TemplateMerge{% endblock %}
+{% block title %}Record search{% endblock %}
 {% block content %}
 <h1>Record search</h1>
-{% if cov and cov.first %}
-<p class="muted coverage">Indexed: {{ cov.first }}-{{ cov.last }}{% if cov.sources %} ({{ cov.sources|join(", ") }}){% endif %}.
-  {% if cov.missing %}Not searchable yet: {{ cov.missing|join(", ") }}{% if cov.more %} and {{ cov.more }} more{% endif %}.{% endif %}
-  <a href="/settings">Settings</a></p>
-{% endif %}
-<form method="get" action="/record/results" class="card stack record-form">
-  <label>What is the topic? Describe it in plain words.
-    <textarea name="q" rows="3" maxlength="2000" required>{{ form.q }}</textarea>
+<form method="get" action="/record/results" class="card stack record-form" id="search-form">
+  <label>What are you looking for?
+    <textarea name="q" rows="3" maxlength="{{ form.max_query }}" required>{{ form.q }}</textarea>
   </label>
+  <fieldset>
+    <legend>Search in: {{ form.source_summary }}</legend>
+    {% for src in form.sources %}
+    <label class="tick"><input type="checkbox" name="source" value="{{ src.name }}"{% if src.checked %} checked{% endif %}>
+      {{ src.label }} <span class="muted">{{ src.years }}, {{ src.count_text }}</span></label>
+    {% endfor %}
+  </fieldset>
   <div class="row">
     <label>Years <input name="from" inputmode="numeric" size="5" maxlength="4" value="{{ form['from'] }}"></label>
     <label>to <input name="to" inputmode="numeric" size="5" maxlength="4" value="{{ form.to }}"></label>
-    <label>Chamber
-      <select name="chamber">
-        <option value="">All</option>
-        {% for key, label in (chambers or {}).items() %}
-        <option value="{{ key }}"{% if form.chamber == key %} selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    {% if cov and cov.sources %}
-    <label>Source
-      <select name="source">
-        <option value="">All</option>
-        {% for name in cov.sources %}
-        <option value="{{ name }}"{% if form.source == name %} selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    {% endif %}
-    <button type="submit">Search</button>
+    <fieldset>
+      <legend>Chamber</legend>
+      {% for value, label in form.chambers %}
+      <label class="tick"><input type="radio" name="chamber" value="{{ value }}"{% if form.chamber == value %} checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+    </fieldset>
   </div>
+  <label>How to match: {{ form.mix_text }}
+    <input type="range" name="mix" min="0" max="100" step="5" value="{{ form.mix }}">
+  </label>
+  <fieldset>
+    <legend>Results at a time</legend>
+    {% for n in form.per_choices %}
+    <label class="tick"><input type="radio" name="per" value="{{ n }}"{% if form.per == n %} checked{% endif %}> {{ n }}</label>
+    {% endfor %}
+  </fieldset>
+  {% if form.kinds %}
+  <fieldset>
+    <legend>Kinds of statute: {{ form.kind_summary }}</legend>
+    {% for kind in form.kinds %}
+    <label class="tick"><input type="checkbox" name="kind" value="{{ kind.value }}"{% if kind.checked %} checked{% endif %}> {{ kind.label }}</label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+  {% if form.has_index_pages %}
+  <input type="hidden" name="idx" value="0">
+  <label class="tick"><input type="checkbox" name="idx" value="1"{% if form.hide_index %} checked{% endif %}> Hide index and table pages</label>
+  {% endif %}
+  <button type="submit">Search</button>
 </form>
 {% if problem %}
 <p class="message error">{{ problem }}</p>
 {% endif %}
-{% if result is not none %}
-  {% if slow_note %}<p class="muted">{{ slow_note }}</p>{% endif %}
-  {% if not debates %}
-  <p class="muted">Nothing matched. Try other words or wider years.</p>
-  {% else %}
-  <div class="row">
-    <button type="button" id="copy-citations">Copy citations</button>
-    <a href="/record/export.xlsx?{{ request.url.query }}">Export</a>
-    <span class="muted">{{ debates|length }} debate{{ "" if debates|length == 1 else "s" }}</span>
-  </div>
-  {% for hit in debates %}
-  <section class="card result" id="result-{{ loop.index }}">
-    <h2>{{ loop.index }}. {{ hit.debate.heading }}</h2>
-    <p class="muted">{{ helpers.chamber(hit.debate.chamber) }}, {{ helpers.date(hit.debate.date) }}
-      ({{ helpers.congress(hit.unit.congress, hit.unit.session) }}) - {{ hit.debate.source }}</p>
-    <p>Debate focus: <strong>{{ helpers.focus(hit.matched, hit.total) }}</strong>
-      ({{ hit.matched }} of {{ hit.total }} passages match)
-      {% if hit.unit.scanned or (hit.passages|selectattr("passage.scanned")|list) %}
-      <span class="scanned">Scanned text: check the PDF before quoting.</span>{% endif %}</p>
-    {% for ph in hit.passages %}
-    <blockquote>&hellip;{{ helpers.marked(ph.passage.text, ph.highlight) }}&hellip;</blockquote>
-    <p>{{ ph.passage.citation }}
-      <a href="{{ ph.passage.pdf_url }}" rel="noopener noreferrer">PDF page</a>
-      <a href="{{ hit.unit.details_url }}" rel="noopener noreferrer">govinfo</a></p>
+{% if results is not none %}
+<section id="results">
+  {% if results.tabs %}
+  <nav role="tablist" class="tabs">
+    {% for tab in results.tabs %}
+    <a role="tab" href="{{ tab.href }}" aria-selected="{{ 'true' if tab.selected else 'false' }}">{{ tab.label }} <span class="count">{{ tab.count }}</span></a>
     {% endfor %}
-    <p><a href="/record/debate/{{ helpers.quote(hit.debate.debate_id) }}?q={{ helpers.quote(q) }}">Show all passages of this debate</a></p>
-  </section>
-  {% endfor %}
-  <pre id="citations" class="report">{% for c in citations %}{{ c }}
+  </nav>
+  {% endif %}
+  {% if results.slow_note %}<p class="muted">{{ results.slow_note }}</p>{% endif %}
+  {% if not results.cards %}
+  <p class="muted">{{ results.nothing }}</p>
+  <p class="muted steps">{{ results.steps }}</p>
+  {% else %}
+  <p class="results-line"><strong id="results-line">{{ results.line }}</strong>. <span class="steps">{{ results.steps }}</span></p>
+  <div class="row">
+    <button type="button" id="copy-citations">Copy all citations</button>
+    <a id="export" href="{{ results.export }}">Export to Excel</a>
+  </div>
+  <div id="cards">
+  {% with cards = results.cards %}{% include "_record_results.html" %}{% endwith %}
+  </div>
+  {% if results.more %}
+  <p><a id="more" href="{{ results.more.href }}" data-fragment="{{ results.more.fragment }}" data-shown="{{ results.shown }}" data-per="{{ results.per }}" data-kept="{{ results.kept }}">Show the next {{ results.more.count }}</a></p>
+  {% endif %}
+  <pre id="citations" hidden>{% for c in results.citations %}{{ c }}
 {% endfor %}</pre>
   {% endif %}
+</section>
 {% endif %}
 {% endblock %}
 {% block scripts %}<script src="/static/record.js"></script>{% endblock %}

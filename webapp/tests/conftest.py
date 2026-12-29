@@ -72,3 +72,112 @@ def fake_embedder():
     from crecsearch.testing.fakes import FakeEmbedder
 
     return lambda model, dims: FakeEmbedder(INDEX_DIMS)
+
+
+# ---- the search site: indexes, apps and signed-in clients --------------------------------
+
+@pytest.fixture
+def record_home(tmp_path):
+    return tmp_path / "data" / "record" / "current"
+
+
+def _site(data_dir, clock, home, units):
+    from webapp import testing as t
+    from webapp.app import create_app
+
+    t.add_units(home, units)
+    app = create_app(data_dir, secret=t.SECRET, adapter_factory=t.AnyTemplateOutlook, clock=clock,
+                     record_home=home, embedder_factory=t.fake_embedder_factory)
+    return t.signed_in_client(app)
+
+
+@pytest.fixture
+def indexed(record_home):
+    from webapp import testing as t
+
+    t.add_units(record_home, [t.wool_unit()])
+    return record_home
+
+
+@pytest.fixture
+def make_app(data_dir, clock):
+    """make_app(record_home, factory=None): the site over that index folder."""
+    from webapp import testing as t
+    from webapp.app import create_app
+
+    def make(home, factory=None, **kw):
+        return create_app(data_dir, secret=t.SECRET, adapter_factory=t.AnyTemplateOutlook, clock=clock,
+                          record_home=home, embedder_factory=factory or t.fake_embedder_factory, **kw)
+
+    return make
+
+
+@pytest.fixture
+def rec(make_app, indexed):
+    from webapp.testing import signed_in_client
+
+    return signed_in_client(make_app(indexed))
+
+
+@pytest.fixture
+def rec_empty(make_app, record_home):
+    from webapp.testing import signed_in_client
+
+    return signed_in_client(make_app(record_home))
+
+
+@pytest.fixture
+def rec_both(data_dir, clock, record_home):
+    """Three sources in two groups: the bound Record and the Globe (debates), and the Statutes."""
+    from webapp import testing as t
+
+    return _site(data_dir, clock, record_home, [t.wool_unit(), t.globe_unit(), *t.statute_units()])
+
+
+@pytest.fixture
+def rec_many(data_dir, clock, record_home):
+    from webapp import testing as t
+
+    return _site(data_dir, clock, record_home, t.many_units(30))
+
+
+@pytest.fixture
+def rec_globe_paddle(data_dir, clock, record_home):
+    from webapp import testing as t
+
+    return _site(data_dir, clock, record_home, [t.wool_unit(), *t.globe_paddle_units()])
+
+
+@pytest.fixture
+def site_for(data_dir, clock, tmp_path):
+    """site_for(units): a signed-in client on an index of its own (for a test that needs two)."""
+    made = []
+
+    def make(units):
+        made.append(1)
+        return _site(data_dir, clock, tmp_path / f"index-{len(made)}", units)
+
+    return make
+
+
+@pytest.fixture
+def rec_long(data_dir, clock, record_home):
+    from webapp import testing as t
+
+    return _site(data_dir, clock, record_home, [t.long_unit()])
+
+
+@pytest.fixture
+def count_ranks(monkeypatch):
+    """How many times the search engine has ranked since the test began."""
+    import webapp.search as ws
+
+    calls = []
+    real = ws.search_mod.rank
+
+    def counting(*args, **kw):
+        calls.append(kw.get("filters"))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(ws.search_mod, "rank", counting)
+    return lambda: len(calls)
