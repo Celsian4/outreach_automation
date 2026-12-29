@@ -10,6 +10,10 @@ Private WithEvents btnProfile As MSForms.CommandButton
 Private WithEvents btnAddToCase As MSForms.CommandButton
 Private WithEvents btnNewPerson As MSForms.CommandButton
 Private WithEvents btnSavePerson As MSForms.CommandButton
+Private WithEvents btnDuplicates As MSForms.CommandButton
+Private WithEvents btnApplyMerges As MSForms.CommandButton
+Private WithEvents btnMergeAmicus As MSForms.CommandButton
+Private WithEvents btnMergePerson As MSForms.CommandButton
 Private WithEvents btnClose As MSForms.CommandButton
 Private WithEvents lstFound As MSForms.ListBox
 Private WithEvents lstPeople As MSForms.ListBox
@@ -17,6 +21,8 @@ Private lblStatus As MSForms.Label
 
 Private mAmicus As Long          ' 0 = a new one, not saved yet
 Private mPerson As Long          ' 0 = a new one, not saved yet
+Private mKeepAmicus As Long      ' the one that stays, while its duplicate is being looked for; 0 = not merging
+Private mKeepPerson As Long
 Private mFilling As Boolean
 Private mFinder As CBFinder      ' Nothing = read the book again at the next letter
 
@@ -96,8 +102,10 @@ Private Sub UserForm_Initialize()
     Me.Height = 500
     AddText "txtSearch", "Find", 10, 10, 216, 18
     Set txtSearch = Me.Controls("txtSearch")
-    Set lstFound = AddList("lstFound", "44;130;100", 10, 36, 284, 390)
-    Set btnNew = AddButton("btnNew", "New amicus", 10, 434, 90)
+    Set lstFound = AddList("lstFound", "44;130;100", 10, 36, 284, 360)
+    Set btnNew = AddButton("btnNew", "New amicus", 10, 404, 90)
+    Set btnDuplicates = AddButton("btnDuplicates", "Find duplicates", 106, 404, 96)
+    Set btnApplyMerges = AddButton("btnApplyMerges", "Apply merges", 208, 404, 86)
 
     AddText "txtAmicusName", "Name", 310, 10, 376, 18
     AddChoice "cboKind", "Kind", CB_Edit.KINDS, 310, 34, 120
@@ -107,9 +115,10 @@ Private Sub UserForm_Initialize()
     AddText "txtTags", "Tags ( ; )", 310, 106, 376, 18
     AddText "txtAliases", "Other names", 310, 130, 376, 18
     AddText "txtNotes", "Notes", 310, 154, 376, 44
-    Set btnSave = AddButton("btnSave", "Save amicus", 378, 204, 90, "main")
-    Set btnProfile = AddButton("btnProfile", "Show profile", 474, 204, 90)
-    Set btnAddToCase = AddButton("btnAddToCase", "Add to this case", 570, 204, 110)
+    Set btnSave = AddButton("btnSave", "Save amicus", 310, 204, 84, "main")
+    Set btnProfile = AddButton("btnProfile", "Show profile", 400, 204, 84)
+    Set btnAddToCase = AddButton("btnAddToCase", "Add to this case", 490, 204, 108)
+    Set btnMergeAmicus = AddButton("btnMergeAmicus", "", 604, 204, 112)
 
     Set lstPeople = AddList("lstPeople", "44;150;180", 310, 236, 444, 70)
     AddText "txtPrefix", "Prefix", 310, 314, 50, 18
@@ -123,19 +132,21 @@ Private Sub UserForm_Initialize()
     AddTick "chkPrimary", "Primary contact", 490, 386, 100
     AddTick "chkConfirmed", "Confirmed today", 600, 386, 110
     AddText "txtPersonNotes", "Notes", 310, 410, 376, 18
-    Set btnNewPerson = AddButton("btnNewPerson", "New person", 378, 434, 90)
-    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 474, 434, 90, "main")
+    Set btnNewPerson = AddButton("btnNewPerson", "New person", 310, 434, 84)
+    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 400, 434, 84, "main")
+    Set btnMergePerson = AddButton("btnMergePerson", "", 490, 434, 112)
     Set btnClose = AddButton("btnClose", "Close", 674, 434, 80)
 
     Set lblStatus = Me.Controls.Add("Forms.Label.1", "lblStatus", True)
-    lblStatus.Left = 106
-    lblStatus.Top = 434
-    lblStatus.Width = 260
+    lblStatus.Left = 10
+    lblStatus.Top = 432
+    lblStatus.Width = 284
     lblStatus.Height = 40
     Me.BackColor = TM_Look.White()
     TM_Look.Dress Me.Controls, Me.InsideWidth, 32
     TM_Look.Strong Me.Controls("lblFind10x10")
     TM_Look.Strong Me.Controls("lblName310x10")
+    KeepFor 0, 0
     ShowAmicus 0
     ShowFound False                       ' reads the book now, so the first letter is as quick as the rest
 End Sub
@@ -385,6 +396,99 @@ Private Sub btnSavePerson_Click()
     Exit Sub
 Failed:
     MsgBox Err.Description, vbExclamation, "Contact book"
+End Sub
+
+' ---------------------------------------------------------------- merging
+
+' Merging takes two presses of one button: on the entry that stays, then on its duplicate. Between
+' them the button says so, and searching, choosing and saving go on as usual.
+Private Sub KeepFor(ByVal amicusId As Long, ByVal personId As Long)
+    mKeepAmicus = amicusId
+    mKeepPerson = personId
+    btnMergeAmicus.Caption = IIf(amicusId > 0, "Merge into " & CB_Schema.ShowId("Amici", amicusId), "Merge this amicus")
+    btnMergePerson.Caption = IIf(personId > 0, "Merge into " & CB_Schema.ShowId("People", personId), "Merge this person")
+End Sub
+
+Private Sub btnMergeAmicus_Click()
+    Dim said As String
+    On Error GoTo Failed
+    If mKeepAmicus = 0 Then
+        If mAmicus = 0 Then
+            Say "Choose the amicus to keep first."
+        Else
+            KeepFor mAmicus, 0
+            Say CB_Schema.ShowId("Amici", mAmicus) & " stays. Click its duplicate in the list, then press " & btnMergeAmicus.Caption & ". To stop, press it now."
+        End If
+    ElseIf mAmicus = 0 Or mAmicus = mKeepAmicus Then
+        KeepFor 0, 0
+        Say "Merge cancelled."
+    Else
+        said = CB_Main.MergeAmici(mKeepAmicus, mAmicus)
+        If said <> "Cancelled." Then
+            KeepFor 0, 0
+            AfterMerge
+        End If
+        Answer said
+    End If
+    Exit Sub
+Failed:
+    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description)
+End Sub
+
+Private Sub btnMergePerson_Click()
+    Dim said As String
+    On Error GoTo Failed
+    If mKeepPerson = 0 Then
+        If mPerson = 0 Then
+            Say "Choose the person to keep first."
+        Else
+            KeepFor 0, mPerson
+            Say CB_Schema.ShowId("People", mPerson) & " stays. Click the duplicate person, then press " & btnMergePerson.Caption & ". They can be under another amicus. To stop, press it now."
+        End If
+    ElseIf mPerson = 0 Or mPerson = mKeepPerson Then
+        KeepFor 0, 0
+        Say "Merge cancelled."
+    Else
+        said = CB_Main.MergePeople(mKeepPerson, mPerson)
+        KeepFor 0, 0
+        Answer said
+    End If
+    Exit Sub
+Failed:
+    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description)
+End Sub
+
+Private Sub btnDuplicates_Click()
+    Say "Looking for duplicates..."
+    DoEvents
+    Answer CB_Main.Press("Find duplicates")
+End Sub
+
+Private Sub btnApplyMerges_Click()
+    Dim said As String
+    said = CB_Main.Press("Apply merges")
+    If Not CB_Main.Problem And said <> "Cancelled." Then
+        KeepFor 0, 0
+        AfterMerge
+    End If
+    Answer said
+End Sub
+
+' Shows the book as it is now, with the amicus that the one shown is part of.
+Private Sub AfterMerge()
+    Set mFinder = Nothing
+    If mAmicus > 0 Then ShowAmicus CB_Merge.Survivor(CB_Main.Book(), mAmicus)
+    ShowFound False
+End Sub
+
+' A short answer goes under the list; a longer one wouldn't fit there.
+Private Sub Answer(ByVal text As String)
+    If Len(text) > 130 Then
+        Say ""
+        CB_Ask.Tell text
+    Else
+        Say text
+    End If
 End Sub
 
 Private Sub btnClose_Click()

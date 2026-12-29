@@ -11,6 +11,7 @@ Attribute VB_Exposed = False
 Option Explicit
 
 Public Asked As String           ' every question so far, one per line
+Public Told As String            ' the last message that only needs OK
 Private mAnswers As Collection
 
 Private Sub Class_Initialize()

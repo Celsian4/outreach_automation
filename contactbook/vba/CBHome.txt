@@ -11,10 +11,6 @@ Private WithEvents btnImport As MSForms.CommandButton
 Private WithEvents btnColumns As MSForms.CommandButton
 Private WithEvents btnApplyReview As MSForms.CommandButton
 Private WithEvents btnShowSheets As MSForms.CommandButton
-Private WithEvents btnDuplicates As MSForms.CommandButton
-Private WithEvents btnMerges As MSForms.CommandButton
-Private WithEvents btnTwoPeople As MSForms.CommandButton
-Private WithEvents btnApplyPeople As MSForms.CommandButton
 Private WithEvents btnCheck As MSForms.CommandButton
 Private WithEvents btnRules As MSForms.CommandButton
 Private WithEvents btnList As MSForms.CommandButton
@@ -27,6 +23,7 @@ Private WithEvents btnBringBack As MSForms.CommandButton
 Private WithEvents btnTables As MSForms.CommandButton
 Private WithEvents btnSaveTables As MSForms.CommandButton
 Private WithEvents btnSelfTest As MSForms.CommandButton
+Private WithEvents btnMore As MSForms.CommandButton
 Private WithEvents btnClose As MSForms.CommandButton
 Private lblBook As MSForms.Label
 Private lblCase As MSForms.Label
@@ -36,6 +33,7 @@ Private lblStatus As MSForms.Label
 Private txtResult As MSForms.TextBox
 
 Private mRunning As Boolean
+Private mMore As Boolean         ' the buttons used less often are in sight
 
 ' ---------------------------------------------------------------- layout
 
@@ -43,9 +41,9 @@ Private Function AddButton(ByVal controlName As String, ByVal text As String, By
     Set AddButton = TM_Look.AddButton(Me.Controls, controlName, text, x, y, w, 24, kind)
 End Function
 
-' A button in the block: line 1 to 8, place 1 to 3.
-Private Function InBlock(ByVal controlName As String, ByVal text As String, ByVal line As Long, ByVal place As Long, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
-    Set InBlock = AddButton(controlName, text, 12 + (place - 1) * 172, 90 + (line - 1) * 28, 164, kind)
+' A button in a row of four: place 1 to 4.
+Private Function InRow(ByVal controlName As String, ByVal text As String, ByVal y As Single, ByVal place As Long, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
+    Set InRow = AddButton(controlName, text, 12 + (place - 1) * 130, y, 122, kind)
 End Function
 
 Private Function AddLabel(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.Label
@@ -60,55 +58,56 @@ Private Function AddLabel(ByVal controlName As String, ByVal text As String, ByV
 End Function
 
 Private Sub UserForm_Initialize()
+    Dim contacts As MSForms.Label, thisCase As MSForms.Label
     Me.Caption = CB_Main.WindowTitle()
     Me.Width = 544
-    Me.Height = 536
 
     AddLabel "lblBookName", "Book", 12, 10, 100
-    Set lblBook = AddLabel("lblBook", "", 116, 10, 404)
+    Set lblBook = AddLabel("lblBook", "", 116, 10, 400)
     AddLabel "lblCaseName", "Case", 12, 28, 100
-    Set lblCase = AddLabel("lblCase", "", 116, 28, 404)
+    Set lblCase = AddLabel("lblCase", "", 116, 28, 300)
     AddLabel "lblImportName", "Under review", 12, 46, 100
-    Set lblImport = AddLabel("lblImport", "", 116, 46, 404)
+    Set lblImport = AddLabel("lblImport", "", 116, 46, 400)
     AddLabel "lblListName", "List sheet is for", 12, 64, 100
-    Set lblList = AddLabel("lblList", "", 116, 64, 404)
+    Set lblList = AddLabel("lblList", "", 116, 64, 400)
 
-    Set btnOpenBook = InBlock("btnOpenBook", "New or open book", 1, 1)
-    Set btnChooseCase = InBlock("btnChooseCase", "Choose case", 1, 2)
-    Set btnFind = InBlock("btnFind", "Find or edit", 1, 3)
-    Set btnImport = InBlock("btnImport", "Import a sheet", 2, 1)
-    Set btnColumns = InBlock("btnColumns", "Use these columns", 2, 2)
-    Set btnApplyReview = InBlock("btnApplyReview", "Apply review", 2, 3)
-    Set btnDuplicates = InBlock("btnDuplicates", "Find duplicates", 3, 1)
-    Set btnMerges = InBlock("btnMerges", "Apply merges", 3, 2)
-    Set btnCheck = InBlock("btnCheck", "Book check", 3, 3)
-    Set btnTwoPeople = InBlock("btnTwoPeople", "Merge two people", 4, 1)
-    Set btnApplyPeople = InBlock("btnApplyPeople", "Apply people merge", 4, 2)
-    Set btnRules = InBlock("btnRules", "List rules", 5, 1)
-    Set btnList = InBlock("btnList", "Build list", 5, 2, "main")
-    Set btnShowList = InBlock("btnShowList", "Show list", 5, 3)
-    Set btnSaveList = InBlock("btnSaveList", "Save list", 6, 1)
-    Set btnGenerate = InBlock("btnGenerate", "Generate emails", 6, 2)
-    Set btnMarkSent = InBlock("btnMarkSent", "Mark as sent", 6, 3)
-    Set btnAttorney = InBlock("btnAttorney", "Attorney sheet", 7, 1)
-    Set btnBringBack = InBlock("btnBringBack", "Bring back a sheet", 7, 2)
-    Set btnTables = InBlock("btnTables", "Cases, tags, settings", 8, 1)
-    Set btnSaveTables = InBlock("btnSaveTables", "Save those sheets", 8, 2)
-    Set btnShowSheets = InBlock("btnShowSheets", "Show sheets", 8, 3)
+    Set btnChooseCase = TM_Look.AddButton(Me.Controls, "btnChooseCase", "Choose case", 432, 25, 92, 20, "band")
 
-    Set lblStatus = AddLabel("lblStatus", "", 12, 318, 508)
+    Set contacts = AddLabel("lblContacts", "Contacts", 12, 92, 508)
+    Set btnFind = InRow("btnFind", "Find or edit", 110, 1)
+    Set btnImport = InRow("btnImport", "Import a sheet", 110, 2)
+    Set btnColumns = InRow("btnColumns", "Use these columns", 110, 3)
+    Set btnApplyReview = InRow("btnApplyReview", "Apply review", 110, 4, "main")
+
+    Set thisCase = AddLabel("lblThisCase", "The case's list", 12, 144, 508)
+    Set btnRules = InRow("btnRules", "List rules", 162, 1)
+    Set btnList = InRow("btnList", "Build list", 162, 2, "main")
+    Set btnShowList = InRow("btnShowList", "Show list", 162, 3)
+    Set btnSaveList = InRow("btnSaveList", "Save list", 162, 4)
+    Set btnAttorney = InRow("btnAttorney", "Attorney sheet", 190, 1)
+    Set btnBringBack = InRow("btnBringBack", "Bring back a sheet", 190, 2)
+    Set btnGenerate = InRow("btnGenerate", "Generate emails", 190, 3)
+    Set btnMarkSent = InRow("btnMarkSent", "Mark as sent", 190, 4)
+
+    Set lblStatus = AddLabel("lblStatus", "", 12, 226, 508)
     Set txtResult = Me.Controls.Add("Forms.TextBox.1", "txtResult", True)
     txtResult.Left = 12
-    txtResult.Top = 336
+    txtResult.Top = 244
     txtResult.Width = 508
-    txtResult.Height = 128
+    txtResult.Height = 136
     txtResult.MultiLine = True
     txtResult.WordWrap = True
     txtResult.ScrollBars = 2              ' fmScrollBarsVertical
     txtResult.Locked = True
 
-    Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 474, 80)
-    Set btnClose = AddButton("btnClose", "Close", 440, 474, 80)
+    Set btnMore = AddButton("btnMore", "More", 12, 390, 80)
+    Set btnClose = AddButton("btnClose", "Close", 440, 390, 80)
+    Set btnOpenBook = InRow("btnOpenBook", "New or open book", 424, 1)
+    Set btnTables = InRow("btnTables", "Cases, tags, settings", 424, 2)
+    Set btnSaveTables = InRow("btnSaveTables", "Save those sheets", 424, 3)
+    Set btnShowSheets = InRow("btnShowSheets", "Show sheets", 424, 4)
+    Set btnCheck = InRow("btnCheck", "Book check", 452, 1)
+    Set btnSelfTest = InRow("btnSelfTest", "Self-test", 452, 2)
     Me.BackColor = TM_Look.White()
     TM_Look.Dress Me.Controls, Me.InsideWidth, 84
     TM_Look.Strong lblBook
@@ -116,7 +115,27 @@ Private Sub UserForm_Initialize()
     TM_Look.Strong lblImport
     TM_Look.Strong lblList
     TM_Look.Heading lblStatus
+    TM_Look.Heading contacts
+    TM_Look.Heading thisCase
     ShowWhatIsOpen
+    ShowMore Len(CB_Main.State("Book")) = 0     ' New or open book is there
+End Sub
+
+' The buttons used less often are below Close, and the window is only that tall when they are shown.
+Private Sub ShowMore(ByVal more As Boolean)
+    mMore = more
+    TM_Look.SetShown btnOpenBook, more
+    TM_Look.SetShown btnTables, more
+    TM_Look.SetShown btnSaveTables, more
+    TM_Look.SetShown btnShowSheets, more
+    TM_Look.SetShown btnCheck, more
+    TM_Look.SetShown btnSelfTest, more
+    btnMore.Caption = IIf(more, "Less", "More")
+    Me.Height = IIf(more, 518, 456)
+End Sub
+
+Private Sub btnMore_Click()
+    If Not mRunning Then ShowMore Not mMore
 End Sub
 
 Private Sub ShowWhatIsOpen()
@@ -129,6 +148,9 @@ Private Sub ShowWhatIsOpen()
     If Len(file) > 0 Then file = file & ", for " & CB_Main.State("ImportCase")
     lblImport.Caption = OrNone(file, "none")
     lblList.Caption = OrNone(CB_Main.State("ListCase"), "none")
+    ' Only while a sheet is being imported or has come back; that one has no columns to choose.
+    TM_Look.SetShown btnColumns, Len(file) > 0 And Len(CB_Main.State("ImportKind")) = 0
+    TM_Look.SetShown btnApplyReview, Len(file) > 0
 End Sub
 
 Private Function OrNone(ByVal text As String, ByVal none As String) As String
@@ -149,10 +171,6 @@ Private Sub SetRunning(ByVal running As Boolean)
     TM_Look.SetEnabled btnColumns, ready
     TM_Look.SetEnabled btnApplyReview, ready
     TM_Look.SetEnabled btnShowSheets, ready
-    TM_Look.SetEnabled btnDuplicates, ready
-    TM_Look.SetEnabled btnMerges, ready
-    TM_Look.SetEnabled btnTwoPeople, ready
-    TM_Look.SetEnabled btnApplyPeople, ready
     TM_Look.SetEnabled btnCheck, ready
     TM_Look.SetEnabled btnRules, ready
     TM_Look.SetEnabled btnList, ready
@@ -165,6 +183,7 @@ Private Sub SetRunning(ByVal running As Boolean)
     TM_Look.SetEnabled btnTables, ready
     TM_Look.SetEnabled btnSaveTables, ready
     TM_Look.SetEnabled btnSelfTest, ready
+    TM_Look.SetEnabled btnMore, ready
     TM_Look.SetEnabled btnClose, ready
     DoEvents
 End Sub
@@ -222,22 +241,6 @@ End Sub
 
 Private Sub btnShowSheets_Click()
     RunButton btnShowSheets.Caption
-End Sub
-
-Private Sub btnDuplicates_Click()
-    RunButton btnDuplicates.Caption
-End Sub
-
-Private Sub btnMerges_Click()
-    RunButton btnMerges.Caption
-End Sub
-
-Private Sub btnTwoPeople_Click()
-    RunButton btnTwoPeople.Caption
-End Sub
-
-Private Sub btnApplyPeople_Click()
-    RunButton btnApplyPeople.Caption
 End Sub
 
 Private Sub btnCheck_Click()

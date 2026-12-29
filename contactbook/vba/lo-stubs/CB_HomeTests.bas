@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_HomeTests"
 ' Never import this file into Outlook.
 Option Explicit
 
-Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyReview|btnShowSheets|btnDuplicates|btnMerges|btnTwoPeople|btnApplyPeople|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnGenerate|btnMarkSent|btnAttorney|btnBringBack|btnTables|btnSaveTables"
+Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyReview|btnShowSheets|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnGenerate|btnMarkSent|btnAttorney|btnBringBack|btnTables|btnSaveTables"
 
 Private mHome As CBHome
 Private mAnswers As CBFakeAnswers
@@ -24,7 +24,8 @@ Public Function RunHome() As String
     Set CB_Excel.FakeExcel = Application
     CB_TestScreens.Begin
     Set mHome = New CBHome
-    Layout
+    Layout "as it opens without a book"
+    More
     Look
     Presses
     RunHome = CB_T.Summary()
@@ -43,9 +44,9 @@ Private Sub Click(ByVal button As String, ByVal answers As String)
     CallByName mHome, button & "_Click", VbMethod
 End Sub
 
-Private Sub Layout()
+Private Sub Layout(ByVal note As String)
     Dim c As Object, d As Object, i As Long, j As Long, items As Collection
-    CB_T.Start "Layout"
+    CB_T.Start "Layout " & note
     CB_T.Has mHome.Host.Caption, "Contact Book (version "
     Set items = mHome.Host.Controls.Items
     For i = 1 To items.Count
@@ -61,8 +62,31 @@ End Sub
 
 ' A button is checked by its frame, and the band lies behind the labels on purpose.
 Private Function InPlace(ByVal c As Object) As Boolean
-    InPlace = c.Name <> "lblBand" And Left$(c.Name, 3) <> "btn"
+    InPlace = c.Name <> "lblBand" And Left$(c.Name, 3) <> "btn" And c.Visible
 End Function
+
+Private Function Shown() As String
+    Dim names As Variant, i As Long, b As Object
+    names = Split(BUTTONS & "|btnSelfTest", "|")
+    For i = 0 To UBound(names)
+        Set b = mHome.Ctl(names(i))
+        If b.Visible <> b.Parent.Visible Then Shown = Shown & "(" & names(i) & " differs from its frame) "
+        If Not b.Visible Then Shown = Shown & Mid$(names(i), 4) & " "
+    Next i
+End Function
+
+Private Sub More()
+    Dim tall As Single
+    CB_T.Start "More"
+    CB_T.EqNote Shown(), "Columns ApplyReview ", "without a book, New or open book is in sight"
+    tall = mHome.Host.Height
+    mHome.btnMore_Click
+    CB_T.EqNote Shown(), "OpenBook Columns ApplyReview ShowSheets Check Tables SaveTables SelfTest ", "hidden"
+    CB_T.Truth mHome.Host.Height < tall And mHome.Ctl("btnMore").Caption = "More", "a shorter window"
+    Layout "without More"
+    mHome.btnMore_Click
+    CB_T.Eq mHome.Host.Height & " " & mHome.Ctl("btnMore").Caption, tall & " Less"
+End Sub
 
 Private Sub Look()
     Dim names As Variant, i As Long, b As Object, places As String
@@ -74,8 +98,8 @@ Private Sub Look()
         CB_T.Truth b.Left < 0 And b.Top < 0 And b.Left + b.Width > b.Parent.Width And b.Top + b.Height > b.Parent.Height, names(i) & " hides its edge"
     Next i
     Set b = mHome.Ctl("btnList").Parent
-    CB_T.EqNote b.Left & " " & b.Top & " " & b.Width & " " & b.Height, "184 202 164 24", "Build list is where it was"
-    CB_T.Eq Hex$(mHome.Ctl("btnList").BackColor) & " " & Hex$(mHome.Ctl("btnGenerate").BackColor), "4F3116 FFFFFF"
+    CB_T.EqNote b.Left & " " & b.Top & " " & b.Width & " " & b.Height, "142 162 122 24", "in its row"
+    CB_T.Eq Hex$(mHome.Ctl("btnList").BackColor) & " " & Hex$(mHome.Ctl("btnRules").BackColor), "4F3116 FFFFFF"
     CB_T.Eq Hex$(mHome.Host.BackColor) & " " & Hex$(mHome.Ctl("lblBand").BackColor) & " " & mHome.Ctl("lblBand").Height, "FFFFFF 4F3116 84"
     CB_T.EqNote Hex$(mHome.Ctl("lblBook").ForeColor) & " " & Hex$(mHome.Ctl("lblBook").BackColor), "FFFFFF 4F3116", "readable on the band"
     CB_T.Eq mHome.Ctl("lblStatus").Font.Name & " " & mHome.Ctl("txtResult").Font.Name, "Georgia Segoe UI"
@@ -109,6 +133,21 @@ Private Sub Presses()
     CB_T.Eq mHome.Ctl("lblCase").Caption, "C1001 Doe v. Sample"
     Click "btnRules", ""
     CB_T.EqNote mHome.Ctl("lblList").Caption, "none", "only the rules yet"
+
+    CB_T.Start "ImportButtons"
+    CB_Main.FakeState.Add "ImportPath", "/x/Past sheet.xlsx"
+    CB_Main.FakeState.Add "ImportCase", "C1001 Doe v. Sample"
+    Click "btnChooseCase", "Doe v. Sample"
+    CB_T.EqNote Shown(), "", "both, while an import waits"
+    Layout "with an import"
+    CB_Main.FakeState.Add "ImportFile", "Past sheet.xlsx"
+    CB_Main.FakeState.Add "ImportKind", "attorney"
+    Click "btnChooseCase", "Doe v. Sample"
+    CB_T.EqNote Shown(), "Columns ", "a sheet that came back has no columns to choose"
+    CB_Main.FakeState.Add "ImportPath", ""
+    CB_Main.FakeState.Add "ImportFile", ""
+    CB_Main.FakeState.Add "ImportKind", ""
+    CB_Main.FakeState.Add "ImportCase", ""
 
     CB_T.Start "LinesAndProblems"
     Click "btnApplyReview", ""

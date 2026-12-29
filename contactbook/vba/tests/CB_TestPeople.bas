@@ -22,11 +22,11 @@ Private Function TwoAnns(ByVal amicusId As Long) As CBFakeStore
     Set TwoAnns = s
 End Function
 
-Private Function PairError(ByVal s As CBFakeStore, ByVal text As String) As String
-    Dim p As TMMap
+Private Function PairError(ByVal s As CBFakeStore, ByVal staysId As Long, ByVal goesId As Long) As String
+    Dim g As CBGrid
     On Error GoTo Failed
-    Set p = CB_People.PairFrom(s, text)
-    PairError = p.GetText("StaysID") & "+" & p.GetText("GoesID")
+    Set g = CB_People.MergeGrid(s, staysId, goesId)
+    PairError = g.Text(1, 2) & "+" & g.Text(1, 3)
     Exit Function
 Failed:
     PairError = Err.Description
@@ -60,14 +60,9 @@ Public Sub Run()
     Dim s As CBFakeStore, g As CBGrid, p As TMMap, before As String, said As String, none As Boolean
     CB_T.Start "WhichTwo"
     Set s = TwoAnns(10001)
-    CB_T.Eq PairError(s, "P10001 P10003"), "10001+10003"
-    CB_T.Eq PairError(s, " p10003, and p10001 "), "10003+10001"
-    CB_T.Eq PairError(s, "P10003;P10001"), "10003+10001"
-    CB_T.Has PairError(s, "P10001"), "Type two P IDs"
-    CB_T.Has PairError(s, "P10001 into P10003"), "Type two P IDs"
-    CB_T.Has PairError(s, "A10001 P10003"), "Type two P IDs"
-    CB_T.Has PairError(s, "P10001 P10001"), "the same person twice"
-    CB_T.Has PairError(s, "P10001 P77777"), "no person P77777"
+    CB_T.Eq PairError(s, 10003, 10001), "P10003 (stays)+P10001 (goes)"
+    CB_T.Has PairError(s, 10001, 10001), "the same person twice"
+    CB_T.Has PairError(s, 10001, 77777), "no person P77777"
 
     CB_T.Start "PeopleSheet"
     Set g = CB_People.MergeGrid(s, 10001, 10003)
@@ -96,7 +91,7 @@ Public Sub Run()
     CB_T.Eq CB_Apply.FindListing(s, 1002, 10002, "Filed amicus brief").GetText("CounselPersonID"), "10001"
     CB_T.Eq s.BackUps, 1
     CB_T.Has Applied(s, g), "P10003 was merged into P10001"
-    CB_T.Has PairError(s, "P10001 P10003"), "P10003 was merged into P10001"
+    CB_T.Has PairError(s, 10001, 10003), "P10003 was merged into P10001"
 
     CB_T.Start "PeopleRefused"
     Set s = TwoAnns(10001)
@@ -162,7 +157,7 @@ Public Sub Run()
     Set g = CB_People.MergeGrid(s, 10002, 10001)
     Keep g, "Merge the amici too", "no"
     CB_T.Has Applied(s, g), "is now part of P10002"
-    CB_T.Has PairError(s, "P10003 P10002"), "P10003 was merged into P10002"
+    CB_T.Has PairError(s, 10003, 10002), "P10003 was merged into P10002"
 
     CB_T.Start "SheetOfTheOtherAmicus"
     Set s = TwoAnns(10002)

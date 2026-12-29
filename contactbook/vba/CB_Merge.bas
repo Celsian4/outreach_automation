@@ -354,7 +354,7 @@ Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId
     If fromId = intoId Or gone.GetText("Status") = "Merged" Or kept.GetText("Status") = "Merged" Then
         Err.Raise CB_Schema.CB_ERROR, "CB_Merge", CB_Schema.ShowId("People", fromId) & " and " & CB_Schema.ShowId("People", intoId) & " can't be merged: they are the same or already merged."
     End If
-    If gone.Item("AmicusID") <> kept.Item("AmicusID") Then Err.Raise CB_Schema.CB_ERROR, "CB_Merge", "These two belong to different amici. Press Merge two people to merge them."
+    If gone.Item("AmicusID") <> kept.Item("AmicusID") Then Err.Raise CB_Schema.CB_ERROR, "CB_Merge", "These two belong to different amici. Use Merge this person in Find or edit."
     Set changes = New TMMap
     cols = Split("Title Affiliation Phone Email", " ")
     If Len(kept.GetText("FirstName") & kept.GetText("LastName")) = 0 Then cols = Split("Title Affiliation Phone Email Prefix FirstName LastName", " ")

@@ -38,6 +38,15 @@ Public Function YesNoCancel(ByVal question As String) As String
     End If
 End Function
 
+' Something to read, with only OK to press.
+Public Sub Tell(ByVal text As String)
+    If Fake Is Nothing Then
+        MsgBox text, vbInformation, TITLE
+    Else
+        Fake.Told = text
+    End If
+End Sub
+
 ' Outlook has no file pickers, so xl, a hidden Excel, shows its own and is hidden again.
 ' filters is Excel's form: "Contact book (*.accdb),*.accdb".
 Public Function PickOpen(ByVal xl As Object, ByVal title As String, ByVal filters As String) As String

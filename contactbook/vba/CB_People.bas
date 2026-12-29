@@ -15,30 +15,6 @@ End Sub
 
 ' ---------------------------------------------------------------- which two
 
-' Reads "P10001 P10044": StaysID and GoesID.
-Public Function PairFrom(ByVal store As Object, ByVal text As String) As TMMap
-    Dim words As Variant, i As Long, ids As Collection, id As Long, out As TMMap, wrong As Boolean
-    text = Replace(Replace(Replace(Replace(text, ",", " "), ";", " "), vbTab, " "), "&", " ")
-    words = Split(Trim$(text), " ")
-    Set ids = New Collection
-    For i = 0 To UBound(words)
-        If Len(words(i)) > 0 And LCase$(words(i)) <> "and" Then
-            id = 0
-            If UCase$(Left$(words(i), 1)) = "P" Then id = CB_Schema.ReadId("People", words(i))
-            If id = 0 Then wrong = True
-            ids.Add id
-        End If
-    Next i
-    If wrong Or ids.Count <> 2 Then Fail "Type two P IDs, such as P10001 P10044. Find or edit shows them beside each person."
-    If ids.Item(1) = ids.Item(2) Then Fail "That is the same person twice. Type two different P IDs."
-    LivePerson store, ids.Item(1)
-    LivePerson store, ids.Item(2)
-    Set out = New TMMap
-    out.Add "StaysID", ids.Item(1)
-    out.Add "GoesID", ids.Item(2)
-    Set PairFrom = out
-End Function
-
 ' The person an ID answers to after any merges.
 Public Function Survivor(ByVal store As Object, ByVal id As Long) As Long
     Dim p As TMMap, hops As Long, at As Long
@@ -86,6 +62,7 @@ End Sub
 Public Function MergeGrid(ByVal store As Object, ByVal staysId As Long, ByVal goesId As Long) As CBGrid
     Dim g As CBGrid, stays As TMMap, goes As TMMap, a As TMMap, b As TMMap, names As Variant, labels As Variant, i As Long
     Dim x As String, y As String, keep As String, meaning As String, oneWorks As Boolean, look As Boolean
+    If staysId = goesId Then Fail "That is the same person twice."
     Set stays = LivePerson(store, staysId)
     Set goes = LivePerson(store, goesId)
     Set a = store.Find("Amici", stays.Item("AmicusID"))
@@ -149,9 +126,9 @@ Private Function Kept(ByVal g As CBGrid, ByVal now0 As CBGrid, ByVal staysId As 
         For i = 2 To g.RowCount()
             If Flat(g.Text(i, 1)) = Flat(label) Then at = i
         Next i
-        If at = 0 Then Fail "The Merge people sheet has no " & label & " row. Press Merge two people again."
+        If at = 0 Then Fail "The Merge people sheet has no " & label & " row. Merge them again in Find or edit."
         If Flat(g.Text(at, 2)) <> Flat(now0.Text(r, 2)) Or Flat(g.Text(at, 3)) <> Flat(now0.Text(r, 3)) Then
-            Fail label & " of one of these people was changed in the book since the sheet was made. Nothing was merged. Press Merge two people again."
+            Fail label & " of one of these people was changed in the book since the sheet was made. Nothing was merged. Merge them again in Find or edit."
         End If
         text = Trim$(g.Text(at, KEEP_COLUMN))
         id = 0
@@ -228,7 +205,7 @@ Public Function Apply(ByVal store As Object, ByVal g As CBGrid) As String
     Dim i As Long, email As String, target As Long, other As Long, bothAmici As Boolean, primary As Boolean, people As Collection, failure As String, said As String, demoted As String
     staysId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 2)))
     goesId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 3)))
-    If staysId = 0 Or goesId = 0 Then Fail "The Merge people sheet has lost its headings. Press Merge two people again."
+    If staysId = 0 Or goesId = 0 Then Fail "The Merge people sheet has lost its headings. Merge them again in Find or edit."
     Set stays = LivePerson(store, staysId)
     Set goes = LivePerson(store, goesId)
     Set keep = Kept(g, MergeGrid(store, staysId, goesId), staysId, goesId)

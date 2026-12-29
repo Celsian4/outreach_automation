@@ -84,10 +84,6 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = FindDuplicates()
     Case "Apply merges"
         RunButton = ApplyMerges()
-    Case "Merge two people"
-        RunButton = MergeTwo()
-    Case "Apply people merge"
-        RunButton = ApplyPeople()
     Case "List rules"
         RunButton = ShowRules()
     Case "Build list"
@@ -229,6 +225,7 @@ Private Function OpenBook() As String
         Remember "ListSum", ""
         Remember "ListNew", ""
         Remember "TablesSaved", ""
+        Remember "MergeSheets", ""
     End If
     Remember "Book", path
     CB_Screens.UseBook path
@@ -531,7 +528,18 @@ Failed:
     OfferOther = vbLf & vbLf & "The " & other & " sheet wasn't written: " & CB_Excel.Explain(Err.Number, Err.Description)
 End Function
 
-' ---------------------------------------------------------------- duplicates
+' ---------------------------------------------------------------- merging, from the Find or edit window
+
+' Which merge sheets wait to be applied, the one shown last first: "Merge people|Duplicates".
+Private Sub KeepWaiting(ByVal name As String, ByVal waits As Boolean)
+    Dim list As Variant, i As Long, text As String
+    If waits Then text = name
+    list = Split(State("MergeSheets"), "|")
+    For i = 0 To UBound(list)
+        If list(i) <> name Then text = text & IIf(Len(text) > 0, "|", "") & list(i)
+    Next i
+    Remember "MergeSheets", text
+End Sub
 
 Private Function FindDuplicates() As String
     Dim g As CBGrid
@@ -540,30 +548,37 @@ Private Function FindDuplicates() As String
         FindDuplicates = "No likely duplicates."
         Exit Function
     End If
-    CB_Screens.Show "Duplicates", g, MarkFor(0), "fill in Merged into, then press Apply merges in Outlook."
-    FindDuplicates = "In Excel, for each pair on the Duplicates sheet, type the ID to keep under Merged into, or Not the same. Leave it blank to decide later. Then press Apply merges. To choose which name, email and other details to keep for two people, press Merge two people instead."
+    CB_Screens.Show "Duplicates", g, MarkFor(0), "fill in Merged into, then press Apply merges in the Find or edit window."
+    KeepWaiting "Duplicates", True
+    FindDuplicates = "In Excel, for each pair on the Duplicates sheet, type the ID to keep under Merged into, or Not the same. Leave it blank to decide later. Then press Apply merges here. To choose which name, email and other details to keep for two people, use Merge this person instead."
 End Function
 
 Private Function ApplyMerges() As String
-    ApplyMerges = CB_Flow.ApplyDuplicates(Book(), SheetFor("Duplicates", 0))
-    ApplyMerges = ApplyMerges & Cleared("Duplicates")
+    Dim name As String, rest As String
+    CB_Main.Book
+    name = State("MergeSheets")
+    If Len(name) = 0 Then Fail "There is nothing to merge yet. Press Find duplicates, or choose an entry and press Merge this amicus or Merge this person."
+    If InStr(name, "|") > 0 Then
+        rest = Mid$(name, InStr(name, "|") + 1)
+        name = Left$(name, InStr(name, "|") - 1)
+    End If
+    If name = "Duplicates" Then
+        ApplyMerges = CB_Flow.ApplyDuplicates(Book(), SheetFor(name, 0))
+        If ApplyMerges = "Nothing to merge." Then
+            ApplyMerges = "Nothing under Merged into on the Duplicates sheet, so nothing was merged."
+            Exit Function
+        End If
+    Else
+        ApplyMerges = ApplyPeople(SheetFor(name, 0))
+        If ApplyMerges = CANCELLED Then Exit Function
+    End If
+    KeepWaiting name, False
+    ApplyMerges = ApplyMerges & Cleared(name)
+    If Len(rest) > 0 Then ApplyMerges = ApplyMerges & vbLf & vbLf & "The " & rest & " sheet is still waiting. Press Apply merges again for that one."
 End Function
 
-Private Function MergeTwo() As String
-    Dim text As String, pair As TMMap
-    MergeTwo = CANCELLED
-    CB_Main.Book
-    text = CB_Ask.Ask("Which two people are the same? Type their P IDs, the one whose ID stays first, such as P10001 P10044. Find or edit shows the IDs.", "")
-    If Len(text) = 0 Then Exit Function
-    Set pair = CB_People.PairFrom(Book(), text)
-    CB_Screens.Show "Merge people", CB_People.MergeGrid(Book(), pair.Item("StaysID"), pair.Item("GoesID")), MarkFor(0), "set what to keep in the Keep column, then press Apply people merge in Outlook."
-    MergeTwo = "Nothing is merged yet. In Excel, the Merge people sheet shows both side by side, with the details that differ in bold. Type what to keep under Keep, then press Apply people merge."
-End Function
-
-Private Function ApplyPeople() As String
-    Dim g As CBGrid, question As String
-    CB_Main.Book
-    Set g = SheetFor("Merge people", 0)
+Private Function ApplyPeople(ByVal g As CBGrid) As String
+    Dim question As String
     question = CB_People.Question(Book(), g)
     If Len(question) > 0 Then
         If Not CB_Ask.Confirm(question) Then
@@ -572,7 +587,54 @@ Private Function ApplyPeople() As String
         End If
     End If
     ApplyPeople = CB_People.Apply(Book(), g)
-    ApplyPeople = ApplyPeople & Cleared("Merge people")
+End Function
+
+' Puts two people side by side on the Merge people sheet.
+Public Function MergePeople(ByVal staysId As Long, ByVal goesId As Long) As String
+    CB_Screens.Show "Merge people", CB_People.MergeGrid(Book(), staysId, goesId), MarkFor(0), "set what to keep in the Keep column, then press Apply merges in the Find or edit window."
+    KeepWaiting "Merge people", True
+    MergePeople = "Nothing is merged yet. In Excel, the Merge people sheet shows both side by side, with the details that differ in bold. Type what to keep under Keep, then press Apply merges here."
+End Function
+
+' Makes two amici one, after asking. Two individuals are one person twice, so they go on the Merge
+' people sheet, which merges both the people and the amici.
+Public Function MergeAmici(ByVal staysId As Long, ByVal goesId As Long) As String
+    Dim stays As TMMap, goes As TMMap, question As String, one As Long, other As Long, merges As Collection, names As String
+    Set stays = Book().Find("Amici", staysId)
+    Set goes = Book().Find("Amici", goesId)
+    If stays.GetText("Kind") = "Individual" And goes.GetText("Kind") = "Individual" Then
+        one = OnlyPerson(staysId)
+        other = OnlyPerson(goesId)
+        If one > 0 And other > 0 Then
+            MergeAmici = MergePeople(one, other)
+            Exit Function
+        End If
+    End If
+    names = CB_Schema.ShowId("Amici", goesId) & " " & goes.GetText("AmicusName")
+    question = "Merge these two amici?" & vbLf & vbLf & "Stays: " & CB_Schema.ShowId("Amici", staysId) & " " & stays.GetText("AmicusName") & vbLf & "Becomes part of it: " & names & vbLf & vbLf
+    question = question & "The one that stays gets the people, tags, notes, other names and case history of both. The book is backed up first."
+    If goes.GetText("Status") = "Do not contact" And stays.GetText("Status") <> "Do not contact" Then question = question & vbLf & vbLf & CB_Schema.ShowId("Amici", goesId) & " asked not to be contacted, so lists will leave the merged amicus out."
+    If Not CB_Ask.Confirm(question) Then
+        MergeAmici = CANCELLED
+        Exit Function
+    End If
+    Set merges = New Collection
+    merges.Add CB_Schema.RowOf("Kind", "Amici", "FromID", goesId, "IntoID", staysId)
+    CB_Merge.ApplyMerges Book(), merges
+    MergeAmici = names & " is now part of " & CB_Schema.ShowId("Amici", staysId) & " " & stays.GetText("AmicusName") & "."
+End Function
+
+' The one person of an amicus, or 0 when it has none or several.
+Private Function OnlyPerson(ByVal amicusId As Long) As Long
+    Dim people As Collection, i As Long, found As Long
+    Set people = Book().RowsWith("People", "AmicusID", amicusId)
+    For i = 1 To people.Count
+        If people.Item(i).GetText("Status") <> "Merged" Then
+            If found > 0 Then Exit Function
+            found = people.Item(i).Item("PersonID")
+        End If
+    Next i
+    OnlyPerson = found
 End Function
 
 ' ---------------------------------------------------------------- lists

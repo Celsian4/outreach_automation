@@ -5,12 +5,16 @@ Option Explicit
 
 Private mForm As CBForm
 Private mStore As CBFakeStore
+Private mAnswers As CBFakeAnswers
+Private mZed As Long
 
 Public Function RunForm() As String
     CB_T.Reset
     CB_Schema.FixedToday = "2026-12-23"
     On Error GoTo Failed
     Set mStore = CB_TestPropose.SmallBook()
+    Set mAnswers = New CBFakeAnswers
+    Set CB_Ask.Fake = mAnswers
     Set CB_Main.FakeState = New TMMap
     CB_Main.FakeState.Add "Book", "/books/Main.accdb"
     Set CB_Main.FakeStore = mStore
@@ -18,8 +22,12 @@ Public Function RunForm() As String
     CB_TestScreens.Begin
     Set mForm = New CBForm
     Look
+    Fits
     Typing
     Saving
+    MergingAmici
+    MergingPeople
+    Duplicates
     RunForm = CB_T.Summary()
     Exit Function
 Failed:
@@ -48,7 +56,7 @@ End Function
 Private Sub Look()
     Dim names As Variant, i As Long, fr As Object
     CB_T.Start "Look"
-    names = Split("btnNew 10 434 90|btnSave 378 204 90|btnProfile 474 204 90|btnNewPerson 378 434 90|btnSavePerson 474 434 90|btnClose 674 434 80", "|")
+    names = Split("btnNew 10 404 90|btnDuplicates 106 404 96|btnApplyMerges 208 404 86|btnSave 310 204 84|btnMergeAmicus 604 204 112|btnNewPerson 310 434 84|btnMergePerson 490 434 112|btnClose 674 434 80", "|")
     For i = 0 To UBound(names)
         Set fr = mForm.Ctl(Split(names(i), " ")(0)).Parent
         CB_T.Eq Mid$(fr.Name, 4) & " " & fr.Left & " " & fr.Top & " " & fr.Width & " " & fr.Height, names(i) & " 22"
@@ -101,4 +109,120 @@ Private Sub Saving()
     CB_T.Eq Said(), "Saved A10001."
     CB_T.EqNote Found(), "A10001 Sample Liberty Fund|", "without typing again"
     CB_T.Eq mStore.Find("Amici", 10001).GetText("AmicusName"), "Sample Liberty Fund"
+End Sub
+
+Private Sub Fits()
+    Dim items As Collection, i As Long, j As Long, c As Object, d As Object
+    CB_T.Start "Fits"
+    Set items = mForm.Host.Controls.Items
+    For i = 1 To items.Count
+        Set c = items.Item(i)
+        If InPlace(c) Then CB_T.Truth c.Left >= 0 And c.Left + c.Width <= mForm.Host.InsideWidth() And c.Top >= 0 And c.Top + c.Height <= mForm.Host.InsideHeight() + 6, c.Name & " fits in the window"
+        For j = i + 1 To items.Count
+            Set d = items.Item(j)
+            If InPlace(c) And InPlace(d) Then If c.Left < d.Left + d.Width And d.Left < c.Left + c.Width And c.Top < d.Top + d.Height And d.Top < c.Top + c.Height Then CB_T.Truth False, c.Name & " covers " & d.Name
+        Next j
+    Next i
+End Sub
+
+Private Function InPlace(ByVal c As Object) As Boolean
+    InPlace = c.Name <> "lblBand" And Left$(c.Name, 3) <> "btn"
+End Function
+
+Private Sub Pick(ByVal listName As String, ByVal id As String)
+    Dim l As Object, i As Long
+    Set l = mForm.Ctl(listName)
+    For i = 0 To l.ListCount - 1
+        If l.Cell(i, 0) = id Then
+            l.ListIndex = i
+            CallByName mForm, listName & "_Click", VbMethod
+            Exit Sub
+        End If
+    Next i
+    CB_T.Truth False, id & " isn't in " & listName
+End Sub
+
+Private Sub MergingAmici()
+    Dim id As Long, before As String
+    CB_T.Start "MergingAmici"
+    mZed = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Zed Clinic", "Kind", "Organization", "Status", "Active"))
+    mStore.Insert "People", CB_Schema.RowOf("AmicusID", mZed, "FirstName", "Anne", "LastName", "Po", "Email", "ann@new.example")
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Smaple Liberty Fund", "Kind", "Organization", "Status", "Active"))
+    mForm.btnNew_Click
+    mForm.btnMergeAmicus_Click
+    CB_T.EqNote Said(), "Choose the amicus to keep first.", "a new one can't be merged"
+    TypeText "lib"
+    Pick "lstFound", "A10001"
+    mForm.btnMergeAmicus_Click
+    CB_T.Eq mForm.Ctl("btnMergeAmicus").Caption, "Merge into A10001"
+    CB_T.Has Said(), "A10001 stays. Click its duplicate in the list"
+    mForm.btnMergeAmicus_Click
+    CB_T.EqNote Said() & mForm.Ctl("btnMergeAmicus").Caption, "Merge cancelled.Merge this amicus", "pressed on the same one"
+
+    mForm.btnMergeAmicus_Click
+    mForm.btnNew_Click
+    mForm.Ctl("txtAmicusName").Text = "Smaple Lib Fund"
+    mForm.btnSave_Click
+    TypeText "lib"
+    Pick "lstFound", "A" & (id + 1)
+    CB_T.EqNote mForm.Ctl("btnMergeAmicus").Caption, "Merge into A10001", "searching and choosing keep it"
+    before = mStore.Dump()
+    mAnswers.Give "no"
+    mForm.btnMergeAmicus_Click
+    CB_T.Eq mStore.Dump() & Said(), before & "Cancelled."
+    CB_T.EqNote mForm.Ctl("btnMergeAmicus").Caption, "Merge into A10001", "to pick another"
+    mAnswers.Give "yes"
+    mForm.btnMergeAmicus_Click
+    CB_T.Has Said(), "is now part of A10001"
+    CB_T.EqNote mForm.Ctl("txtAmicusName").Text & "|" & mForm.Ctl("btnMergeAmicus").Caption, "Sample Liberty Fund|Merge this amicus", "the one that stays is shown"
+    CB_T.Has mForm.Ctl("txtAliases").Text, "Smaple Lib Fund"
+    CB_T.EqNote Found(), "A10001 Sample Liberty Fund|A" & id & " Smaple Liberty Fund|", "the list is as the book is now"
+End Sub
+
+Private Sub MergingPeople()
+    Dim id As Long, two As Long
+    CB_T.Start "MergingPeople"
+    two = mZed
+    id = mStore.RowsWith("People", "AmicusID", two).Item(1).Item("PersonID")
+    mForm.btnSave_Click
+    mForm.btnNewPerson_Click
+    mForm.btnMergePerson_Click
+    CB_T.Eq Said(), "Choose the person to keep first."
+    Pick "lstPeople", "P10001"
+    mForm.btnMergePerson_Click
+    CB_T.Eq mForm.Ctl("btnMergePerson").Caption, "Merge into P10001"
+    CB_T.Has Said(), "They can be under another amicus"
+    mForm.btnMergePerson_Click
+    CB_T.Eq Said() & mForm.Ctl("btnMergePerson").Caption, "Merge cancelled.Merge this person"
+    mForm.btnMergePerson_Click
+    mForm.btnMergeAmicus_Click
+    CB_T.EqNote mForm.Ctl("btnMergePerson").Caption & "|" & mForm.Ctl("btnMergeAmicus").Caption, "Merge this person|Merge into A10001", "one at a time"
+    mForm.btnMergeAmicus_Click
+    mForm.btnMergePerson_Click
+    mAnswers.Give "yes"
+    mForm.btnDuplicates_Click
+    TypeText "zed"
+    Pick "lstFound", "A" & two
+    Pick "lstPeople", "P" & id
+    mForm.btnMergePerson_Click
+    CB_T.Has Said() & mAnswers.Told, "Nothing is merged yet"
+    CB_T.EqNote mForm.Ctl("btnMergePerson").Caption, "Merge this person", "the sheet has both now"
+    mForm.btnApplyMerges_Click
+    CB_T.Has Said() & mAnswers.Told, "P" & id & " is now part of P10001 Ann Poe"
+    CB_T.Eq mStore.Find("People", id).GetText("Status"), "Merged"
+    CB_T.EqNote mForm.Ctl("lstPeople").ListCount, 0, "gone from the amicus shown"
+End Sub
+
+Private Sub Duplicates()
+    Dim shownNow As String
+    CB_T.Start "Duplicates"
+    CB_Main.FakeState.Add "MergeSheets", ""
+    mForm.btnApplyMerges_Click
+    CB_T.Has Said() & mAnswers.Told, "There is nothing to merge yet"
+    mStore.Insert "Amici", CB_Schema.RowOf("AmicusName", "Zed Clinik", "Kind", "Organization", "Status", "Active")
+    TypeText "zed"
+    shownNow = mForm.Ctl("txtAmicusName").Text
+    mForm.btnDuplicates_Click
+    CB_T.Has Said() & mAnswers.Told, "Merged into"
+    CB_T.EqNote mForm.Ctl("txtAmicusName").Text, shownNow, "what is shown stays"
 End Sub

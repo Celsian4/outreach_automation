@@ -470,21 +470,53 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_TestScreens.TypeIn "Duplicates", 2, 7, "A10001"
     CB_T.Eq Press("Apply merges", ""), "Merged 1."
     CB_T.Eq Press("Find duplicates", ""), "No likely duplicates."
-    CB_T.Has Press("Apply merges", ""), "The Duplicates sheet is empty"
+    CB_T.Has Press("Apply merges", ""), "There is nothing to merge yet"
 
-    CB_T.Start "TwoPeoplePressed"
-    CB_T.Has Press("Apply people merge", ""), "There is no Merge people sheet yet"
+    CB_T.Start "TwoPeople"
+    CB_T.Has Press("Apply merges", ""), "There is nothing to merge yet"
     id = mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Anne", "LastName", "Po", "Email", "ann@new.example"))
     before = mStore.Dump()
-    CB_T.Eq Press("Merge two people", ""), "Cancelled."
-    CB_T.Has Press("Merge two people", "P10001"), "Type two P IDs"
-    CB_T.Has Press("Merge two people", "P10001 P" & id), "Nothing is merged yet"
+    CB_T.Has CB_Main.MergePeople(10001, id), "Nothing is merged yet"
     CB_T.Eq mStore.Dump(), before
     CB_TestScreens.TypeIn "Merge people", 8, 5, "ann@new.example"
-    CB_T.Has Press("Apply people merge", ""), "P" & id & " is now part of P10001 Ann Poe"
+    CB_T.Has Press("Apply merges", ""), "P" & id & " is now part of P10001 Ann Poe"
     CB_T.Eq mStore.Find("People", 10001).GetText("Email"), "ann@new.example"
     mStore.Update "People", 10001, CB_Schema.RowOf("Email", "ann@example.org")
-    CB_T.Has Press("Apply people merge", ""), "The Merge people sheet is empty"
+    CB_T.Has Press("Apply merges", ""), "There is nothing to merge yet"
+
+    CB_T.Start "BothMergeSheets"
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Exmaple Rihgts League", "Kind", "Organization", "Status", "Active"))
+    text = Press("Find duplicates", "")
+    CB_T.EqNote Press("Apply merges", ""), "Nothing under Merged into on the Duplicates sheet, so nothing was merged.", "and the sheet stays"
+    text = CB_Main.MergePeople(10001, mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Annn", "LastName", "Poe", "Email", "annn@new.example")))
+    CB_TestScreens.TypeIn "Duplicates", 2, 7, "A10001"
+    text = Press("Apply merges", "")
+    CB_T.Has text, "is now part of P10001"
+    CB_T.EqNote mStore.Find("Amici", id).GetText("Status"), "Active", "one sheet at a time, the last one shown first"
+    CB_T.Has text, "The Duplicates sheet is still waiting"
+    CB_T.Eq Press("Apply merges", ""), "Merged 1."
+    CB_T.Eq mStore.Find("Amici", id).GetText("Status"), "Merged"
+
+    CB_T.Start "TwoAmici"
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "E.R. League", "Kind", "Organization", "Status", "Do not contact", "DncReason", "Asked"))
+    before = mStore.Dump()
+    mAnswers.Give "no"
+    CB_T.Eq CB_Main.MergeAmici(10001, id), "Cancelled."
+    CB_T.Eq mStore.Dump(), before
+    CB_T.Has mAnswers.Asked, "Stays: A10001 Example Rights League"
+    CB_T.Has mAnswers.Asked, "Becomes part of it: A" & id & " E.R. League"
+    CB_T.Has mAnswers.Asked, "asked not to be contacted, so lists will leave the merged amicus out"
+    mAnswers.Give "yes"
+    CB_T.Eq CB_Main.MergeAmici(10001, id), "A" & id & " E.R. League is now part of A10001 Example Rights League."
+    CB_T.Eq mStore.Find("Amici", id).GetText("Status") & " " & mStore.Find("Amici", 10001).GetText("Status"), "Merged Do not contact"
+    mStore.Update "Amici", 10001, CB_Schema.RowOf("Status", "Active", "DncReason", "")
+
+    CB_T.Start "TwoIndividuals"
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Prof. D. Lane", "Kind", "Individual", "Status", "Active"))
+    before = "P" & mStore.Insert("People", CB_Schema.RowOf("AmicusID", id, "FirstName", "D.", "LastName", "Lane", "Email", "d@example.edu"))
+    CB_T.Has CB_Main.MergeAmici(10002, id), "Nothing is merged yet"
+    CB_T.Has Press("Apply merges", ""), before & " is now part of P10002"
+    CB_T.EqNote mStore.Find("Amici", id).GetText("Status"), "Merged", "the person and the amicus in one go"
 
     CB_T.Start "BuildAndSaveList"
     CB_TestSaved.SetAll mStore, "Listed"

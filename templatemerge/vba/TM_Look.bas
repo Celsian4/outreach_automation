@@ -94,6 +94,12 @@ Public Sub SetEnabled(ByVal b As Object, ByVal ready As Boolean)
     Paint b
 End Sub
 
+' Shows or hides a button together with its frame.
+Public Sub SetShown(ByVal b As Object, ByVal shown As Boolean)
+    b.Visible = shown
+    If InStr(b.Tag, "/framed") > 0 Then b.Parent.Visible = shown
+End Sub
+
 ' The colors never stop a window from working, so an error here is passed over.
 Private Sub Paint(ByVal b As Object)
     Dim fill As Long, words As Long, edgeLine As Long, kind As String, slash As Long
