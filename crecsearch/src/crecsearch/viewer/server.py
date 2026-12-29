@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 from crecsearch.config import Config
 from crecsearch.sources import Registry
 from crecsearch.viewer.catalog import Catalog
-from crecsearch.viewer.pdfcache import PdfCache, RendererMissing, can_render
+from crecsearch.pagecache import PdfCache, RendererMissing, can_render
 from crecsearch.viewer.compare import Anchor
 from crecsearch.viewer.trace import UnitTrace, WordCheck, trace
 

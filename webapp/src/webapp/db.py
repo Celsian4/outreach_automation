@@ -1,4 +1,4 @@
-"""SQLite storage for the website: users, sessions, site settings, audit log."""
+"""SQLite storage for the website: users, sessions, site settings, past searches, audit log."""
 from __future__ import annotations
 
 import os
@@ -27,9 +27,22 @@ DEFAULTS = {
     "search_results": "25",
     "search_focus_pct": "50",
     "search_match_threshold_pct": "60",
-    "search_year_from": "1873",
+    "search_year_from": "0",
     "search_slow_ms": "3000",
     "update_hour": "3",
+    # what the search page starts from (0 = no limit; flags are "0" or "1")
+    "search_year_to": "0",
+    "search_keep": "500",
+    "search_default_sources": "",
+    "search_hide_index_pages": "1",
+    "search_private_laws": "0",
+    "search_history_keep": "200",
+    "search_kept_lists": "20",
+    "search_page_cache_mb": "2000",
+    "search_passages": "1",
+    "search_excerpt_chars": "300",
+    "search_page_wait_s": "120",
+    "search_corrector_name": "Carter",  # who a correction is by on a site without accounts
 }
 
 _SCHEMA = """
@@ -39,7 +52,8 @@ CREATE TABLE IF NOT EXISTS users (
     totp_secret     TEXT,
     last_totp_step  INTEGER NOT NULL DEFAULT -1,
     failed_count    INTEGER NOT NULL DEFAULT 0,
-    locked_until    REAL NOT NULL DEFAULT 0
+    locked_until    REAL NOT NULL DEFAULT 0,
+    can_correct     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash  TEXT PRIMARY KEY,
@@ -51,6 +65,17 @@ CREATE TABLE IF NOT EXISTS settings (
     name   TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS searches (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    username  TEXT NOT NULL,
+    at        REAL NOT NULL,
+    query     TEXT NOT NULL,
+    params    TEXT NOT NULL,
+    summary   TEXT NOT NULL,
+    took_ms   INTEGER NOT NULL,
+    steps     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS searches_user ON searches(username, id);
 CREATE TABLE IF NOT EXISTS audit (
     id     INTEGER PRIMARY KEY AUTOINCREMENT,
     at     REAL NOT NULL,
@@ -76,6 +101,16 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(_SCHEMA)
+    if "steps" not in {row["name"] for row in conn.execute("PRAGMA table_info(searches)")}:
+        try:  # a list made before each search's step times were kept
+            conn.execute("ALTER TABLE searches ADD COLUMN steps TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError:  # another connection added it just now
+            pass
+    if "can_correct" not in {row["name"] for row in conn.execute("PRAGMA table_info(users)")}:
+        try:  # accounts made before text could be corrected: none may until told so
+            conn.execute("ALTER TABLE users ADD COLUMN can_correct INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
     return conn
 
 

@@ -1,0 +1,26 @@
+{% extends "record_base.html" %}
+{% block title %}Past searches{% endblock %}
+{% block content %}
+  <p><a class="back" href="/record">Back to the search</a></p>
+  <h1>Past searches</h1>
+  {% if off %}<p class="message">{{ off }}</p>{% endif %}
+  {% if entries %}
+  <p class="past-about">Only you see this list. Click a search to run it again.</p>
+  <ol class="past-list">
+    {% for e in entries %}
+    <li class="past">
+      <a class="again" href="{{ e.href }}">{{ e.query }}</a>
+      <span class="past-what">{{ e.summary }}</span>
+      <span class="past-when"><time datetime="{{ e.stamp }}">{{ e.when }}</time>{% if not e.steps %}, took {{ e.took }}{% endif %}</span>
+      {% if e.steps %}<span class="past-steps">{{ e.steps }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  <form method="post" action="/record/history/clear" class="past-clear">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="quiet">Clear past searches</button>
+  </form>
+  {% else %}
+  <p>{{ none_yet }}</p>
+  {% endif %}
+{% endblock %}

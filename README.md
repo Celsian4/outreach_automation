@@ -14,6 +14,12 @@ Three folders, each a Python package with its own code (`src/`), tests, scripts 
 Shared, at the root: `deploy/`, `Dockerfile` and `.dockerignore` (the server image holds all
 three), `docs/web-setup.md` (server setup) and `docs/build-decisions.md` (rulings for all three).
 
+## Branches
+
+`main` is the working branch. Cut every new branch from it and open the pull request into it;
+the tests run on each pull request. `feature/templatemerge`, the working branch until
+2026-12-29, gets no new work.
+
 ## Install and test
 
 ```

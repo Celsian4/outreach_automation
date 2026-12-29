@@ -25,11 +25,11 @@ def debate(u: Unit, ordinal: int = 0, heading: str = "A HEADING") -> Debate:
                   heading=heading, date=u.date, chamber=u.chamber, ordinal=ordinal)
 
 
-def passage(d: Debate, ordinal: int, text: str, *, page: str = "S1") -> Passage:
+def passage(d: Debate, ordinal: int, text: str, *, page: str = "S1", scanned: bool = False) -> Passage:
     return Passage(source=d.source, passage_id=f"{d.debate_id}-p{ordinal}", debate_id=d.debate_id,
                    ordinal=ordinal, text=text, page_start=page, page_end=page,
                    citation=f"166 Cong. Rec. {page} (daily ed. Mar. 4, 2020)",
-                   pdf_url="https://example.test/x.pdf", scanned=False)
+                   pdf_url="https://example.test/x.pdf", scanned=scanned)
 
 
 def unit_with(u: Unit, *debate_texts: list[str]) -> tuple[Unit, list[tuple[Debate, list[Passage]]]]:
@@ -37,7 +37,7 @@ def unit_with(u: Unit, *debate_texts: list[str]) -> tuple[Unit, list[tuple[Debat
     out = []
     for i, texts in enumerate(debate_texts):
         d = debate(u, i, heading=f"HEADING {i} OF {u.unit_id}")
-        out.append((d, [passage(d, j, t) for j, t in enumerate(texts)]))
+        out.append((d, [passage(d, j, t, scanned=u.scanned) for j, t in enumerate(texts)]))
     return u, out
 
 

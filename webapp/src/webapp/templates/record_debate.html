@@ -1,16 +1,27 @@
-{% extends "base.html" %}
+{% extends "record_base.html" %}
 {% block title %}{{ debate.heading }} - Record search{% endblock %}
-{% block content %}
-<p><a href="/record">Record search</a></p>
-<h1>{{ debate.heading }}</h1>
-<p class="muted">{{ helpers.chamber(debate.chamber) }}, {{ helpers.date(debate.date) }}
-  ({{ helpers.congress(unit.congress, unit.session) }}) - {{ debate.source }}
-  <a href="{{ unit.details_url }}" rel="noopener noreferrer">govinfo</a></p>
-{% if unit.scanned %}<p class="scanned">{{ scanned_label }}</p>{% endif %}
-{% for p, spans in passages %}
-<section class="card">
-  <blockquote>{{ helpers.marked(p.text, spans) }}</blockquote>
-  <p>{{ p.citation }} <a href="{{ p.pdf_url }}" rel="noopener noreferrer">PDF page</a></p>
-</section>
-{% endfor %}
+{% block page %}
+<main class="results-layout">
+<div class="results-main">
+  <p class="back-line">{% if q %}<a class="back" href="/record/results?q={{ helpers.quote(q) }}">Back to the results</a>{% else %}<a class="back" href="/record">Back to the search</a>{% endif %}</p>
+  <header class="debate-head">
+    <h1>{{ debate.heading }}</h1>
+    <span class="source">{{ source }}</span>
+  </header>
+  <p class="meta">{{ kind }}, {{ helpers.date(debate.date) }} ({{ helpers.congress(unit.congress, unit.session) }}){% if unit.details_url %}
+    <a href="{{ unit.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}</p>
+  {% if unit.scanned %}<p class="scanned">{{ scanned_label }}</p>{% endif %}
+  {% for p, spans in passages %}
+  <section class="result passage">
+    <blockquote>{{ helpers.marked(p.text, spans) }}</blockquote>
+    <p class="corrected"{% if not corrected.get(p.passage_id) %} hidden{% endif %}>{{ corrected.get(p.passage_id, "") }}</p>
+    <p class="cite"><span class="citation">{{ p.citation }}</span>
+      <button type="button" class="copy-citation" data-citation="{{ p.citation }}">Copy citation</button>
+      <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}"{% set page_from = helpers.page_from(p) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>
+      {% set link = helpers.link_label(p.pdf_url) %}{% if link %}<a href="{{ p.pdf_url }}" rel="noopener noreferrer">{{ link }}</a>{% endif %}</p>
+  </section>
+  {% endfor %}
+</div>
+<aside id="pane" class="pane" aria-label="The page" data-q="{{ q }}" hidden></aside>
+</main>
 {% endblock %}

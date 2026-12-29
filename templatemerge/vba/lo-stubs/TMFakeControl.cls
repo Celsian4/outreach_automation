@@ -31,6 +31,15 @@ Public SelStart As Long
 Public Style As Long
 Public ListWidth As Single
 Public Font As TMFakeFont
+Public BackColor As Long
+Public ForeColor As Long
+Public BorderColor As Long
+Public BorderStyle As Long
+Public SpecialEffect As Long
+Public Tag As String
+Public ZOrdered As Long          ' what ZOrder was given (1 = to the back), -1 for never
+Public Parent As Object          ' the window or frame it is on
+Public Controls As TMFakeControls   ' of a frame only
 Public Silent As Boolean
 Public Listed As Collection      ' the texts given to AddItem
 Public Navigated As Collection   ' the addresses given to Navigate
@@ -47,6 +56,8 @@ Private mCells As Collection     ' the texts given to List(row, 1 and up), by "r
 Private Sub Class_Initialize()
     Enabled = True
     mListIndex = -1
+    ZOrdered = -1
+    SpecialEffect = 2             ' sunken, as text boxes start
     Set Font = New TMFakeFont
     Set Listed = New Collection
     Set Navigated = New Collection
@@ -72,6 +83,19 @@ End Sub
 Public Sub AddItem(ByVal text As String)
     Listed.Add text
 End Sub
+
+Public Sub ZOrder(ByVal position As Long)
+    ZOrdered = position
+End Sub
+
+' A frame's room inside its border.
+Public Function InsideWidth() As Single
+    InsideWidth = Width - 1.5 * BorderStyle
+End Function
+
+Public Function InsideHeight() As Single
+    InsideHeight = Height - 1.5 * BorderStyle
+End Function
 
 Public Sub SetFocus()
     If Not Enabled Then Err.Raise 2110, "TMFakeControl", "Can't move focus to the control because it is disabled"
