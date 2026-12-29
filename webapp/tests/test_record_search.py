@@ -281,12 +281,12 @@ def test_search_settings_editable_and_validated(rec, data_dir):
     bad = [("search_meaning_pct", "101"), ("search_meaning_pct", "-1"), ("search_candidates", "0"),
            ("search_candidates", "10001"), ("search_results", "0"), ("search_results", "201"),
            ("search_focus_pct", "101"), ("search_match_threshold_pct", "0"),
-           ("search_match_threshold_pct", "101"), ("search_year_from", "1872"),
+           ("search_match_threshold_pct", "101"), ("search_year_from", "-1"),
            ("search_year_from", "2101"), ("search_slow_ms", "99"), ("update_hour", "24"),
            ("search_results", "x")]
     for name, value in bad:
         assert post(rec, "/settings", **full_form(**{name: value})).status_code == 400, (name, value)
-    assert post(rec, "/settings", **full_form(search_year_from="1873", update_hour="23",
+    assert post(rec, "/settings", **full_form(search_year_from="1789", update_hour="23",
                                               search_match_threshold_pct="100")).status_code == 303
 
 

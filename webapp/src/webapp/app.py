@@ -72,10 +72,22 @@ SETTING_MAX = {
     "search_year_from": 2100,
     "search_slow_ms": 600000,
     "update_hour": 23,
+    "search_year_to": 2100,
+    "search_keep": 5000,
+    "search_history_keep": 5000,
+    "search_kept_lists": 200,
+    "search_page_cache_mb": 100000,
+    "search_passages": 3,
+    "search_excerpt_chars": 2000,
 }
-# Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, first Record year).
+# Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, no year limit,
+# no past searches kept).
 SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
-               "search_year_from": 1873, "search_slow_ms": 100}
+               "search_year_from": 0, "search_year_to": 0, "search_slow_ms": 100,
+               "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50}
+SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
+SETTING_TEXT = ("helo_name", "search_default_sources")  # everything else is a whole number
+_SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
 FORM_EXPIRED_MESSAGE = "The form expired. Reload the page and try again."
@@ -111,10 +123,20 @@ SETTING_LABELS = {
     "audit_days": "Keep the sign-in and account log this many days",
     "search_meaning_pct": "Record search: percent weight on meaning (the rest is keywords)",
     "search_candidates": "Record search: passages considered per search",
-    "search_results": "Record search: debates shown per search",
+    "search_results": "Record search: results shown at a time",
     "search_focus_pct": "Record search: percent weight on the best passage (the rest is debate focus)",
     "search_match_threshold_pct": "Record search: a passage matches at this percent of the best score",
-    "search_year_from": "Record search: first year offered in the form",
+    "search_year_from": "Record search: first year filled in on the form (0 = no limit)",
+    "search_year_to": "Record search: last year filled in on the form (0 = no limit)",
+    "search_keep": "Record search: most results kept for one search",
+    "search_default_sources": "Record search: sources ticked to begin with, separated by commas (blank = all)",
+    "search_hide_index_pages": "Record search: hide index and table pages",
+    "search_private_laws": "Record search: include private laws",
+    "search_history_keep": "Record search: past searches remembered for each person",
+    "search_kept_lists": "Record search: ranked lists kept in memory",
+    "search_page_cache_mb": "Record search: space for page images (MB)",
+    "search_passages": "Record search: passages shown for each result",
+    "search_excerpt_chars": "Record search: length of an excerpt (characters)",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
     "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
                    "(a change takes effect after running update.sh on the server)",
@@ -404,12 +426,27 @@ def _has_errors(status) -> bool:
     return status.state == "failed" or bool(_report_errors(status.report_text))
 
 
-def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
+def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
+    """Check a posted settings form: (values to store, messages). With ``names``, only those
+    settings are read, so a page that changes a few of them can use the same rules."""
     values, errors = {}, []
     for name in db.DEFAULTS:
+        if names is not None and name not in names:
+            continue
         raw = form.get(name)
         text = raw.strip() if isinstance(raw, str) else ""
         label = SETTING_LABELS.get(name, name)
+        if name in SETTING_FLAGS:  # an unticked box sends nothing
+            values[name] = "1" if text == "1" else "0"
+            continue
+        if name == "search_default_sources":
+            wanted = [part.strip() for part in text.split(",") if part.strip()]
+            if len(text) > 2000 or not all(_SOURCE_NAME.match(part) for part in wanted):
+                errors.append(f"{label}: enter source names (letters, digits, dots, dashes) "
+                              "with commas between them, or leave it blank.")
+            else:
+                values[name] = ",".join(wanted)
+            continue
         if name == "helo_name":
             labels = text.rstrip(".").split(".") if text else []
             if text and (len(text) > 253 or not all(_HOST_LABEL.match(p) for p in labels)):
@@ -422,7 +459,8 @@ def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
             errors.append(f"{label}: enter a whole number from {low:,} to {top:,}.")
         else:
             values[name] = str(int(text))
-    if not errors and int(values["max_file_mb"]) > int(values["max_batch_mb"]):
+    if (not errors and "max_file_mb" in values and "max_batch_mb" in values
+            and int(values["max_file_mb"]) > int(values["max_batch_mb"])):
         errors.append("The largest file can't be bigger than what a whole batch can hold.")
     return values, errors
 
@@ -776,8 +814,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
-                   "number": n != "helo_name", "max": SETTING_MAX.get(n),
-                   "min": SETTING_MIN.get(n, 1)} for n in db.DEFAULTS]
+                   "kind": "flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT else "number",
+                   "max": SETTING_MAX.get(n), "min": SETTING_MIN.get(n, 1)} for n in db.DEFAULTS]
         index_settings = record_search.index_settings(record_dir)
         return render(request, "settings.html",
                       {"fields": fields, "errors": list(errors), "index_settings": index_settings,
