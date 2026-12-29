@@ -160,15 +160,71 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Eq Press("Find duplicates", ""), "No likely duplicates."
     CB_T.Has Press("Apply merges", ""), "The Duplicates sheet is empty"
 
-    CB_T.Start "ListAndExport"
-    CB_T.Has Press("Build list", ""), "Press List rules first"
+    CB_T.Start "BuildAndSaveList"
+    CB_TestSaved.SetAll mStore, "Listed"
+    CB_T.Eq CB_Main.State("ListCase"), ""
+    CB_T.Has Press("Save list", ""), "There is no List sheet yet"
+    CB_T.Has Press("Build list", ""), "There is no List rules sheet yet"
     CB_T.Has Press("List rules", ""), "press Build list"
     CB_TestScreens.TypeIn "List rules", 2, 1, "Include tag"
     CB_TestScreens.TypeIn "List rules", 2, 2, "Advocacy organization; Academic"
+    text = mStore.Dump()
     CB_T.Has Press("Build list", ""), "2 amici on the list."
+    CB_T.EqNote CB_Main.State("ListCase"), "C1001 Doe v. Sample", "whose list the sheet shows"
+    CB_T.Has Press("Build list", ""), "2 amici on the list."
+    CB_TestScreens.TypeIn "List", 2, 1, ""
+    Same "keep what was typed", "Build list", "no"
+    CB_T.Has mAnswers.Asked, "The List sheet of C1001 Doe v. Sample has changes that aren't saved."
+    Same "keep it here too", "Show list", "no"
+    CB_T.Eq Press("Save list", ""), "Saved the list of C1001 Doe v. Sample: 1 amicus; 1 taken off."
+    CB_T.EqNote CB_Apply.FindListing(mStore, 1001, 10001, "Listed by us").GetText("OnList"), "no", "taken off"
+    CB_T.Has Press("Show list", ""), "1 amicus on the list."
+    CB_T.Eq Press("Save list", ""), "Saved the list of C1001 Doe v. Sample: 1 amicus."
+
+    CB_T.Start "AddFromFind"
+    CB_T.Has CB_Main.AddToCase(10001), "Added A10001 Example Rights League to C1001 Doe v. Sample."
+    CB_T.EqNote CB_TestScreens.Cell("List", 2, 2), "A10001", "on the sheet at once"
+    CB_TestScreens.TypeIn "List", 3, 1, ""
+    CB_T.Has CB_Main.AddToCase(10001), "A10001 is already on the list"
+    CB_T.EqNote CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").GetText("OnList"), "no", "what was typed is saved first"
+    CB_T.Has CB_Main.AddToCase(10002), "Added A10002"
+
+    CB_T.Start "StaleListIsRefused"
+    CB_TestScreens.TypeIn "List", 2, 4, "Friends"
+    mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Interested")
+    text = mStore.Dump()
+    CB_T.Has Press("Save list", ""), "The list changed after this sheet was made."
+    CB_T.Has Press("Export", ""), "The list changed after this sheet was made."
+    CB_T.Eq mStore.Dump(), text
+    CB_T.Has Press("Show list", "yes"), "2 amici on the list."
+    CB_T.EqNote CB_TestScreens.Cell("List", 2, 4), "Advocacy Organizations", "without what was typed"
+    mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Listed")
+
+    CB_T.Start "Export"
     Same "no grouping", "Export", ""
     Same "no folder", "Export", "Type|"
     CB_T.Has Press("Export", "Type|" & files), "(2 emails to build)"
+    text = Press("Show list", "")
+    CB_TestScreens.TypeIn "List", 3, 1, ""
+    text = Press("Export", "Type|" & files)
+    CB_T.Has text, "Saved the list of C1001 Doe v. Sample: 1 amicus; 1 taken off."
+    CB_T.EqNote InStr(text, "(1 emails to build)") > 0 Or InStr(text, "(1 email to build)") > 0, True, "what was typed counts"
+    CB_T.Has CB_Main.AddToCase(10002), "Added A10002"
+
+    CB_T.Start "MarkAsSent"
+    Same "one more file", "Export", ""
+    CB_T.Eq Press("Mark as sent", "no"), "Nobody was marked."
+    CB_T.Has mAnswers.Asked, "Mark 1 amicus on the list of C1001 Doe v. Sample as Contacted?"
+    CB_T.Eq Press("Mark as sent", "yes"), "1 marked Contacted on C1001 Doe v. Sample."
+    CB_T.EqNote CB_TestScreens.Cell("List", 2, 7), "Contacted", "on the sheet too"
+    CB_T.Has Press("Mark as sent", ""), "is waiting to be marked"
+
+    CB_T.Start "ListsOfTwoCases"
+    CB_T.Has Press("Choose case", "Roe v. Other|yes|"), "C1003"
+    CB_T.Has Press("Save list", ""), "The List sheet was made for"
+    CB_T.Has Press("Export", ""), "Nobody is on the list of C1003 Roe v. Other yet."
+    CB_T.Has Press("Show list", ""), "Nobody is on the list of C1003 Roe v. Other yet."
+    CB_T.Has Press("Choose case", "c1001"), "C1001"
 
     CB_T.Start "TablesAndCheck"
     CB_T.Has Press("Cases, tags, settings", ""), "Save those sheets"
@@ -193,7 +249,7 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
 
     CB_T.Start "AnotherBookStartsClean"
     CB_T.Has Press("New or open book", "yes|" & TM_Util.PathJoin(folder, "Second.accdb")), "is open"
-    CB_T.Eq CB_Main.State("Case") & CB_Main.State("ImportFile") & CB_Main.State("ListCase"), ""
+    CB_T.Eq CB_Main.State("Case") & CB_Main.State("ImportFile") & CB_Main.State("ListCase") & CB_Main.State("ListSum") & CB_Main.State("ListNew"), ""
 
     CB_T.Start "OpensTheLastBookAgain"
     CB_Main.Leave

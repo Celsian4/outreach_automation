@@ -16,7 +16,7 @@ Public Function Propose(ByVal store As Object, ByVal rows As Collection, ByVal c
     Set listed = New TMMap
     Set all = store.RowsWith("Listings", "CaseID", caseId)
     For i = 1 To all.Count
-        If all.Item(i).GetText("Role") = "Listed by us" Then listed.Add all.Item(i).GetText("AmicusID"), True
+        If all.Item(i).GetText("Role") = "Listed by us" Then listed.Add all.Item(i).GetText("AmicusID"), all.Item(i)
     Next i
     Set theCase = store.Find("Cases", caseId)
     If theCase Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Propose", "Choose or add the case first."
@@ -65,7 +65,13 @@ Public Function Propose(ByVal store As Object, ByVal rows As Collection, ByVal c
                 Set lead = row
                 If Len(key) > 0 Then seen.Add key, row
             End If
-            If listed.Exists(CStr(LeadId(lead))) Then AddReason row, "already on this case, so its outcome is updated"
+            If listed.Exists(CStr(LeadId(lead))) Then
+                If CB_Lists.IsOff(listed.Item(CStr(LeadId(lead)))) Then
+                    AddReason row, "was " & CB_Lists.OffText(listed.Item(CStr(LeadId(lead)))) & "; this puts it back"
+                Else
+                    AddReason row, "already on this case, so its outcome is updated"
+                End If
+            End If
             CompareContact store, m, row, LeadId(lead), caseDate
         End Select
     Next i

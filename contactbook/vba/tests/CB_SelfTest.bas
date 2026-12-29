@@ -89,7 +89,7 @@ End Function
 ' The same work on any store: the odd values, a refused row, an undo, an import, a failed
 ' import, a merge and a list. Returns what each step said and everything in the book after it.
 Public Function Scenario(ByVal store As Object) As String
-    Dim out As TMSb, reviewed As TMMap, p As TMMap, merges As Collection, rules As Collection, list As TMMap, picks As Collection, dateBefore As String
+    Dim out As TMSb, reviewed As TMMap, p As TMMap, merges As Collection, rules As Collection, list As TMMap, ids As Collection, dateBefore As String
     dateBefore = CB_Schema.FixedToday
     CB_Schema.FixedToday = "2026-12-23"
     Set out = New TMSb
@@ -115,8 +115,15 @@ Public Function Scenario(ByVal store As Object) As String
     Set rules = New Collection
     rules.Add CB_Schema.RowOf("RuleKind", "Include tag", "RuleValue", "Advocacy organization; Academic")
     Set list = CB_Lists.BuildList(store, rules, 1001)
-    Set picks = CB_Lists.ReadPicks(store, CB_Lists.ListGrid(list))
-    out.Add "contacted: " & CB_Lists.RecordPicks(store, picks, 1001, "merge.xlsx") & vbLf
+    out.Add CB_Lists.SaveList(store, CB_Lists.ReadList(store, CB_Lists.ListGrid(list)), 1001) & vbLf
+    out.Add "off: " & CB_Lists.TakeOff(store, 1001, 10002, "self-test") & vbLf
+    out.Add "recorded: " & CB_Sheets.Record(store, 1001, "email", "C:\Lists\Doe v. Sample emails.xlsx", CB_Sheets.RowsToRecord(CB_Lists.RecipientsGrid(CB_Lists.SavedList(store, 1001)))) & vbLf
+    out.Add "read back: " & CB_Sheets.RowsOf(store, CB_Sheets.Latest(store, 1001, "email").Item("SheetID")).Count & vbLf
+    store.Update "Listings", CB_Apply.FindListing(store, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Drafted")
+    out.Add CB_Flow.MarkSent(store, 1001).GetText("Question") & vbLf
+    Set ids = New Collection
+    ids.Add 10001
+    out.Add "contacted: " & CB_Lists.SetProgress(store, 1001, ids, "Contacted") & vbLf
     out.Add "problems: " & CB_Reports.BookCheck(store).Count & vbLf
     out.Add Everything(store)
     CB_Schema.FixedToday = dateBefore

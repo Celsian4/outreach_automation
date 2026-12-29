@@ -151,7 +151,7 @@ Public Sub Run()
 
     CB_T.Start "RulesAreKept"
     Set g = CB_Flow.RulesGrid(s, 1001)
-    CB_T.Has Try("list", s, g), "no list rules yet"
+    CB_T.EqNote Try("list", s, g), "2 amici on the list.", "no rules: just the ones on the case already"
     g.SetCell 2, 1, "Include tag"
     g.SetCell 2, 2, "Advocacy organization; Academic"
     CB_T.Eq Try("list", s, g), "2 amici on the list."
@@ -163,14 +163,19 @@ Public Sub Run()
     g.SetCell 3, 1, ""
     g.SetCell 3, 2, ""
     Set list = CB_Flow.BuildFromRules(s, g, 1001)
+    CB_T.Has CB_Flow.SaveListSheet(s, list.Item("List"), 1001), "Saved the list of C1001 Doe v. Sample: 2 amici"
 
     folder = Environ("CB_TEST_DIR")
     If Len(CB_TestExcel.TestFolder) = 0 And Len(folder) > 0 Then
-        CB_T.Start "Export"
-        text = CB_Flow.ExportList(s, Application, list.Item("List"), 1001, folder, "Type")
+        CB_T.Start "ExportLeavesProgress"
+        CB_TestSaved.SetAll s, "Listed"
+        text = CB_Flow.ExportList(s, Application, 1001, folder, "Type")
         CB_T.Has text, "(2 emails to build)"
-        CB_T.Has text, "0 newly marked Contacted on C1001 Doe v. Sample."
         CB_T.Has text, "Doe v. Sample 20"
+        CB_T.Eq CB_Lists.SavedList(s, 1001).Item(1).GetText("Outcome") & CB_Lists.SavedList(s, 1001).Item(2).GetText("Outcome"), "ListedListed"
+        CB_T.Has CB_Sheets.Latest(s, 1001, "email").GetText("FilePath"), " merge.xlsx"
+        CB_T.Eq CB_Sheets.RowsOf(s, 1).Item(1).Item("Cells").GetText("To"), "ann@example.org"
+        CB_T.Eq CB_Flow.MarkSent(s, 1001).Item("Ids").Count, 2
     End If
     CB_T.Start "CheckGrid"
     CB_T.Eq CB_Flow.CheckGrid(s).Text(2, 2), "has no current contact with an email"

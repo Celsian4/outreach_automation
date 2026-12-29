@@ -220,6 +220,6 @@ Public Sub Run()
 
     CB_T.Start "PrefixOnce"
     s.Update "People", 10001, CB_Schema.RowOf("Prefix", "Ms.")
-    Set c = CB_Lists.ReadPicks(s, CB_Lists.ListGrid(CB_Lists.BuildList(s, Rules("Include amicus", "A10001"), 1001)))
+    Set c = CB_Lists.ReadList(s, CB_Lists.ListGrid(CB_Lists.BuildList(s, Rules("Include amicus", "A10001"), 1001))).Item("Entries")
     CB_T.Eq CB_Lists.CaseSheetGrid(s, c, 1001, "Type").Text(3, 2), "Ms. Ann Poe"
 End Sub

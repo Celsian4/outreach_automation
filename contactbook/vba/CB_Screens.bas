@@ -78,13 +78,27 @@ Public Function ReadBack(ByVal name As String, ByVal mark As String) As CBGrid
     wasOpen = MakeSureOpen()
     Set ws = FindSheet(name)
     If ws Is Nothing Then Fail "There is no " & name & " sheet yet. Make it with its button."
-    If Not wasOpen Then
-        SheetsFile.Front name, "Check this sheet, then press the button in Outlook again."
-        Fail "The sheets had been closed, so nothing was done. They're open again as they were last saved. Check the " & name & " sheet, then press the button again."
-    End If
+    If Not wasOpen Then HadBeenClosed name
     Set g = CB_Excel.GridOfSheet(ws, False)
     CB_Flow.CheckStamp g, mark, name
     Set ReadBack = g
+End Function
+
+Public Sub HadBeenClosed(ByVal name As String)
+    SheetsFile.Front name, "Check this sheet, then press the button in Outlook again."
+    Fail "The sheets had been closed, so nothing was done. They're open again as they were last saved. Check the " & name & " sheet, then press the button again."
+End Sub
+
+' A sheet as it stands, or Nothing when there is none for the mark's book and case. wasOpen is
+' False when it had to be opened, as it was last saved.
+Public Function ReadFor(ByVal name As String, ByVal mark As String, ByRef wasOpen As Boolean) As CBGrid
+    Dim ws As Object, g As CBGrid
+    Set ReadFor = Nothing
+    wasOpen = MakeSureOpen()
+    Set ws = FindSheet(name)
+    If ws Is Nothing Then Exit Function
+    Set g = CB_Excel.GridOfSheet(ws, False)
+    If CB_Flow.IsFor(g, mark) Then Set ReadFor = g
 End Function
 
 ' Empties a sheet that has been dealt with.

@@ -304,7 +304,7 @@ End Sub
 
 ' One person listed twice: the kept row takes whatever it lacks, and case history follows.
 Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId As Long)
-    Dim gone As TMMap, kept As TMMap, changes As TMMap, cols As Variant, i As Long, all As Collection, ids As String, r As TMMap, notes As String
+    Dim gone As TMMap, kept As TMMap, changes As TMMap, cols As Variant, i As Long, all As Collection, r As TMMap, notes As String
     Set gone = store.Find("People", fromId)
     Set kept = store.Find("People", intoId)
     If gone Is Nothing Or kept Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Merge", "The book has no such person."
@@ -333,14 +333,29 @@ Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId
     Set all = store.Rows("Listings")
     For i = 1 To all.Count
         Set r = all.Item(i)
-        If InStr(";" & r.GetText("PersonIDs") & ";", ";" & fromId & ";") > 0 Then
-            ids = Mid$(Replace(";" & r.GetText("PersonIDs") & ";", ";" & fromId & ";", ";"), 2)
-            If Right$(ids, 1) = ";" Then ids = Left$(ids, Len(ids) - 1)
-            store.Update "Listings", r.Item("ListingID"), CB_Schema.RowOf("PersonIDs", CB_Apply.WithId(ids, intoId))
+        If SwapId(r.GetText("PersonIDs"), fromId, intoId) <> r.GetText("PersonIDs") Or SwapId(r.GetText("Picked"), fromId, intoId) <> r.GetText("Picked") Then
+            store.Update "Listings", r.Item("ListingID"), CB_Schema.RowOf("PersonIDs", SwapId(r.GetText("PersonIDs"), fromId, intoId), "Picked", SwapId(r.GetText("Picked"), fromId, intoId))
         End If
         If r.Item("CounselPersonID") = fromId Then store.Update "Listings", r.Item("ListingID"), CB_Schema.RowOf("CounselPersonID", intoId)
     Next i
 End Sub
+
+' A list of person IDs with one put in another's place, each person once.
+Public Function SwapId(ByVal ids As String, ByVal fromId As Long, ByVal intoId As Long) As String
+    Dim list As Collection, i As Long
+    If InStr(";" & ids & ";", ";" & fromId & ";") = 0 Then
+        SwapId = ids
+        Exit Function
+    End If
+    Set list = CB_Import.Parts(ids)
+    For i = 1 To list.Count
+        If list.Item(i) = CStr(fromId) Then
+            SwapId = CB_Apply.WithId(SwapId, intoId)
+        Else
+            SwapId = CB_Apply.WithId(SwapId, CLng(list.Item(i)))
+        End If
+    Next i
+End Function
 
 Private Sub EnsurePrimary(ByVal store As Object, ByVal amicusId As Long, ByVal personId As Long)
     Dim people As Collection, i As Long
@@ -386,9 +401,28 @@ Private Sub MoveListings(ByVal store As Object, ByVal a As Long, ByVal b As Long
             For c = 1 To ids.Count
                 r.Add "PersonIDs", CB_Apply.WithId(r.GetText("PersonIDs"), CLng(ids.Item(c)))
             Next c
+            If CB_Lists.IsOff(twin) And Not CB_Lists.IsOff(l) Then r.Add "OnList", "yes"
+            r.Add "Picked", BothPicks(twin, l)
             r.Add "Notes", Joined(twin.GetText("Notes"), "Also listed as " & CB_Schema.ShowId("Amici", a) & ": " & l.GetText("Outcome") & " " & l.GetText("FilingText") & " " & l.GetText("Notes"), vbLf)
             store.Update "Listings", twin.Item("ListingID"), r
             store.Remove "Listings", l.Item("ListingID")
         End If
     Next i
 End Sub
+
+' The picks of two listings that become one. Where nobody was ever chosen for one of them, the
+' other's stand; "nobody" gives way to somebody.
+Private Function BothPicks(ByVal kept As TMMap, ByVal gone As TMMap) As String
+    Dim a As String, b As String, list As Collection, i As Long
+    a = kept.GetText("Picked")
+    b = gone.GetText("Picked")
+    If Len(b) = 0 Or b = CB_Lists.NOBODY Then
+        BothPicks = IIf(Len(a) = 0, b, a)
+        Exit Function
+    End If
+    If a <> CB_Lists.NOBODY Then BothPicks = a
+    Set list = CB_Import.Parts(b)
+    For i = 1 To list.Count
+        BothPicks = CB_Apply.WithId(BothPicks, CLng(list.Item(i)))
+    Next i
+End Function

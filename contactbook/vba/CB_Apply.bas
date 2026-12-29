@@ -12,6 +12,7 @@ Private mMatched As Long
 Private mListed As Long
 Private mAlready As Long
 Private mTouched As TMMap      ' amici whose listing this import has already written
+Private mNewLists As TMMap     ' amici this import put on the case: its contacts become the picks
 
 Public Function ReviewGrid(ByVal proposal As TMMap) As CBGrid
     Set ReviewGrid = GridOf(proposal.Item("Rows"), REVIEW_HEADINGS, REVIEW_KEYS)
@@ -145,26 +146,16 @@ End Function
 
 ' ---------------------------------------------------------------- saving
 
-' Saves the reviewed rows under the case and returns a one-line summary.
+' Saves the reviewed rows under the case, all or none, and returns a one-line summary.
 Public Function Apply(ByVal store As Object, ByVal reviewed As TMMap, ByVal caseId As Long, ByVal sourceFile As String) As String
-    Dim problem As String, failure As String, theCase As TMMap, atRow As String
+    Dim problem As String, failure As String, atRow As String
     problem = Unfinished(store, reviewed)
     If Len(problem) > 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Apply", problem
-    Set theCase = store.Find("Cases", caseId)
-    If theCase Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Apply", "Choose or add the case first."
-    mAddedAmici = 0
-    mAddedPeople = 0
-    mMatched = 0
-    mListed = 0
-    mAlready = 0
-    Set mTouched = New TMMap
+    If store.Find("Cases", caseId) Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Apply", "Choose or add the case first."
     store.BackUp
     store.BeginChange
     On Error GoTo Failed
-    SaveRows store, reviewed, theCase, sourceFile, atRow
-    Apply = "Added " & Counted(mAddedAmici, "amicus", "amici") & " and " & Counted(mAddedPeople, "person", "people") & "; matched " & mMatched & _
-            "; " & mListed & " newly listed on " & CB_Schema.ShowId("Cases", caseId) & " " & theCase.GetText("ShortName") & ", " & mAlready & " already there."
-    CB_Schema.LogChange store, "import", CB_Schema.ShowId("Cases", caseId), sourceFile, Apply
+    Apply = SaveReviewed(store, reviewed, caseId, sourceFile, atRow)
     store.CommitChange
     Exit Function
 Failed:
@@ -172,6 +163,24 @@ Failed:
     store.UndoChange
     If Len(atRow) > 0 Then failure = "Row " & atRow & ": " & failure
     Err.Raise CB_Schema.CB_ERROR, "CB_Apply", failure & " Nothing was saved."
+End Function
+
+' The saving itself, for a caller that has checked the rows and begun a change. atRow says which
+' row was being saved when something failed.
+Public Function SaveReviewed(ByVal store As Object, ByVal reviewed As TMMap, ByVal caseId As Long, ByVal sourceFile As String, ByRef atRow As String) As String
+    Dim theCase As TMMap
+    mAddedAmici = 0
+    mAddedPeople = 0
+    mMatched = 0
+    mListed = 0
+    mAlready = 0
+    Set mTouched = New TMMap
+    Set mNewLists = New TMMap
+    Set theCase = store.Find("Cases", caseId)
+    SaveRows store, reviewed, theCase, sourceFile, atRow
+    SaveReviewed = "Added " & Counted(mAddedAmici, "amicus", "amici") & " and " & Counted(mAddedPeople, "person", "people") & "; matched " & mMatched & _
+            "; " & mListed & " newly listed on " & CB_Schema.ShowId("Cases", caseId) & " " & theCase.GetText("ShortName") & ", " & mAlready & " already there."
+    CB_Schema.LogChange store, "import", CB_Schema.ShowId("Cases", caseId), sourceFile, SaveReviewed
 End Function
 
 Private Function Counted(ByVal n As Long, ByVal one As String, ByVal many As String) As String
@@ -493,9 +502,12 @@ Private Sub SaveListing(ByVal store As Object, ByVal caseId As Long, ByVal amicu
         r.Add "SourceFile", sourceFile
         r.Add "SourceRow", row.GetText("SheetRow")
         r.Add "PersonIDs", WithId("", personId)
+        r.Add "OnList", "yes"
+        r.Add "Picked", WithId("", personId)
         r.Add "Updated", CB_Schema.Today()
         store.Insert "Listings", r
         mListed = mListed + 1
+        mNewLists.Add CStr(amicusId), True
     Else
         If row.GetText("Kind") <> "person" And ActionWord(row.GetText("Action")) <> "with" Then mAlready = mAlready + 1
         If Len(row.GetText("Outcome")) > 0 And row.GetText("Outcome") <> l.GetText("Outcome") Then
@@ -504,6 +516,8 @@ Private Sub SaveListing(ByVal store As Object, ByVal caseId As Long, ByVal amicu
             If better Or (row.GetText("Outcome") <> "Listed" And Not mTouched.Exists(CStr(amicusId))) Then r.Add "Outcome", row.GetText("Outcome")
         End If
         If WithId(l.GetText("PersonIDs"), personId) <> l.GetText("PersonIDs") Then r.Add "PersonIDs", WithId(l.GetText("PersonIDs"), personId)
+        If mNewLists.Exists(CStr(amicusId)) And WithId(l.GetText("Picked"), personId) <> l.GetText("Picked") Then r.Add "Picked", WithId(l.GetText("Picked"), personId)
+        If CB_Lists.IsOff(l) Then r.Add "OnList", "yes"
         If Len(row.GetText("Filing")) > 0 And InStr(l.GetText("FilingText"), row.GetText("Filing")) = 0 Then
             r.Add "FilingText", Trim$(l.GetText("FilingText") & " " & row.GetText("Filing"))
         End If

@@ -82,7 +82,7 @@ Public Sub Run()
     CB_T.Eq s.RowsWith("Listings", "AmicusID", 10001).Count, 2
     Set l = CB_Apply.FindListing(s, 1001, 10001, "Listed by us")
     CB_T.Eq l.GetText("Outcome"), "Signed"
-    CB_T.Eq l.GetText("PersonIDs"), "10004;10001"
+    CB_T.Eq l.GetText("PersonIDs"), "10001;10004"
     CB_T.Has l.GetText("Notes"), "by phone"
     CB_T.Eq s.BackUps, 1
 

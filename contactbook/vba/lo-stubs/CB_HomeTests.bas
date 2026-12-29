@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_HomeTests"
 ' Never import this file into Outlook.
 Option Explicit
 
-Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnApplyImport|btnShowSheets|btnDuplicates|btnMerges|btnCheck|btnRules|btnList|btnExport|btnTables|btnSaveTables"
+Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnApplyImport|btnShowSheets|btnDuplicates|btnMerges|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnExport|btnMarkSent|btnTables|btnSaveTables"
 
 Private mHome As CBHome
 Private mAnswers As CBFakeAnswers
@@ -85,7 +85,7 @@ Private Sub Presses()
     Click "btnChooseCase", "Doe v. Sample|yes|"
     CB_T.Eq mHome.Ctl("lblCase").Caption, "C1001 Doe v. Sample"
     Click "btnRules", ""
-    CB_T.Eq mHome.Ctl("lblList").Caption, "C1001 Doe v. Sample"
+    CB_T.EqNote mHome.Ctl("lblList").Caption, "none", "only the rules yet"
 
     CB_T.Start "LinesAndProblems"
     Click "btnApplyImport", ""
@@ -95,6 +95,7 @@ Private Sub Presses()
     CB_TestScreens.TypeIn "List rules", 2, 2, "Academic"
     Click "btnList", ""
     CB_T.Has Said(), "0 amici on the list." & vbCrLf & vbCrLf & "In Excel"
+    CB_T.Eq mHome.Ctl("lblList").Caption, "C1001 Doe v. Sample"
 
     CB_T.Start "BusyWhileItWorks"
     mSeen = ""

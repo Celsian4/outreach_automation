@@ -1,12 +1,14 @@
 Attribute VB_Name = "CB_Lists"
-' Turns a case's list rules into the amici to approach, and the picks on the List sheet into
-' the two grids to export.
+' A case's outreach list: built from its rules, kept in the case's listings (OnList, Picked,
+' ExtraContacts, Category, Outcome), and shown on the List sheet to edit.
 ' Rules are rows of RuleKind and RuleValue, applied in order.
 Option Explicit
 
 Public Const RULE_KINDS As String = "Include tag|Include tag (all of)|Include amicus|Include past outcome|Exclude tag|Exclude amicus"
 Public Const TAGGED As String = "in cases tagged "
-Private Const FIXED_COLUMNS As Long = 6
+Public Const NOBODY As String = "none"          ' Picked, when the person chose no contact
+Private Const OFF_NOTE As String = "Taken off this list on "
+Private Const FIXED_COLUMNS As Long = 9
 Private Const NO_GROUP As String = "Uncategorized"
 
 Private mAvoid As TMMap       ' addresses of amici marked Do not contact, while a list is built
@@ -57,52 +59,124 @@ Private Function AddressesToAvoid(ByVal amici As Collection, ByVal people As TMM
     Set AddressesToAvoid = out
 End Function
 
-' Rows (one per amicus: AmicusID, Name, Tags, Record, Flags, ExtraContacts, People, Ticked) and
-' LeftOut (a line for each reason).
-Public Function BuildList(ByVal store As Object, ByVal rules As Collection, ByVal caseId As Long) As TMMap
-    Dim chosen As TMMap, i As Long, all As Collection, a As TMMap, out As Collection, result As TMMap, key As String
-    Dim tagLinks As TMMap, people As TMMap, listings As TMMap, tagNames As TMMap, blocked As TMMap, lines As Collection
-    If store.Find("Cases", caseId) Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "Choose or add the case first."
-    If rules.Count = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "This case has no list rules yet. Add at least one Include rule."
-    Set tagLinks = Grouped(store, "AmicusTags", "AmicusID")
-    Set people = Grouped(store, "People", "AmicusID")
-    Set listings = Grouped(store, "Listings", "AmicusID")
-    Set tagNames = New TMMap
+' What building and reading a list look up again and again: TagLinks, People and Listings by
+' amicus ID, TagNames, Amici.
+Private Function Lookups(ByVal store As Object) As TMMap
+    Dim out As TMMap, names As TMMap, all As Collection, i As Long
+    Set out = New TMMap
+    out.Add "TagLinks", Grouped(store, "AmicusTags", "AmicusID")
+    out.Add "People", Grouped(store, "People", "AmicusID")
+    out.Add "Listings", Grouped(store, "Listings", "AmicusID")
+    out.Add "Amici", store.Rows("Amici")
+    Set names = New TMMap
     Set all = store.Rows("Tags")
     For i = 1 To all.Count
-        tagNames.Add all.Item(i).GetText("TagID"), all.Item(i).GetText("TagName")
+        names.Add all.Item(i).GetText("TagID"), all.Item(i).GetText("TagName")
     Next i
+    out.Add "TagNames", names
+    Set mAvoid = AddressesToAvoid(out.Item("Amici"), out.Item("People"))
+    Set Lookups = out
+End Function
 
-    Set chosen = New TMMap
-    Set all = store.Rows("Amici")
-    Set mAvoid = AddressesToAvoid(all, people)
-    For i = 1 To rules.Count
-        ApplyRule store, rules.Item(i), i, all, tagLinks, listings, chosen
+Private Function IsBlocked(ByVal a As TMMap) As Boolean
+    IsBlocked = InStr("|Do not contact|Defunct|Merged|", "|" & a.GetText("Status") & "|") > 0
+End Function
+
+' The case's own listing among an amicus's listings, or Nothing.
+Private Function OnCase(ByVal mine As Collection, ByVal caseId As Long) As TMMap
+    Dim i As Long
+    Set OnCase = Nothing
+    For i = 1 To mine.Count
+        If mine.Item(i).Item("CaseID") = caseId And mine.Item(i).GetText("Role") = "Listed by us" Then
+            Set OnCase = mine.Item(i)
+            Exit Function
+        End If
     Next i
+End Function
+
+Public Function IsOff(ByVal l As TMMap) As Boolean
+    IsOff = (l.GetText("OnList") = "no")
+End Function
+
+' Every amicus the rules match, and every one already on the case's list with its saved picks.
+' Rows (one per amicus: AmicusID, Name, Category, Tags, Record, Progress, Flags, ExtraContacts,
+' People, Ticked, OnList) and LeftOut (a line for each reason). Saves nothing.
+Public Function BuildList(ByVal store As Object, ByVal rules As Collection, ByVal caseId As Long) As TMMap
+    Dim chosen As TMMap, i As Long, a As TMMap, out As Collection, result As TMMap, key As String, look As TMMap, all As Collection, l As TMMap
+    Dim blocked As TMMap, lines As Collection, listings As TMMap
+    If store.Find("Cases", caseId) Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "Choose or add the case first."
+    Set look = Lookups(store)
+    Set all = look.Item("Amici")
+    Set listings = look.Item("Listings")
+    Set chosen = New TMMap
+    For i = 1 To rules.Count
+        ApplyRule store, rules.Item(i), i, all, look.Item("TagLinks"), listings, chosen
+    Next i
+    For i = 1 To all.Count
+        key = all.Item(i).GetText("AmicusID")
+        Set l = OnCase(GroupOf(listings, key), caseId)
+        If Not l Is Nothing Then
+            If Not IsOff(l) Then chosen.Add key, True
+        End If
+    Next i
+    If rules.Count = 0 And chosen.Count = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "This case has no list rules yet, and nothing on its list. Add at least one Include rule."
 
     Set out = New Collection
     Set blocked = New TMMap
     For i = 1 To all.Count
         Set a = all.Item(i)
-        key = a.GetText("AmicusID")
-        If chosen.Exists(key) Then
-            Select Case a.GetText("Status")
-            Case "Do not contact", "Defunct", "Merged"
+        If chosen.Exists(a.GetText("AmicusID")) Then
+            If IsBlocked(a) Then
                 NoteBlocked blocked, a
-            Case Else
-                out.Add ListRow(store, a, tagLinks, tagNames, people, listings, caseId)
-            End Select
+            Else
+                out.Add ListRow(store, a, look, caseId)
+            End If
         End If
     Next i
     Set lines = New Collection
     For i = 1 To blocked.Count
         lines.Add blocked.KeyAt(i) & ": " & blocked.Item(blocked.KeyAt(i))
     Next i
-    MarkEmailChecks store, out, people
+    MarkEmailChecks store, out, look.Item("People")
     Set result = New TMMap
     result.Add "Rows", out
     result.Add "LeftOut", lines
     Set BuildList = result
+End Function
+
+' The case's list as saved, in ID order. Each entry has Amicus (row), People (who to write to, in
+' order), Mode (cc or separate), Category, Outcome, ListingID and Problems (why a saved pick is
+' missing from People). An amicus that may not be contacted is never on it.
+Public Function SavedList(ByVal store As Object, ByVal caseId As Long) As Collection
+    Dim out As Collection, look As TMMap, all As Collection, i As Long, l As TMMap, e As TMMap, picks As TMMap, level As String, key As String
+    level = LCase$(CB_Schema.Setting(store, "email_check_level"))
+    Set look = Lookups(store)
+    Set all = look.Item("Amici")
+    Set out = New Collection
+    For i = 1 To all.Count
+        key = all.Item(i).GetText("AmicusID")
+        Set l = OnCase(GroupOf(look.Item("Listings"), key), caseId)
+        If Not l Is Nothing And Not IsBlocked(all.Item(i)) Then
+            If Not IsOff(l) Then
+                Set picks = Chosen(l, GroupOf(look.Item("People"), key), level)
+                Set e = New TMMap
+                e.Add "Amicus", all.Item(i)
+                e.Add "People", picks.Item("People")
+                e.Add "Problems", picks.GetText("Problems")
+                e.Add "Mode", ModeOf(store, l.GetText("ExtraContacts"))
+                e.Add "Category", l.GetText("Category")
+                e.Add "Outcome", l.GetText("Outcome")
+                e.Add "ListingID", l.Item("ListingID")
+                out.Add e
+            End If
+        End If
+    Next i
+    Set SavedList = out
+End Function
+
+Private Function ModeOf(ByVal store As Object, ByVal text As String) As String
+    ModeOf = LCase$(text)
+    If Len(ModeOf) = 0 Then ModeOf = LCase$(CB_Schema.Setting(store, "extra_contacts"))
 End Function
 
 Private Sub NoteBlocked(ByVal blocked As TMMap, ByVal a As TMMap)
@@ -235,7 +309,8 @@ End Function
 Private Function HasOutcome(ByVal listings As Collection, ByVal outcomes As TMMap, ByVal cases As TMMap) As Boolean
     Dim i As Long
     For i = 1 To listings.Count
-        If listings.Item(i).GetText("Role") = "Listed by us" And outcomes.Exists(listings.Item(i).GetText("Outcome")) Then
+        If listings.Item(i).GetText("Role") = "Listed by us" And outcomes.Exists(listings.Item(i).GetText("Outcome")) _
+           And Not (IsOff(listings.Item(i)) And listings.Item(i).GetText("Outcome") = "Listed") Then
             If cases.Exists(listings.Item(i).GetText("CaseID")) Then HasOutcome = True
         End If
     Next i
@@ -243,54 +318,136 @@ End Function
 
 ' ---------------------------------------------------------------- one amicus on the list
 
-Private Function ListRow(ByVal store As Object, ByVal a As TMMap, ByVal tagLinks As TMMap, ByVal tagNames As TMMap, ByVal people As TMMap, ByVal listings As TMMap, ByVal caseId As Long) As TMMap
-    Dim row As TMMap, links As Collection, i As Long, key As String, mine As Collection, contacts As Collection, p As TMMap, ticked As TMMap, usable As Long, lastUsable As String, level As String
+Private Function ListRow(ByVal store As Object, ByVal a As TMMap, ByVal look As TMMap, ByVal caseId As Long) As TMMap
+    Dim row As TMMap, links As Collection, i As Long, key As String, mine As Collection, l As TMMap, picks As TMMap, ticked As TMMap, group As Collection, contacts As Collection, level As String, usable As Long
     key = a.GetText("AmicusID")
     level = LCase$(CB_Schema.Setting(store, "email_check_level"))
     Set row = CB_Schema.RowOf("AmicusID", a.Item("AmicusID"), "Name", a.GetText("AmicusName"), "Tags", "", "Flags", "")
-    Set links = GroupOf(tagLinks, key)
+    Set links = GroupOf(look.Item("TagLinks"), key)
     For i = 1 To links.Count
-        CB_Import.AppendTo row, "Tags", tagNames.GetText(links.Item(i).GetText("TagID"))
+        CB_Import.AppendTo row, "Tags", look.Item("TagNames").GetText(links.Item(i).GetText("TagID"))
     Next i
-    Set mine = GroupOf(listings, key)
+    Set mine = GroupOf(look.Item("Listings"), key)
     row.Add "Record", CB_Reports.RecordText(CB_Reports.RecordOf(mine))
-    row.Add "ExtraContacts", ""
-    For i = 1 To mine.Count
-        If mine.Item(i).Item("CaseID") = caseId And mine.Item(i).GetText("Role") = "Listed by us" Then
-            CB_Import.AppendTo row, "Flags", "already on this case: " & mine.Item(i).GetText("Outcome")
+    Set l = OnCase(mine, caseId)
+    row.Add "OnList", "x"
+    If Not l Is Nothing Then
+        row.Add "Category", l.GetText("Category")
+        row.Add "Progress", l.GetText("Outcome")
+        row.Add "ExtraContacts", l.GetText("ExtraContacts")
+        If IsOff(l) Then
+            row.Add "OnList", ""
+            CB_Import.AppendTo row, "Flags", OffText(l)
         End If
-    Next i
+    End If
 
-    Set contacts = New Collection
+    Set group = GroupOf(look.Item("People"), key)
+    Set picks = Chosen(l, group, level)
     Set ticked = New TMMap
-    Set mine = GroupOf(people, key)
-    For i = 1 To mine.Count                       ' the primary contact first
-        If CB_Schema.IsYes(mine.Item(i).GetText("IsPrimary")) And CanBeListed(mine.Item(i)) Then contacts.Add mine.Item(i)
+    Set contacts = New Collection
+    For i = 1 To picks.Item("People").Count
+        ticked.Add picks.Item("People").Item(i).GetText("PersonID"), True
+        contacts.Add picks.Item("People").Item(i)
     Next i
-    For i = 1 To mine.Count
-        If Not CB_Schema.IsYes(mine.Item(i).GetText("IsPrimary")) And CanBeListed(mine.Item(i)) Then contacts.Add mine.Item(i)
+    For i = 1 To group.Count                      ' then the primary contact, then the others
+        If CB_Schema.IsYes(group.Item(i).GetText("IsPrimary")) And CanBeListed(group.Item(i)) And Not ticked.Exists(group.Item(i).GetText("PersonID")) Then contacts.Add group.Item(i)
+    Next i
+    For i = 1 To group.Count
+        If Not CB_Schema.IsYes(group.Item(i).GetText("IsPrimary")) And CanBeListed(group.Item(i)) And Not ticked.Exists(group.Item(i).GetText("PersonID")) Then contacts.Add group.Item(i)
     Next i
     For i = 1 To contacts.Count
-        Set p = contacts.Item(i)
-        If Len(WhyNot(p, level)) = 0 And Not mAvoid.Exists(LCase$(p.GetText("Email"))) Then
-            usable = usable + 1
-            lastUsable = p.GetText("PersonID")
-            If CB_Schema.IsYes(p.GetText("IsPrimary")) And ticked.Count = 0 Then ticked.Add lastUsable, True
-        End If
-        NoteContact store, row, p, level
+        If CanWriteTo(contacts.Item(i), level) Then usable = usable + 1
+        NoteContact store, row, contacts.Item(i), level
     Next i
+    If Len(picks.GetText("Problems")) > 0 Then CB_Import.AppendTo row, "Flags", picks.GetText("Problems")
     If usable = 0 Then
         CB_Import.AppendTo row, "Flags", "no usable contact"
     ElseIf ticked.Count = 0 Then
-        If usable = 1 Then
-            ticked.Add lastUsable, True
-        Else
-            CB_Import.AppendTo row, "Flags", "pick a contact"
-        End If
+        CB_Import.AppendTo row, "Flags", IIf(picks.Item("Saved"), "nobody picked", "pick a contact")
     End If
     row.Add "People", contacts
     row.Add "Ticked", ticked
     Set ListRow = row
+End Function
+
+' Who to write to at an amicus: the saved picks in their order, else whoever the case lists, else
+' the usual contact. People, Problems, and Saved (the person chose, even if it was nobody).
+Private Function Chosen(ByVal l As TMMap, ByVal group As Collection, ByVal level As String) As TMMap
+    Dim out As TMMap, people As Collection, ids As Collection, i As Long, p As TMMap, saved As Boolean, picked As String, why As String
+    Set out = New TMMap
+    Set people = New Collection
+    If Not l Is Nothing Then picked = l.GetText("Picked")
+    saved = (Len(picked) > 0)
+    If saved And picked <> NOBODY Then
+        Set ids = CB_Import.Parts(picked)
+        For i = 1 To ids.Count
+            Set p = PersonIn(group, ids.Item(i))
+            If p Is Nothing Then
+                CB_Import.AppendTo out, "Problems", CB_Schema.ShowId("People", CLng(ids.Item(i))) & " isn't a contact here any more"
+            Else
+                why = WhyNot(p, level)
+                If Len(why) = 0 Then
+                    people.Add p
+                Else
+                    CB_Import.AppendTo out, "Problems", ContactName(p) & " " & why
+                End If
+            End If
+        Next i
+    ElseIf Not saved Then
+        If Not l Is Nothing Then
+            Set ids = CB_Import.Parts(l.GetText("PersonIDs"))
+            For i = 1 To ids.Count
+                Set p = PersonIn(group, ids.Item(i))
+                If Not p Is Nothing Then
+                    If CanWriteTo(p, level) Then people.Add p
+                End If
+            Next i
+        End If
+        If people.Count = 0 Then
+            Set p = UsualContact(group, level)
+            If Not p Is Nothing Then people.Add p
+        End If
+    End If
+    out.Add "People", people
+    out.Add "Saved", saved
+    Set Chosen = out
+End Function
+
+Private Function PersonIn(ByVal group As Collection, ByVal id As String) As TMMap
+    Dim i As Long
+    Set PersonIn = Nothing
+    For i = 1 To group.Count
+        If group.Item(i).GetText("PersonID") = id Then Set PersonIn = group.Item(i)
+    Next i
+End Function
+
+' The primary contact, or the only one who can be written to; Nothing when the person must pick.
+Private Function UsualContact(ByVal group As Collection, ByVal level As String) As TMMap
+    Dim i As Long, usable As Long, last As TMMap
+    Set UsualContact = Nothing
+    For i = 1 To group.Count
+        If CanWriteTo(group.Item(i), level) Then
+            If CB_Schema.IsYes(group.Item(i).GetText("IsPrimary")) Then
+                Set UsualContact = group.Item(i)
+                Exit Function
+            End If
+            usable = usable + 1
+            Set last = group.Item(i)
+        End If
+    Next i
+    If usable = 1 Then Set UsualContact = last
+End Function
+
+Private Function CanWriteTo(ByVal p As TMMap, ByVal level As String) As Boolean
+    CanWriteTo = (Len(WhyNot(p, level)) = 0 And Not mAvoid.Exists(LCase$(p.GetText("Email"))))
+End Function
+
+' "taken off this list on 2026-12-28", from the note TakeOff left.
+Public Function OffText(ByVal l As TMMap) As String
+    Dim p As Long
+    OffText = "taken off this list"
+    p = InStrRev(l.GetText("Notes"), OFF_NOTE)
+    If p > 0 Then OffText = OffText & " on " & Mid$(l.GetText("Notes"), p + Len(OFF_NOTE), 10)
 End Function
 
 ' Left, bounced, historical and merged people aren't shown on a list at all.
@@ -362,7 +519,7 @@ End Function
 ' ---------------------------------------------------------------- the List sheet
 
 Public Function ListGrid(ByVal list As TMMap) As CBGrid
-    Dim g As CBGrid, rows As Collection, i As Long, j As Long, most As Long, people As Collection, cells() As String, row As TMMap, ticked As TMMap, p As TMMap
+    Dim g As CBGrid, rows As Collection, i As Long, j As Long, most As Long, people As Collection, cells() As String, row As TMMap, ticked As TMMap, p As TMMap, names As Variant
     Set rows = list.Item("Rows")
     For i = 1 To rows.Count
         Set people = rows.Item(i).Item("People")
@@ -371,12 +528,10 @@ Public Function ListGrid(ByVal list As TMMap) As CBGrid
     ReDim cells(0 To FIXED_COLUMNS - 1 + 2 * most)
     Set g = New CBGrid
     g.Init UBound(cells) + 1
-    cells(0) = "Amicus ID"
-    cells(1) = "Name"
-    cells(2) = "Tags"
-    cells(3) = "Track record"
-    cells(4) = "Flags"
-    cells(5) = "Extra contacts"
+    names = Array("On list", "Amicus ID", "Name", "Category", "Tags", "Track record", "Progress", "Flags", "Extra contacts")
+    For j = 0 To UBound(names)
+        cells(j) = names(j)
+    Next j
     For j = 1 To most
         cells(FIXED_COLUMNS + 2 * j - 2) = "Use " & j
         cells(FIXED_COLUMNS + 2 * j - 1) = "Contact " & j
@@ -385,12 +540,15 @@ Public Function ListGrid(ByVal list As TMMap) As CBGrid
     For i = 1 To rows.Count
         Set row = rows.Item(i)
         ReDim cells(0 To FIXED_COLUMNS - 1 + 2 * most)
-        cells(0) = CB_Schema.ShowId("Amici", row.Item("AmicusID"))
-        cells(1) = row.GetText("Name")
-        cells(2) = row.GetText("Tags")
-        cells(3) = row.GetText("Record")
-        cells(4) = row.GetText("Flags")
-        cells(5) = row.GetText("ExtraContacts")
+        cells(0) = row.GetText("OnList")
+        cells(1) = CB_Schema.ShowId("Amici", row.Item("AmicusID"))
+        cells(2) = row.GetText("Name")
+        cells(3) = row.GetText("Category")
+        cells(4) = row.GetText("Tags")
+        cells(5) = row.GetText("Record")
+        cells(6) = row.GetText("Progress")
+        cells(7) = row.GetText("Flags")
+        cells(8) = row.GetText("ExtraContacts")
         Set people = row.Item("People")
         Set ticked = row.Item("Ticked")
         For j = 1 To people.Count
@@ -409,56 +567,214 @@ Private Function ContactCell(ByVal p As TMMap) As String
     ContactCell = Trim$(ContactCell) & " " & IIf(Len(p.GetText("Email")) > 0, p.GetText("Email"), "no email")
 End Function
 
-' The picks on the List sheet, checked against the book as it is now. Each has Amicus (row),
-' People (ticked, in order) and Mode (cc or separate). Amici with nobody ticked come back too.
-Public Function ReadPicks(ByVal store As Object, ByVal g As CBGrid) As Collection
-    Dim out As Collection, r As Long, j As Long, id As Long, a As TMMap, people As Collection, p As TMMap, pick As TMMap, tick As String, why As String, mode As String, level As String, cell As String, seen As TMMap
+Private Sub BadRow(ByVal r As Long, ByVal text As String)
+    Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": " & text
+End Sub
+
+Private Function IsNo(ByVal text As String) As Boolean
+    IsNo = (Len(text) = 0 Or LCase$(text) = "no")
+End Function
+
+' The List sheet, checked against the book as it is now. Entries: for each amicus with an x under
+' On list, Amicus (row), People (ticked, in the sheet's order), Mode, ExtraContacts, Category and
+' Outcome (blank = as it was). Off: the IDs of those without one.
+Public Function ReadList(ByVal store As Object, ByVal g As CBGrid) As TMMap
+    Dim entries As Collection, off As Collection, r As Long, id As Long, a As TMMap, e As TMMap, seen As TMMap, out As TMMap, level As String, outcome As String, names As Variant, i As Long
     level = LCase$(CB_Schema.Setting(store, "email_check_level"))
-    If g.ColumnOf("Amicus ID") = 0 Or g.ColumnOf("Extra contacts") = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "The List sheet has lost its headings. Build the list again."
-    Set out = New Collection
+    names = Array("On list", "Amicus ID", "Category", "Progress", "Extra contacts")
+    For i = 0 To UBound(names)
+        If g.ColumnOf(names(i)) = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "The List sheet has lost its " & names(i) & " heading. Press Show list to make it again."
+    Next i
+    Set entries = New Collection
+    Set off = New Collection
     Set seen = New TMMap
     For r = 2 To g.RowCount()
         If Len(g.Under(r, "Amicus ID")) > 0 Then
             id = CB_Schema.ReadId("Amici", g.Under(r, "Amicus ID"))
             Set a = Nothing
             If id > 0 Then Set a = store.Find("Amici", id)
-            If a Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": the book has no amicus " & g.Under(r, "Amicus ID") & "."
-            Select Case a.GetText("Status")
-            Case "Do not contact", "Defunct", "Merged"
-                Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": " & a.GetText("AmicusName") & " is now marked " & a.GetText("Status") & ". Build the list again."
-            End Select
-            If seen.Exists(CStr(id)) Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": " & g.Under(r, "Amicus ID") & " is on the list twice."
+            If a Is Nothing Then BadRow r, "the book has no amicus " & g.Under(r, "Amicus ID") & "."
+            If seen.Exists(CStr(id)) Then BadRow r, g.Under(r, "Amicus ID") & " is on the list twice."
             seen.Add CStr(id), True
-            mode = LCase$(g.Under(r, "Extra contacts"))
-            If Len(mode) = 0 Then mode = LCase$(CB_Schema.Setting(store, "extra_contacts"))
-            If mode <> "cc" And mode <> "separate" Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": Extra contacts must be cc or separate, not """ & mode & """."
-            Set people = New Collection
-            j = 1
-            Do While g.ColumnOf("Use " & j) > 0
-                tick = g.Under(r, "Use " & j)
-                If Len(tick) > 0 And LCase$(tick) <> "no" Then
-                    If Not CB_Schema.IsYes(tick) Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": type x under Use " & j & " to pick the contact, or leave it blank."
-                    cell = g.Under(r, "Contact " & j)
-                    Set p = Nothing
-                    If InStr(cell, " ") > 0 Then cell = Left$(cell, InStr(cell, " ") - 1)
-                    id = CB_Schema.ReadId("People", cell)
-                    If id > 0 Then Set p = store.Find("People", id)
-                    If p Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": there is no contact beside the x under Use " & j & "."
-                    If p.Item("AmicusID") <> a.Item("AmicusID") Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": " & cell & " isn't a contact of " & a.GetText("AmicusName") & "."
-                    why = WhyNot(p, level)
-                    If Len(why) > 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "List row " & r & ": " & ContactName(p) & " " & why & "."
-                    people.Add p
-                End If
-                j = j + 1
-            Loop
-            Set pick = New TMMap
-            pick.Add "Amicus", a
-            pick.Add "People", people
-            pick.Add "Mode", mode
-            out.Add pick
+            If IsNo(g.Under(r, "On list")) Then
+                off.Add id
+            Else
+                If Not CB_Schema.IsYes(g.Under(r, "On list")) Then BadRow r, "On list must be x or blank, not """ & g.Under(r, "On list") & """."
+                If IsBlocked(a) Then BadRow r, a.GetText("AmicusName") & " is now marked " & a.GetText("Status") & ". Clear its On list cell, or press Show list."
+                Set e = New TMMap
+                e.Add "Amicus", a
+                e.Add "ExtraContacts", LCase$(g.Under(r, "Extra contacts"))
+                e.Add "Mode", ModeOf(store, g.Under(r, "Extra contacts"))
+                If e.GetText("Mode") <> "cc" And e.GetText("Mode") <> "separate" Then BadRow r, "Extra contacts must be cc or separate, not """ & e.GetText("Mode") & """."
+                outcome = ProperOutcome(g.Under(r, "Progress"))
+                If Len(outcome) > 0 And CB_Merge.OutcomeRank(outcome) = 0 Then BadRow r, "there is no outcome """ & g.Under(r, "Progress") & """. Under Progress use " & CB_Merge.OutcomeNames() & "."
+                e.Add "Outcome", outcome
+                e.Add "Category", g.Under(r, "Category")
+                e.Add "People", TickedOn(store, g, r, a, level)
+                entries.Add e
+            End If
         End If
     Next r
-    Set ReadPicks = out
+    Set out = New TMMap
+    out.Add "Entries", entries
+    out.Add "Off", off
+    Set ReadList = out
+End Function
+
+Private Function TickedOn(ByVal store As Object, ByVal g As CBGrid, ByVal r As Long, ByVal a As TMMap, ByVal level As String) As Collection
+    Dim people As Collection, j As Long, tick As String, cell As String, p As TMMap, id As Long, why As String
+    Set people = New Collection
+    j = 1
+    Do While g.ColumnOf("Use " & j) > 0
+        tick = g.Under(r, "Use " & j)
+        If Not IsNo(tick) Then
+            If Not CB_Schema.IsYes(tick) Then BadRow r, "type x under Use " & j & " to pick the contact, or leave it blank."
+            cell = g.Under(r, "Contact " & j)
+            Set p = Nothing
+            If InStr(cell, " ") > 0 Then cell = Left$(cell, InStr(cell, " ") - 1)
+            id = CB_Schema.ReadId("People", cell)
+            If id > 0 Then Set p = store.Find("People", id)
+            If p Is Nothing Then BadRow r, "there is no contact beside the x under Use " & j & "."
+            If p.Item("AmicusID") <> a.Item("AmicusID") Then BadRow r, cell & " isn't a contact of " & a.GetText("AmicusName") & "."
+            why = WhyNot(p, level)
+            If Len(why) > 0 Then BadRow r, ContactName(p) & " " & why & "."
+            people.Add p
+        End If
+        j = j + 1
+    Loop
+    Set TickedOn = people
+End Function
+
+' ---------------------------------------------------------------- saving the list
+
+' Saves what ReadList read, all of it or none, and says what was saved.
+Public Function SaveList(ByVal store As Object, ByVal list As TMMap, ByVal caseId As Long) As String
+    Dim entries As Collection, off As Collection, i As Long, failure As String, nobody As Long, gone As Long
+    Set entries = list.Item("Entries")
+    Set off = list.Item("Off")
+    store.BeginChange
+    On Error GoTo Failed
+    For i = 1 To entries.Count
+        SaveEntry store, entries.Item(i), caseId
+        If entries.Item(i).Item("People").Count = 0 Then nobody = nobody + 1
+    Next i
+    For i = 1 To off.Count
+        If TakeOff(store, caseId, off.Item(i), "") Then gone = gone + 1
+    Next i
+    SaveList = "Saved the list of " & CB_Schema.ShowId("Cases", caseId) & " " & CB_Cases.ShowCase(store.Find("Cases", caseId)) & ": " & entries.Count & IIf(entries.Count = 1, " amicus", " amici")
+    If nobody > 0 Then SaveList = SaveList & ", " & nobody & " with nobody picked"
+    If gone > 0 Then SaveList = SaveList & "; " & gone & " taken off"
+    SaveList = SaveList & "."
+    CB_Schema.LogChange store, "list", CB_Schema.ShowId("Cases", caseId), "", SaveList
+    store.CommitChange
+    Exit Function
+Failed:
+    failure = Err.Description
+    store.UndoChange
+    Err.Raise CB_Schema.CB_ERROR, "CB_Lists", failure & " The list wasn't saved."
+End Function
+
+Private Sub SaveEntry(ByVal store As Object, ByVal e As TMMap, ByVal caseId As Long)
+    Dim r As TMMap, l As TMMap
+    Set r = CB_Schema.RowOf("OnList", "yes", "Picked", PickedText(e.Item("People")), "ExtraContacts", e.GetText("ExtraContacts"), "Category", e.GetText("Category"))
+    If Len(e.GetText("Outcome")) > 0 Then r.Add "Outcome", e.GetText("Outcome")
+    PutListing store, caseId, e.Item("Amicus").Item("AmicusID"), r
+End Sub
+
+Public Function PickedText(ByVal people As Collection) As String
+    Dim i As Long
+    For i = 1 To people.Count
+        PickedText = CB_Apply.WithId(PickedText, people.Item(i).Item("PersonID"))
+    Next i
+    If people.Count = 0 Then PickedText = NOBODY
+End Function
+
+' Changes the amicus's listing on the case, or makes one. Leaves one that already says so alone.
+Public Sub PutListing(ByVal store As Object, ByVal caseId As Long, ByVal amicusId As Long, ByVal changes As TMMap)
+    Dim l As TMMap, i As Long, differs As Boolean
+    Set l = CB_Apply.FindListing(store, caseId, amicusId, "Listed by us")
+    If l Is Nothing Then
+        changes.Add "CaseID", caseId
+        changes.Add "AmicusID", amicusId
+        changes.Add "Role", "Listed by us"
+        If Not changes.Exists("Outcome") Then changes.Add "Outcome", "Listed"
+        changes.Add "Updated", CB_Schema.Today()
+        store.Insert "Listings", changes
+        Exit Sub
+    End If
+    For i = 1 To changes.Count
+        If changes.GetText(changes.KeyAt(i)) <> l.GetText(changes.KeyAt(i)) Then differs = True
+    Next i
+    If Not differs Then Exit Sub
+    changes.Add "Updated", CB_Schema.Today()
+    store.Update "Listings", l.Item("ListingID"), changes
+End Sub
+
+' Takes an amicus off the case's list; it stays in the book and in the case's history. Also for one
+' that a rule matched and was never saved, so that the next build remembers. why is added in
+' brackets. False when it was off already.
+Public Function TakeOff(ByVal store As Object, ByVal caseId As Long, ByVal amicusId As Long, ByVal why As String) As Boolean
+    Dim l As TMMap, note As String
+    Set l = CB_Apply.FindListing(store, caseId, amicusId, "Listed by us")
+    note = OFF_NOTE & CB_Schema.Today()
+    If Len(why) > 0 Then note = note & " (" & why & ")"
+    If Not l Is Nothing Then
+        If IsOff(l) Then Exit Function
+        If Len(l.GetText("Notes")) > 0 Then note = l.GetText("Notes") & vbLf & note
+    End If
+    PutListing store, caseId, amicusId, CB_Schema.RowOf("OnList", "no", "Notes", note)
+    TakeOff = True
+End Function
+
+' Raises those amici to outcome on the case, never lowers one, and returns how many moved. From
+' Drafted on, the picked contacts count as the ones the case was taken up with.
+Public Function SetProgress(ByVal store As Object, ByVal caseId As Long, ByVal amicusIds As Collection, ByVal outcome As String) As Long
+    Dim i As Long, j As Long, l As TMMap, n As Long, failure As String, r As TMMap, entries As Collection, people As TMMap, ids As String, who As Collection
+    Set entries = SavedList(store, caseId)
+    Set people = New TMMap
+    For i = 1 To entries.Count
+        people.Add entries.Item(i).Item("Amicus").GetText("AmicusID"), entries.Item(i).Item("People")
+    Next i
+    store.BeginChange
+    On Error GoTo Failed
+    For i = 1 To amicusIds.Count
+        Set l = CB_Apply.FindListing(store, caseId, amicusIds.Item(i), "Listed by us")
+        If Not l Is Nothing Then
+            If CB_Merge.OutcomeRank(outcome) > CB_Merge.OutcomeRank(l.GetText("Outcome")) Then
+                ids = l.GetText("PersonIDs")
+                If people.Exists(CStr(amicusIds.Item(i))) Then
+                    Set who = people.Item(CStr(amicusIds.Item(i)))
+                    For j = 1 To who.Count
+                        ids = CB_Apply.WithId(ids, who.Item(j).Item("PersonID"))
+                    Next j
+                End If
+                Set r = CB_Schema.RowOf("Outcome", outcome, "PersonIDs", ids)
+                PutListing store, caseId, amicusIds.Item(i), r
+                n = n + 1
+            End If
+        End If
+    Next i
+    If n > 0 Then CB_Schema.LogChange store, "progress", CB_Schema.ShowId("Cases", caseId), "", n & " marked " & outcome
+    store.CommitChange
+    SetProgress = n
+    Exit Function
+Failed:
+    failure = Err.Description
+    store.UndoChange
+    Err.Raise CB_Schema.CB_ERROR, "CB_Lists", failure & " The progress wasn't saved."
+End Function
+
+' Changes whenever the case's list does, so that an older List sheet can be told apart.
+Public Function ListMark(ByVal store As Object, ByVal caseId As Long) As String
+    Dim all As Collection, i As Long, h As Long, text As String, l As TMMap
+    Set all = store.RowsWith("Listings", "CaseID", caseId)
+    h = 7
+    For i = 1 To all.Count
+        Set l = all.Item(i)
+        text = l.GetText("ListingID") & "|" & l.GetText("AmicusID") & "|" & l.GetText("OnList") & "|" & l.GetText("Picked") & "|" & l.GetText("ExtraContacts") & "|" & l.GetText("Category") & "|" & l.GetText("Outcome") & "|"
+        h = CB_Text.Checksum(text, h)
+    Next i
+    ListMark = CStr(h)
 End Function
 
 ' ---------------------------------------------------------------- the two exports
@@ -570,47 +886,3 @@ Private Sub AddCaseRows(ByVal store As Object, ByVal g As CBGrid, ByVal pick As 
         filing = ""
     Next j
 End Sub
-
-' Puts every pick on the case: Contacted for those written to, Listed for
-' the rest. An outcome further along stays. Returns how many were newly marked Contacted.
-Public Function RecordPicks(ByVal store As Object, ByVal picks As Collection, ByVal caseId As Long, ByVal sourceFile As String) As Long
-    Dim i As Long, l As TMMap, a As TMMap, people As Collection, ids As String, j As Long, outcome As String, r As TMMap, n As Long, failure As String
-    store.BeginChange
-    On Error GoTo Failed
-    For i = 1 To picks.Count
-        Set a = picks.Item(i).Item("Amicus")
-        Set people = picks.Item(i).Item("People")
-        outcome = "Listed"
-        If people.Count > 0 Then outcome = "Contacted"
-        Set l = CB_Apply.FindListing(store, caseId, a.Item("AmicusID"), "Listed by us")
-        ids = ""
-        If Not l Is Nothing Then ids = l.GetText("PersonIDs")
-        For j = 1 To people.Count
-            ids = CB_Apply.WithId(ids, people.Item(j).Item("PersonID"))
-        Next j
-        Set r = CB_Schema.RowOf("PersonIDs", ids, "Updated", CB_Schema.Today())
-        If l Is Nothing Then
-            r.Add "CaseID", caseId
-            r.Add "AmicusID", a.Item("AmicusID")
-            r.Add "Role", "Listed by us"
-            r.Add "Outcome", outcome
-            r.Add "SourceFile", sourceFile
-            store.Insert "Listings", r
-            If outcome = "Contacted" Then n = n + 1
-        Else
-            If CB_Merge.OutcomeRank(outcome) > CB_Merge.OutcomeRank(l.GetText("Outcome")) Then
-                r.Add "Outcome", outcome
-                If outcome = "Contacted" Then n = n + 1
-            End If
-            store.Update "Listings", l.Item("ListingID"), r
-        End If
-    Next i
-    CB_Schema.LogChange store, "export", CB_Schema.ShowId("Cases", caseId), "", sourceFile & ": " & n & " marked Contacted"
-    store.CommitChange
-    RecordPicks = n
-    Exit Function
-Failed:
-    failure = Err.Description
-    store.UndoChange
-    Err.Raise CB_Schema.CB_ERROR, "CB_Lists", failure & " The case history wasn't updated."
-End Function

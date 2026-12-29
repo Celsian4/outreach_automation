@@ -7,6 +7,7 @@ Private WithEvents btnSearch As MSForms.CommandButton
 Private WithEvents btnNew As MSForms.CommandButton
 Private WithEvents btnSave As MSForms.CommandButton
 Private WithEvents btnProfile As MSForms.CommandButton
+Private WithEvents btnAddToCase As MSForms.CommandButton
 Private WithEvents btnNewPerson As MSForms.CommandButton
 Private WithEvents btnSavePerson As MSForms.CommandButton
 Private WithEvents btnClose As MSForms.CommandButton
@@ -115,6 +116,7 @@ Private Sub UserForm_Initialize()
     AddText "txtNotes", "Notes", 310, 154, 376, 44
     Set btnSave = AddButton("btnSave", "Save amicus", 378, 204, 90)
     Set btnProfile = AddButton("btnProfile", "Show profile", 474, 204, 90)
+    Set btnAddToCase = AddButton("btnAddToCase", "Add to this case", 570, 204, 110)
 
     Set lstPeople = AddList("lstPeople", "44;150;180", 310, 236, 444, 70)
     AddText "txtPrefix", "Prefix", 310, 314, 50, 18
@@ -136,7 +138,7 @@ Private Sub UserForm_Initialize()
     lblStatus.Left = 106
     lblStatus.Top = 434
     lblStatus.Width = 260
-    lblStatus.Height = 28
+    lblStatus.Height = 40
     ShowAmicus 0
 End Sub
 
@@ -251,6 +253,19 @@ Private Sub btnProfile_Click()
     End If
     CB_Main.ShowProfile mAmicus
     Unload Me
+    Exit Sub
+Failed:
+    MsgBox CB_Excel.Explain(Err.Number, Err.Description), vbExclamation, "Contact book"
+End Sub
+
+' Onto the list of the case chosen in the Contact Book window.
+Private Sub btnAddToCase_Click()
+    On Error GoTo Failed
+    If mAmicus = 0 Then
+        Say "Choose or save an amicus first."
+        Exit Sub
+    End If
+    Say CB_Main.AddToCase(mAmicus)
     Exit Sub
 Failed:
     MsgBox CB_Excel.Explain(Err.Number, Err.Description), vbExclamation, "Contact book"

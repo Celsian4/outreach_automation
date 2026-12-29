@@ -101,7 +101,7 @@ Public Function BookCheck(ByVal store As Object) As Collection
     Next i
     Set all = store.Rows("Listings")
     For i = 1 To all.Count
-        Set list = CB_Import.Parts(all.Item(i).GetText("PersonIDs"))
+        Set list = CB_Import.Parts(all.Item(i).GetText("PersonIDs") & ";" & Replace(all.Item(i).GetText("Picked"), CB_Lists.NOBODY, ""))
         For j = 1 To list.Count
             If Not personIds.Exists(list.Item(j)) Then
                 AddProblem out, CB_Schema.ShowId("Amici", all.Item(i).Item("AmicusID")) & " on " & CB_Schema.ShowId("Cases", all.Item(i).Item("CaseID")), "names a contact who isn't in the book: P" & list.Item(j)
@@ -169,6 +169,7 @@ Public Function Profile(ByVal store As Object, ByVal amicusId As Long) As TMMap
             End If
         Next j
         Set row = CB_Schema.RowOf("Case", Label("Cases", store.Find("Cases", l.Item("CaseID"))), "Role", l.GetText("Role"), "Outcome", l.GetText("Outcome"), "Contacts", who)
+        If CB_Lists.IsOff(l) Then row.Add "Outcome", l.GetText("Outcome") & " (taken off the list)"
         row.Add "Updated", l.GetText("Updated")
         row.Add "CaseID", l.Item("CaseID")
         For j = 1 To cases.Count

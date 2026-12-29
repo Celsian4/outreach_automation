@@ -314,3 +314,12 @@ Public Function SiteDomain(ByVal url As String) As String
     If Left$(s, 4) = "www." Then s = Mid$(s, 5)
     If InStr(s, ".") > 0 Then SiteDomain = s
 End Function
+
+' A short number that changes when the text does. start = the checksum of the text before it.
+Public Function Checksum(ByVal text As String, Optional ByVal start As Long = 7) As Long
+    Dim i As Long
+    Checksum = start
+    For i = 1 To Len(text)
+        Checksum = (Checksum * 131 + (AscW(Mid$(text, i, 1)) And &HFFFF&)) Mod 15485863
+    Next i
+End Function

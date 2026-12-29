@@ -32,6 +32,10 @@ Public Sub TypeIn(ByVal sheetName As String, ByVal r As Long, ByVal c As Long, B
     CB_Screens.SheetsFile.Sheets().Item(sheetName).Cells(r, c).Value = text
 End Sub
 
+Public Function Cell(ByVal sheetName As String, ByVal r As Long, ByVal c As Long) As String
+    Cell = CB_Screens.SheetsFile.Sheets().Item(sheetName).Cells(r, c).Value
+End Function
+
 ' Closes the workbook without saving, as a person can.
 Public Sub CloseUnsaved()
     Dim wb As Object

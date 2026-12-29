@@ -80,8 +80,14 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = ShowRules()
     Case "Build list"
         RunButton = BuildList()
+    Case "Show list"
+        RunButton = ShowList()
+    Case "Save list"
+        RunButton = SaveList()
     Case "Export"
         RunButton = ExportList()
+    Case "Mark as sent"
+        RunButton = MarkAsSent()
     Case "Cases, tags, settings"
         RunButton = ShowTables()
     Case "Save those sheets"
@@ -95,8 +101,9 @@ End Function
 
 ' ---------------------------------------------------------------- what is remembered
 
-' Book, Case, ImportFile, ImportCase, ListCase and TablesSaved, kept in Windows' settings for this user, so
-' an import under review outlasts a restart.
+' Book, Case, ImportFile, ImportCase and TablesSaved, and about the List sheet its case (ListCase),
+' what was on it when it was filled (ListSum) and whether that is still to be saved (ListNew). Kept
+' in Windows' settings for this user, so an import under review outlasts a restart.
 Public Function State(ByVal name As String) As String
     If FakeState Is Nothing Then
         State = GetSetting(APP, "State", name, "")
@@ -179,6 +186,8 @@ Private Function OpenBook() As String
         Remember "ImportFile", ""
         Remember "ImportCase", ""
         Remember "ListCase", ""
+        Remember "ListSum", ""
+        Remember "ListNew", ""
         Remember "TablesSaved", ""
     End If
     Remember "Book", path
@@ -331,34 +340,145 @@ Private Function ShowRules() As String
     CB_Main.Book
     caseId = CurrentCase()
     If caseId = 0 Then Exit Function
-    CB_Screens.Wipe "List"
     CB_Screens.Show "List rules", CB_Flow.RulesGrid(Book(), caseId), MarkFor(caseId), "write the rules in the first two columns, then press Build list in Outlook."
-    Remember "ListCase", CB_Flow.CaseText(Book(), caseId)
     ShowRules = "In Excel, write the rules for " & CB_Flow.CaseText(Book(), caseId) & " in the first two columns of the List rules sheet, then press Build list."
 End Function
 
 Private Function BuildList() As String
-    Dim list As TMMap, caseId As Long
+    Dim list As TMMap, caseId As Long, rules As CBGrid
+    BuildList = CANCELLED
     CB_Main.Book
-    If Len(State("ListCase")) = 0 Then Fail "Press List rules first, and write at least one rule."
-    caseId = CaseIn(State("ListCase"))
-    Set list = CB_Flow.BuildFromRules(Book(), SheetFor("List rules", caseId), caseId)
-    CB_Screens.Show "List", list.Item("List"), MarkFor(caseId), "type or clear x beside the contacts to use, then press Export in Outlook."
-    BuildList = CB_Flow.ListSummary(list) & vbLf & vbLf & "In Excel, type or clear x beside the contacts to use, then press Export."
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    Set rules = SheetFor("List rules", caseId)
+    If Not MayReplaceList() Then Exit Function
+    Set list = CB_Flow.BuildFromRules(Book(), rules, caseId)
+    PutList caseId, list.Item("List"), True
+    BuildList = CB_Flow.ListSummary(list) & vbLf & vbLf & "In Excel, check the contacts marked x, and clear On list beside any amicus to leave out. Then press Save list."
+End Function
+
+Private Function ShowList() As String
+    Dim list As TMMap, caseId As Long
+    ShowList = CANCELLED
+    CB_Main.Book
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    Set list = CB_Flow.SavedGrid(Book(), caseId)
+    If Not MayReplaceList() Then Exit Function
+    PutList caseId, list.Item("List"), False
+    ShowList = CB_Flow.ListSummary(list) & vbLf & vbLf & "This is the saved list of " & CB_Flow.CaseText(Book(), caseId) & ". If you change it in Excel, press Save list."
+End Function
+
+Private Function SaveList() As String
+    Dim caseId As Long, g As CBGrid
+    SaveList = CANCELLED
+    CB_Main.Book
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    Set g = CB_Screens.ReadBack("List", ListMarkFor(caseId))
+    SaveList = CB_Flow.SaveListSheet(Book(), g, caseId) & Refreshed(caseId)
+End Function
+
+Private Function ListMarkFor(ByVal caseId As Long) As String
+    ListMarkFor = CB_Flow.StampText(Book().Path(), CB_Schema.ShowId("Cases", caseId), CB_Lists.ListMark(Book(), caseId))
+End Function
+
+' Fills the List sheet. isNew = it holds amici the book hasn't got on the case's list yet.
+Private Sub PutList(ByVal caseId As Long, ByVal g As CBGrid, ByVal isNew As Boolean)
+    Dim wasOpen As Boolean
+    CB_Screens.Show "List", g, ListMarkFor(caseId), "check the contacts marked x, and clear On list for any to leave out, then press Save list in Outlook."
+    Remember "ListCase", CB_Flow.CaseText(Book(), caseId)
+    Remember "ListNew", IIf(isNew, "yes", "")
+    Remember "ListSum", CB_Flow.SheetSum(CB_Screens.ReadFor("List", MarkFor(caseId), wasOpen))
+End Sub
+
+' False when the person keeps what they typed on the List sheet.
+Private Function MayReplaceList() As Boolean
+    Dim g As CBGrid, wasOpen As Boolean
+    MayReplaceList = True
+    If Len(State("ListCase")) = 0 Then Exit Function
+    Set g = CB_Screens.ReadFor("List", MarkFor(CaseIn(State("ListCase"))), wasOpen)
+    If g Is Nothing Then Exit Function
+    If CB_Flow.SheetSum(g) = State("ListSum") Then Exit Function
+    MayReplaceList = CB_Ask.Confirm("The List sheet of " & State("ListCase") & " has changes that aren't saved. Go on without them?")
+End Function
+
+' The List sheet when it is this case's and holds something the book doesn't, else Nothing.
+Private Function UnsavedList(ByVal caseId As Long) As CBGrid
+    Dim g As CBGrid, wasOpen As Boolean
+    Set UnsavedList = Nothing
+    If Len(State("ListCase")) = 0 Then Exit Function
+    If CaseIn(State("ListCase")) <> caseId Then Exit Function
+    Set g = CB_Screens.ReadFor("List", MarkFor(caseId), wasOpen)
+    If g Is Nothing Then Exit Function
+    If CB_Flow.SheetSum(g) = State("ListSum") And State("ListNew") <> "yes" Then Exit Function
+    If Not wasOpen Then CB_Screens.HadBeenClosed "List"
+    CB_Flow.CheckStamp g, ListMarkFor(caseId), "List"
+    Set UnsavedList = g
+End Function
+
+' Saves the List sheet first when it holds something the book doesn't, and says so.
+Private Function SaveShownList(ByVal caseId As Long) As String
+    Dim g As CBGrid
+    Set g = UnsavedList(caseId)
+    If Not g Is Nothing Then SaveShownList = CB_Flow.SaveListSheet(Book(), g, caseId) & Refreshed(caseId) & vbLf & vbLf
+End Function
+
+' Shows the case's list again after it changed, when it is the one on the List sheet. The change
+' itself is saved, so a busy Excel only gets a note.
+Private Function Refreshed(ByVal caseId As Long) As String
+    If Len(State("ListCase")) = 0 Then Exit Function
+    If CaseIn(State("ListCase")) <> caseId Then Exit Function
+    On Error GoTo Failed
+    If CB_Lists.SavedList(Book(), caseId).Count = 0 Then
+        CB_Screens.Wipe "List"
+        Remember "ListCase", ""
+    Else
+        PutList caseId, CB_Flow.SavedGrid(Book(), caseId).Item("List"), False
+    End If
+    Exit Function
+Failed:
+    Refreshed = vbLf & "This is saved, but Excel couldn't refresh the List sheet. Press Show list before you change it again."
 End Function
 
 Private Function ExportList() As String
-    Dim group As String, folder As String, caseId As Long, picked As CBGrid
+    Dim group As String, folder As String, caseId As Long, saved As String
     ExportList = CANCELLED
     CB_Main.Book
-    If Len(State("ListCase")) = 0 Then Fail "Build a list first."
-    caseId = CaseIn(State("ListCase"))
-    Set picked = SheetFor("List", caseId)
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    If UnsavedList(caseId) Is Nothing Then CB_Flow.NeedList Book(), caseId
     group = CB_Ask.Ask("Group the case sheet by which tag group? (Type, Interest area, or one of your own)", "Type")
     If Len(group) = 0 Then Exit Function
     folder = CB_Ask.PickFolder(Hidden(), "Where to save the two new files")
     If Len(folder) = 0 Then Exit Function
-    ExportList = CB_Flow.ExportList(Book(), Hidden(), picked, caseId, folder, group)
+    saved = SaveShownList(caseId)
+    ExportList = saved & CB_Flow.ExportList(Book(), Hidden(), caseId, folder, group)
+End Function
+
+Private Function MarkAsSent() As String
+    Dim caseId As Long, who As TMMap, saved As String, n As Long
+    MarkAsSent = CANCELLED
+    CB_Main.Book
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    saved = SaveShownList(caseId)
+    Set who = CB_Flow.MarkSent(Book(), caseId)
+    If CB_Ask.Confirm(who.GetText("Question")) Then
+        n = CB_Lists.SetProgress(Book(), caseId, who.Item("Ids"), "Contacted")
+        MarkAsSent = saved & n & " marked Contacted on " & CB_Flow.CaseText(Book(), caseId) & "." & Refreshed(caseId)
+    Else
+        MarkAsSent = saved & "Nobody was marked."
+    End If
+End Function
+
+' From the Find or edit window: onto the list of the case chosen in the Contact Book window.
+Public Function AddToCase(ByVal amicusId As Long) As String
+    Dim caseId As Long, saved As String
+    caseId = CaseIn(State("Case"))
+    If caseId = 0 Then Fail "Choose the case first: close this window and press Choose case."
+    saved = SaveShownList(caseId)
+    AddToCase = CB_Flow.AddToCase(Book(), amicusId, caseId) & Refreshed(caseId)
 End Function
 
 ' ---------------------------------------------------------------- small tables and check

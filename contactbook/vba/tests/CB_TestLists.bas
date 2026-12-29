@@ -60,9 +60,13 @@ Private Function RowFor(ByVal s As CBFakeStore, ByVal id As Long) As TMMap
     Set RowFor = CB_Lists.BuildList(s, Rules("Include amicus=" & id), 1001).Item("Rows").Item(1)
 End Function
 
+Private Function Listed(ByVal s As CBFakeStore, ByVal g As CBGrid) As Collection
+    Set Listed = CB_Lists.ReadList(s, g).Item("Entries")
+End Function
+
 Private Function Picks(ByVal s As CBFakeStore, ByVal g As CBGrid) As String
     On Error GoTo Failed
-    Picks = "read " & CB_Lists.ReadPicks(s, g).Count
+    Picks = "read " & CB_Lists.ReadList(s, g).Item("Entries").Count
     Exit Function
 Failed:
     Picks = Err.Description
@@ -82,7 +86,8 @@ Public Sub Run()
     CB_T.Start "PastOutcome"
     s.Insert "Cases", CB_Schema.RowOf("ShortName", "Old v. Case", "TopicTags", "Privacy; Press")
     s.Insert "Listings", CB_Schema.RowOf("CaseID", 1002, "AmicusID", 10003, "Role", "Listed by us", "Outcome", "Signed")
-    s.Insert "Listings", CB_Schema.RowOf("CaseID", 1001, "AmicusID", 10001, "Role", "Listed by us", "Outcome", "Signed")
+    s.Insert "Cases", CB_Schema.RowOf("ShortName", "Older v. Case")
+    s.Insert "Listings", CB_Schema.RowOf("CaseID", 1003, "AmicusID", 10001, "Role", "Listed by us", "Outcome", "Signed")
     CB_T.Eq Ids(s, "Include past outcome=Signed"), "13"
     CB_T.Eq Ids(s, "Include past outcome=signed, in cases tagged Privacy"), "3"
     CB_T.Eq Ids(s, "Include past outcome=Declined"), ""
@@ -96,7 +101,7 @@ Public Sub Run()
     CB_T.Has Ids(s, "Include past outcome=Singed"), "there is no outcome ""Singed"""
 
     CB_T.Start "Flags"
-    CB_T.Eq RowFor(s, 10001).GetText("Flags"), "already on this case: Signed"
+    CB_T.Eq RowFor(s, 10001).GetText("Flags"), ""
     CB_T.Eq RowFor(s, 10001).GetText("Record"), "signed 1 of 1"
     CB_T.Eq RowFor(s, 10003).GetText("Flags"), "no usable contact"
     p = Person(s, 10003, "Lew", "lew@press.example", "Left", "yes")
@@ -109,7 +114,7 @@ Public Sub Run()
     CB_T.Start "Stale"
     s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "2024-12-23")
     CB_T.EqNote CB_Schema.DaysSince("2024-12-23"), 730, "exactly the limit"
-    CB_T.Eq RowFor(s, 10001).GetText("Flags"), "already on this case: Signed"
+    CB_T.Eq RowFor(s, 10001).GetText("Flags"), ""
     s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "2024-12-22")
     CB_T.Has RowFor(s, 10001).GetText("Flags"), "Ann Poe: last confirmed 2024-12-22"
     CB_T.Start "EmailCheck"
@@ -124,46 +129,38 @@ Public Sub Run()
     p = Person(s, 10001, "Bo", "bo@example.org", "Current", "no")                    ' 10003
     p = Person(s, 10006, "Wes", "wes@widget.example", "Current", "yes")              ' 10004
     Set g = CB_Lists.ListGrid(CB_Lists.BuildList(s, Rules("Include tag=First Amendment; Press"), 1001))
-    CB_T.Eq g.Text(1, 7) & g.Text(1, 8) & g.Text(1, 10), "Use 1Contact 1Contact 2"
-    CB_T.Eq g.Text(2, 7) & g.Text(2, 8), "xP10001 Ann Poe (Counsel) ann@example.org"
-    CB_T.Eq g.Text(2, 9) & g.Text(2, 10), "P10003 Bo Roe bo@example.org"
-    g.SetCell 2, 9, "x"
-    Set chosen = CB_Lists.ReadPicks(s, g)
+    CB_T.Eq g.Text(1, 10) & g.Text(1, 11) & g.Text(1, 13), "Use 1Contact 1Contact 2"
+    CB_T.Eq g.Text(2, 10) & g.Text(2, 11), "xP10001 Ann Poe (Counsel) ann@example.org"
+    CB_T.Eq g.Text(2, 12) & g.Text(2, 13), "P10003 Bo Roe bo@example.org"
+    g.SetCell 2, 12, "x"
+    Set chosen = Listed(s, g)
     CB_T.Eq chosen.Count, 3
     Set out = CB_Lists.RecipientsGrid(chosen)
     CB_T.Eq out.RowCount(), 3
     CB_T.Eq out.Text(2, 1) & "," & out.Text(2, 2) & "," & out.Text(2, 3) & "," & out.Text(2, 7) & "," & out.Text(2, 8) & "," & out.Text(2, 9), "ann@example.org,bo@example.org,Ann,Example Rights League,A10001,P10001"
     CB_T.Start "Separate"
-    g.SetCell 2, 6, "separate"
-    Set out = CB_Lists.RecipientsGrid(CB_Lists.ReadPicks(s, g))
+    g.SetCell 2, 9, "separate"
+    Set out = CB_Lists.RecipientsGrid(Listed(s, g))
     CB_T.Eq out.RowCount(), 4
     CB_T.Eq out.Text(3, 1) & out.Text(3, 2), "bo@example.org"
-    g.SetCell 2, 6, "both"
+    g.SetCell 2, 9, "both"
     CB_T.Has Picks(s, g), "List row 2: Extra contacts must be cc or separate"
-    g.SetCell 2, 6, ""
+    g.SetCell 2, 9, ""
     CB_T.Start "ChangedSinceBuilt"
     s.Update "People", 10003, CB_Schema.RowOf("Status", "Left")
     CB_T.Eq Picks(s, g), "List row 2: Bo Roe is marked Left."
     s.Update "People", 10003, CB_Schema.RowOf("Status", "Current")
     s.Update "Amici", 10006, CB_Schema.RowOf("Status", "Do not contact")
-    CB_T.Eq Picks(s, g), "List row 4: Widget Corp is now marked Do not contact. Build the list again."
+    CB_T.Eq Picks(s, g), "List row 4: Widget Corp is now marked Do not contact. Clear its On list cell, or press Show list."
     s.Update "Amici", 10006, CB_Schema.RowOf("Status", "Active")
 
-    CB_T.Start "RecordPicks"
-    Set chosen = CB_Lists.ReadPicks(s, g)
-    s.Insert "Listings", CB_Schema.RowOf("CaseID", 1001, "AmicusID", 10006, "Role", "Listed by us", "Outcome", "Signed")
-    CB_T.Eq CB_Lists.RecordPicks(s, chosen, 1001, "merge.xlsx"), 1
-    CB_T.Eq CB_Apply.FindListing(s, 1001, 10001, "Listed by us").GetText("Outcome"), "Contacted"
-    CB_T.Eq CB_Apply.FindListing(s, 1001, 10001, "Listed by us").GetText("PersonIDs"), "10001;10003"
-    CB_T.EqNote CB_Apply.FindListing(s, 1001, 10003, "Listed by us").GetText("Outcome"), "Listed", "nobody was written to"
-    CB_T.EqNote CB_Apply.FindListing(s, 1001, 10006, "Listed by us").GetText("Outcome"), "Signed", "kept"
     CB_T.Start "CaseSheetRoundTrip"
     Set s = ListBook()
     p = Person(s, 10001, "Bo", "bo@example.org", "Current", "no")
     p = s.Insert("Amici", CB_Schema.RowOf("AmicusName", "Untagged Union", "Kind", "Organization", "Status", "Active"))    ' 10007
     Set g = CB_Lists.ListGrid(CB_Lists.BuildList(s, Rules("Include tag=First Amendment; Press; Academic|Include amicus=A10007"), 1001))
-    g.SetCell 2, 9, "x"
-    Set out = CB_Lists.CaseSheetGrid(s, CB_Lists.ReadPicks(s, g), 1001, "Type")
+    g.SetCell 2, 12, "x"
+    Set out = CB_Lists.CaseSheetGrid(s, Listed(s, g), 1001, "Type")
     CB_T.Eq out.Text(2, 1), "Academics"
     CB_T.Eq out.Text(3, 9), "A10002"
     Set rows = CB_TestPropose.Proposal(s, out).Item("Rows")

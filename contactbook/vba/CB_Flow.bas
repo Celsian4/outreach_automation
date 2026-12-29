@@ -4,6 +4,7 @@ Attribute VB_Name = "CB_Flow"
 Option Explicit
 
 Private Const STAMP_START As String = "Sheet made for "
+Private Const LIST_MARK As String = ", list "
 
 Private Sub Fail(ByVal text As String)
     Err.Raise CB_Schema.CB_ERROR, "CB_Flow", text
@@ -19,23 +20,55 @@ Public Function CaseFor(ByVal store As Object, ByVal text As String) As Long
     If CaseFor = 0 Then CaseFor = CB_Cases.FindCase(store, text)
 End Function
 
-' What a sheet is made for: the book, and the case ("" when the sheet isn't about one). CB_Screens
-' writes it as an extra heading, so a sheet left over from another book or case can't be applied.
-Public Function StampText(ByVal bookPath As String, ByVal caseId As String) As String
+' What a sheet is made for: the book, the case ("" when the sheet isn't about one), and for the
+' List sheet CB_Lists.ListMark. CB_Screens writes it as an extra heading, so a sheet left over from
+' another book or case, or from before the list changed, can't be applied.
+Public Function StampText(ByVal bookPath As String, ByVal caseId As String, Optional ByVal mark As String = "") As String
     StampText = STAMP_START & bookPath
     If Len(caseId) > 0 Then StampText = StampText & ", " & caseId
+    If Len(mark) > 0 Then StampText = StampText & LIST_MARK & mark
+End Function
+
+Private Function WithoutMark(ByVal stamp As String) As String
+    WithoutMark = stamp
+    If InStr(stamp, LIST_MARK) > 0 Then WithoutMark = Left$(stamp, InStr(stamp, LIST_MARK) - 1)
+End Function
+
+Private Function StampOn(ByVal g As CBGrid) As String
+    Dim c As Long
+    For c = 1 To g.ColCount()
+        If Left$(g.Text(1, c), Len(STAMP_START)) = STAMP_START Then StampOn = g.Text(1, c)
+    Next c
+End Function
+
+' True when the sheet was made for the mark's book and case, whatever has changed since.
+Public Function IsFor(ByVal g As CBGrid, ByVal mark As String) As Boolean
+    IsFor = (WithoutMark(StampOn(g)) = WithoutMark(mark))
+End Function
+
+' What is written on a sheet, without its stamp, as a short number that shows whether it changed.
+Public Function SheetSum(ByVal g As CBGrid) As String
+    Dim r As Long, c As Long, h As Long
+    h = 7
+    For r = 1 To g.RowCount()
+        For c = 1 To g.ColCount()
+            If Len(g.Text(r, c)) > 0 And Not (r = 1 And Left$(g.Text(r, c), Len(STAMP_START)) = STAMP_START) Then
+                h = CB_Text.Checksum(r & "|" & c & "|" & g.Text(r, c) & "|", h)
+            End If
+        Next c
+    Next r
+    SheetSum = CStr(h)
 End Function
 
 Public Sub CheckStamp(ByVal g As CBGrid, ByVal mark As String, ByVal sheetName As String)
-    Dim c As Long, found As String
-    For c = 1 To g.ColCount()
-        If Left$(g.Text(1, c), Len(STAMP_START)) = STAMP_START Then found = g.Text(1, c)
-    Next c
+    Dim found As String
+    found = StampOn(g)
     If Len(found) = 0 Then Fail "The " & sheetName & " sheet is empty or has lost its headings. Make it again with its button."
-    If found <> mark Then
-        Fail "The " & sheetName & " sheet was made for " & Mid$(found, Len(STAMP_START) + 1) & ", not for " & Mid$(mark, Len(STAMP_START) + 1) & _
+    If WithoutMark(found) <> WithoutMark(mark) Then
+        Fail "The " & sheetName & " sheet was made for " & Mid$(WithoutMark(found), Len(STAMP_START) + 1) & ", not for " & Mid$(WithoutMark(mark), Len(STAMP_START) + 1) & _
              ". Nothing was changed. Make it again with its button."
     End If
+    If found <> mark Then Fail "The list changed after this sheet was made. Nothing was saved. Press Show list to get it as it is now."
 End Sub
 
 Public Function AddCase(ByVal store As Object, ByVal name As String, ByVal briefDue As String) As Long
@@ -212,14 +245,117 @@ Public Function ListSummary(ByVal list As TMMap) As String
     Next i
 End Function
 
-' Writes the merge workbook and the case sheet into folder and records who is being contacted.
-Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal listSheet As CBGrid, ByVal caseId As Long, ByVal folder As String, ByVal tagGroup As String) As String
-    Dim picks As Collection, recipients As CBGrid, caseGrid As CBGrid, grids As Collection, stem As String, mergePath As String, casePath As String, n As Long, i As Long, nobody As Long, failure As String
-    Set picks = CB_Lists.ReadPicks(store, listSheet)
-    If picks.Count = 0 Then Fail "The List sheet is empty. Press Build list first."
-    Set recipients = CB_Lists.RecipientsGrid(picks)
-    If recipients.RowCount() < 2 Then Fail "Nobody is picked on the List sheet. Type x beside at least one contact."
-    Set caseGrid = CB_Lists.CaseSheetGrid(store, picks, caseId, tagGroup)
+' One amicus onto the case's list, from the Find or edit window. Says what happened.
+Public Function AddToCase(ByVal store As Object, ByVal amicusId As Long, ByVal caseId As Long) As String
+    Dim a As TMMap, l As TMMap, name As String, failure As String, saved As Collection, i As Long, people As Long
+    Set a = store.Find("Amici", amicusId)
+    name = CB_Schema.ShowId("Amici", amicusId) & " " & a.GetText("AmicusName")
+    If a.GetText("Status") <> "Active" And Len(a.GetText("Status")) > 0 Then
+        AddToCase = name & " is marked " & a.GetText("Status") & IIf(Len(a.GetText("DncReason")) > 0, " (" & a.GetText("DncReason") & ")", "") & ", so it wasn't added."
+        Exit Function
+    End If
+    Set l = CB_Apply.FindListing(store, caseId, amicusId, "Listed by us")
+    If Not l Is Nothing Then
+        If Not CB_Lists.IsOff(l) Then
+            AddToCase = CB_Schema.ShowId("Amici", amicusId) & " is already on the list of " & CaseText(store, caseId) & "."
+            Exit Function
+        End If
+    End If
+    store.BeginChange
+    On Error GoTo Failed
+    CB_Lists.PutListing store, caseId, amicusId, CB_Schema.RowOf("OnList", "yes")
+    CB_Schema.LogChange store, "list", CB_Schema.ShowId("Cases", caseId) & " " & CB_Schema.ShowId("Amici", amicusId), "", "added"
+    store.CommitChange
+    On Error GoTo 0
+    AddToCase = "Added " & name & " to " & CaseText(store, caseId) & "."
+    Set saved = CB_Lists.SavedList(store, caseId)
+    For i = 1 To saved.Count
+        If saved.Item(i).Item("Amicus").Item("AmicusID") = amicusId Then people = saved.Item(i).Item("People").Count
+    Next i
+    If people = 0 Then AddToCase = AddToCase & " " & NoContact(store, amicusId)
+    Exit Function
+Failed:
+    failure = Err.Description
+    store.UndoChange
+    Fail failure
+End Function
+
+Private Function NoContact(ByVal store As Object, ByVal amicusId As Long) As String
+    Dim all As Collection, i As Long
+    NoContact = "It has no contact who can be written to yet."
+    Set all = store.RowsWith("People", "AmicusID", amicusId)
+    For i = 1 To all.Count
+        If Len(CB_Lists.WhyNot(all.Item(i), "warn")) = 0 Then NoContact = "Pick its contact on the List sheet (press Show list)."
+    Next i
+End Function
+
+' Who can be marked Contacted now that the emails have gone out: the ones whose email was
+' generated, and the ones on the case's latest email sheet that are still Listed. Ids and Question.
+Public Function MarkSent(ByVal store As Object, ByVal caseId As Long) As TMMap
+    Dim out As TMMap, ids As Collection, saved As Collection, i As Long, sheet As TMMap, onSheet As TMMap, rows As Collection, e As TMMap, fromSheet As Boolean
+    Set onSheet = New TMMap
+    Set sheet = CB_Sheets.Latest(store, caseId, "email")
+    If Not sheet Is Nothing Then
+        Set rows = CB_Sheets.RowsOf(store, sheet.Item("SheetID"))
+        For i = 1 To rows.Count
+            onSheet.Add rows.Item(i).GetText("AmicusID"), True
+        Next i
+    End If
+    Set ids = New Collection
+    Set saved = CB_Lists.SavedList(store, caseId)
+    For i = 1 To saved.Count
+        Set e = saved.Item(i)
+        If e.GetText("Outcome") = "Drafted" Then
+            ids.Add e.Item("Amicus").Item("AmicusID")
+        ElseIf e.GetText("Outcome") = "Listed" And e.Item("People").Count > 0 And onSheet.Exists(e.Item("Amicus").GetText("AmicusID")) Then
+            ids.Add e.Item("Amicus").Item("AmicusID")
+            fromSheet = True
+        End If
+    Next i
+    If ids.Count = 0 Then Fail "Nobody on the list of " & CaseText(store, caseId) & " is waiting to be marked: no email has been generated, and nobody on the latest email sheet is still Listed."
+    Set out = New TMMap
+    out.Add "Ids", ids
+    out.Add "Question", "Mark " & ids.Count & IIf(ids.Count = 1, " amicus", " amici") & " on the list of " & CaseText(store, caseId) & " as Contacted?" & vbLf & vbLf & _
+            "They are the ones whose email was generated" & IIf(fromSheet, " or who are on """ & TM_Util.PathName(LatestPath(sheet)) & """", "") & _
+            ". To mark only some, answer No and type Contacted under Progress on the List sheet."
+    Set MarkSent = out
+End Function
+
+Private Function LatestPath(ByVal sheet As TMMap) As String
+    If Not sheet Is Nothing Then LatestPath = sheet.GetText("FilePath")
+End Function
+
+' The case's list as it is saved, for the List sheet.
+Public Function SavedGrid(ByVal store As Object, ByVal caseId As Long) As TMMap
+    Dim list As TMMap
+    NeedList store, caseId
+    Set list = CB_Lists.BuildList(store, New Collection, caseId)
+    list.Add "List", CB_Lists.ListGrid(list)
+    Set SavedGrid = list
+End Function
+
+' Stops with what to do when nobody is on the case's list.
+Public Sub NeedList(ByVal store As Object, ByVal caseId As Long)
+    If CB_Lists.SavedList(store, caseId).Count = 0 Then Fail EmptyList(store, caseId)
+End Sub
+
+Private Function EmptyList(ByVal store As Object, ByVal caseId As Long) As String
+    EmptyList = "Nobody is on the list of " & CaseText(store, caseId) & " yet. Press List rules and Build list, then Save list, or add amici one at a time from Find or edit."
+End Function
+
+Public Function SaveListSheet(ByVal store As Object, ByVal listSheet As CBGrid, ByVal caseId As Long) As String
+    SaveListSheet = CB_Lists.SaveList(store, CB_Lists.ReadList(store, listSheet), caseId)
+End Function
+
+' Writes the merge workbook and the case sheet from the saved list into folder. Nobody's progress
+' changes: the emails haven't gone out yet.
+Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal caseId As Long, ByVal folder As String, ByVal tagGroup As String) As String
+    Dim entries As Collection, recipients As CBGrid, caseGrid As CBGrid, grids As Collection, stem As String, mergePath As String, casePath As String, i As Long, nobody As Long, failure As String, problems As String, id As Long
+    NeedList store, caseId
+    Set entries = CB_Lists.SavedList(store, caseId)
+    Set recipients = CB_Lists.RecipientsGrid(entries)
+    If recipients.RowCount() < 2 Then Fail "Nobody is picked on the list of " & CaseText(store, caseId) & ". Type x beside at least one contact on the List sheet."
+    Set caseGrid = CB_Lists.CaseSheetGrid(store, entries, caseId, tagGroup)
     stem = SafeName(store.Find("Cases", caseId).GetText("ShortName")) & " " & CB_Schema.IsoDate(Now) & " " & Format$(Now, "hhnnss")
     mergePath = TM_Util.PathJoin(folder, stem & " merge.xlsx")
     casePath = TM_Util.PathJoin(folder, stem & " amici.xlsx")
@@ -228,14 +364,15 @@ Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal list
     grids.Add caseGrid
     CB_Excel.WriteNewWorkbook xl, casePath, Array("Amici"), grids
     On Error GoTo NotRecorded
-    n = CB_Lists.RecordPicks(store, picks, caseId, TM_Util.PathName(mergePath))
+    id = CB_Sheets.Record(store, caseId, "email", mergePath, CB_Sheets.RowsToRecord(recipients))
     On Error GoTo 0
-    For i = 1 To picks.Count
-        If picks.Item(i).Item("People").Count = 0 Then nobody = nobody + 1
+    For i = 1 To entries.Count
+        If entries.Item(i).Item("People").Count = 0 Then nobody = nobody + 1
+        If Len(entries.Item(i).GetText("Problems")) > 0 Then problems = problems & vbLf & entries.Item(i).Item("Amicus").GetText("AmicusName") & ": " & entries.Item(i).GetText("Problems") & "."
     Next i
-    ExportList = "Saved in " & folder & ":" & vbLf & TM_Util.PathName(mergePath) & " (" & (recipients.RowCount() - 1) & " emails to build)" & vbLf & TM_Util.PathName(casePath) & vbLf & _
-                 n & " newly marked Contacted on " & CaseText(store, caseId) & "."
+    ExportList = "Saved in " & folder & ":" & vbLf & TM_Util.PathName(mergePath) & " (" & (recipients.RowCount() - 1) & " emails to build)" & vbLf & TM_Util.PathName(casePath)
     If nobody > 0 Then ExportList = ExportList & vbLf & nobody & " with nobody picked are only on the case sheet."
+    ExportList = ExportList & problems & vbLf & "When the emails have gone out, press Mark as sent."
     Exit Function
 NotRecorded:
     failure = Err.Description

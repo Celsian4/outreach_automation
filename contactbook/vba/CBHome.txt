@@ -15,7 +15,10 @@ Private WithEvents btnMerges As MSForms.CommandButton
 Private WithEvents btnCheck As MSForms.CommandButton
 Private WithEvents btnRules As MSForms.CommandButton
 Private WithEvents btnList As MSForms.CommandButton
+Private WithEvents btnShowList As MSForms.CommandButton
+Private WithEvents btnSaveList As MSForms.CommandButton
 Private WithEvents btnExport As MSForms.CommandButton
+Private WithEvents btnMarkSent As MSForms.CommandButton
 Private WithEvents btnTables As MSForms.CommandButton
 Private WithEvents btnSaveTables As MSForms.CommandButton
 Private WithEvents btnSelfTest As MSForms.CommandButton
@@ -42,7 +45,7 @@ Private Function AddButton(ByVal controlName As String, ByVal text As String, By
     Set AddButton = b
 End Function
 
-' A button in the block: line 1 to 5, place 1 to 3.
+' A button in the block: line 1 to 6, place 1 to 3.
 Private Function InBlock(ByVal controlName As String, ByVal text As String, ByVal line As Long, ByVal place As Long) As MSForms.CommandButton
     Set InBlock = AddButton(controlName, text, 12 + (place - 1) * 172, 90 + (line - 1) * 28, 164)
 End Function
@@ -61,7 +64,7 @@ End Function
 Private Sub UserForm_Initialize()
     Me.Caption = CB_Main.WindowTitle()
     Me.Width = 544
-    Me.Height = 480
+    Me.Height = 508
 
     AddLabel "lblBookName", "Book", 12, 10, 100
     Set lblBook = AddLabel("lblBook", "", 116, 10, 404)
@@ -69,7 +72,7 @@ Private Sub UserForm_Initialize()
     Set lblCase = AddLabel("lblCase", "", 116, 28, 404)
     AddLabel "lblImportName", "Import under review", 12, 46, 100
     Set lblImport = AddLabel("lblImport", "", 116, 46, 404)
-    AddLabel "lblListName", "List is for", 12, 64, 100
+    AddLabel "lblListName", "List sheet is for", 12, 64, 100
     Set lblList = AddLabel("lblList", "", 116, 64, 404)
 
     Set btnOpenBook = InBlock("btnOpenBook", "New or open book", 1, 1)
@@ -78,19 +81,22 @@ Private Sub UserForm_Initialize()
     Set btnImport = InBlock("btnImport", "Import a sheet", 2, 1)
     Set btnApplyImport = InBlock("btnApplyImport", "Apply import", 2, 2)
     Set btnShowSheets = InBlock("btnShowSheets", "Show sheets", 2, 3)
-    Set btnDuplicates = InBlock("btnDuplicates", "Find duplicates", 3, 1)
-    Set btnMerges = InBlock("btnMerges", "Apply merges", 3, 2)
-    Set btnCheck = InBlock("btnCheck", "Book check", 3, 3)
-    Set btnRules = InBlock("btnRules", "List rules", 4, 1)
-    Set btnList = InBlock("btnList", "Build list", 4, 2)
-    Set btnExport = InBlock("btnExport", "Export", 4, 3)
-    Set btnTables = InBlock("btnTables", "Cases, tags, settings", 5, 1)
-    Set btnSaveTables = InBlock("btnSaveTables", "Save those sheets", 5, 2)
+    Set btnRules = InBlock("btnRules", "List rules", 3, 1)
+    Set btnList = InBlock("btnList", "Build list", 3, 2)
+    Set btnShowList = InBlock("btnShowList", "Show list", 3, 3)
+    Set btnSaveList = InBlock("btnSaveList", "Save list", 4, 1)
+    Set btnExport = InBlock("btnExport", "Export", 4, 2)
+    Set btnMarkSent = InBlock("btnMarkSent", "Mark as sent", 4, 3)
+    Set btnDuplicates = InBlock("btnDuplicates", "Find duplicates", 5, 1)
+    Set btnMerges = InBlock("btnMerges", "Apply merges", 5, 2)
+    Set btnCheck = InBlock("btnCheck", "Book check", 5, 3)
+    Set btnTables = InBlock("btnTables", "Cases, tags, settings", 6, 1)
+    Set btnSaveTables = InBlock("btnSaveTables", "Save those sheets", 6, 2)
 
-    Set lblStatus = AddLabel("lblStatus", "", 12, 234, 508)
+    Set lblStatus = AddLabel("lblStatus", "", 12, 262, 508)
     Set txtResult = Me.Controls.Add("Forms.TextBox.1", "txtResult", True)
     txtResult.Left = 12
-    txtResult.Top = 252
+    txtResult.Top = 280
     txtResult.Width = 508
     txtResult.Height = 156
     txtResult.MultiLine = True
@@ -98,8 +104,8 @@ Private Sub UserForm_Initialize()
     txtResult.ScrollBars = 2              ' fmScrollBarsVertical
     txtResult.Locked = True
 
-    Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 418, 80)
-    Set btnClose = AddButton("btnClose", "Close", 440, 418, 80)
+    Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 446, 80)
+    Set btnClose = AddButton("btnClose", "Close", 440, 446, 80)
     ShowWhatIsOpen
 End Sub
 
@@ -135,7 +141,10 @@ Private Sub SetRunning(ByVal running As Boolean)
     btnCheck.Enabled = ready
     btnRules.Enabled = ready
     btnList.Enabled = ready
+    btnShowList.Enabled = ready
+    btnSaveList.Enabled = ready
     btnExport.Enabled = ready
+    btnMarkSent.Enabled = ready
     btnTables.Enabled = ready
     btnSaveTables.Enabled = ready
     btnSelfTest.Enabled = ready
@@ -212,8 +221,20 @@ Private Sub btnList_Click()
     RunButton btnList.Caption
 End Sub
 
+Private Sub btnShowList_Click()
+    RunButton btnShowList.Caption
+End Sub
+
+Private Sub btnSaveList_Click()
+    RunButton btnSaveList.Caption
+End Sub
+
 Private Sub btnExport_Click()
     RunButton btnExport.Caption
+End Sub
+
+Private Sub btnMarkSent_Click()
+    RunButton btnMarkSent.Caption
 End Sub
 
 Private Sub btnTables_Click()
