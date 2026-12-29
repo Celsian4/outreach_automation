@@ -135,12 +135,12 @@ Public Sub Run()
     g.SetCell 2, 12, "x"
     Set chosen = Listed(s, g)
     CB_T.Eq chosen.Count, 3
-    Set out = CB_Lists.RecipientsGrid(chosen)
+    Set out = CB_Generate.EmailGrid(s, chosen, 1001, Nothing)
     CB_T.Eq out.RowCount(), 3
-    CB_T.Eq out.Text(2, 1) & "," & out.Text(2, 2) & "," & out.Text(2, 3) & "," & out.Text(2, 7) & "," & out.Text(2, 8) & "," & out.Text(2, 9), "ann@example.org,bo@example.org,Ann,Example Rights League,A10001,P10001"
+    CB_T.Eq out.Text(2, 1) & "," & out.Text(2, 2) & "," & out.Text(2, 4) & "," & out.Text(2, 3) & "," & out.Text(2, 8) & "," & out.Text(2, 9), "ann@example.org,bo@example.org,Ann,Example Rights League,A10001,P10001"
     CB_T.Start "Separate"
     g.SetCell 2, 9, "separate"
-    Set out = CB_Lists.RecipientsGrid(Listed(s, g))
+    Set out = CB_Generate.EmailGrid(s, Listed(s, g), 1001, Nothing)
     CB_T.Eq out.RowCount(), 4
     CB_T.Eq out.Text(3, 1) & out.Text(3, 2), "bo@example.org"
     g.SetCell 2, 9, "both"

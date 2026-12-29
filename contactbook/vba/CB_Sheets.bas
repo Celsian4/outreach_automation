@@ -400,7 +400,7 @@ Public Function ContactGrid(ByVal store As Object, ByVal g As CBGrid, ByRef shee
         name = Trim$(g.Text(r, org))
         If Len(name) > 0 Or mails.Count > 0 Then
             person = Trim$(Cell(g, r, "firstname|first") & " " & Cell(g, r, "lastname|last|surname"))
-            If Len(person) = 0 Then person = Cell(g, r, "name|contact|fullname")
+            If Len(person) = 0 Or (ColumnNamed(g, "firstname|first") = 0 And Len(Cell(g, r, "name|contact|fullname")) > 0) Then person = Cell(g, r, "name|contact|fullname")
             person = Trim$(Cell(g, r, "prefix") & " " & person)
             role = Cell(g, r, "title|role|position")
             If Len(name) = 0 Then name = person        ' a professor, say, with no organization filled in

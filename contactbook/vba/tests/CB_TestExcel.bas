@@ -45,10 +45,10 @@ Public Sub Run()
     CB_T.Start "MergeWorkbook"
     Set recipients = New CBGrid
     recipients.Init 9
-    recipients.AddRow Array("To", "CC", "First name", "Last name", "Title", "Prefix", "Organization", "Amicus ID", "Person ID")
-    recipients.AddRow Array("ann@example.org", "bo@example.org; cy@example.org", "Ann", "Poe", "Counsel", "Ms.", "Example Rights League", "A10001", "P10001")
-    CB_Excel.WriteMergeWorkbook xl, TM_Util.PathJoin(path, "merge.xlsx"), recipients
-    CB_T.Eq CB_Excel.ReadGrid(xl, TM_Util.PathJoin(path, "merge.xlsx"), "Recipients").Text(2, 7), "Example Rights League"
+    recipients.AddRow Array("To", "CC", "Organization", "First name", "Last name", "Title", "Prefix", "Amicus ID", "Person ID")
+    recipients.AddRow Array("ann@example.org", "bo@example.org; cy@example.org", "Example Rights League", "Ann", "Poe", "Counsel", "Ms.", "A10001", "P10001")
+    CB_Excel.WriteEmailSheet xl, TM_Util.PathJoin(path, "merge.xlsx"), recipients, New TMMap, Nothing
+    CB_T.Eq CB_Excel.ReadGrid(xl, TM_Util.PathJoin(path, "merge.xlsx"), "Recipients").Text(2, 3), "Example Rights League"
     AttorneyFile xl, path
     If Len(TestFolder) > 0 Then CB_Excel.CloseHidden xl
 End Sub

@@ -117,7 +117,7 @@ Public Function Scenario(ByVal store As Object) As String
     Set list = CB_Lists.BuildList(store, rules, 1001)
     out.Add CB_Lists.SaveList(store, CB_Lists.ReadList(store, CB_Lists.ListGrid(list)), 1001) & vbLf
     out.Add "off: " & CB_Lists.TakeOff(store, 1001, 10002, "self-test") & vbLf
-    out.Add "recorded: " & CB_Sheets.Record(store, 1001, "email", "C:\Lists\Doe v. Sample emails.xlsx", CB_Sheets.RowsToRecord(CB_Lists.RecipientsGrid(CB_Lists.SavedList(store, 1001)))) & vbLf
+    out.Add "recorded: " & CB_Sheets.Record(store, 1001, "email", "C:\Lists\Doe v. Sample emails.xlsx", CB_Sheets.RowsToRecord(CB_Generate.EmailGrid(store, CB_Lists.SavedList(store, 1001), 1001, Nothing))) & vbLf
     out.Add "read back: " & CB_Sheets.RowsOf(store, CB_Sheets.Latest(store, 1001, "email").Item("SheetID")).Count & vbLf
     out.Add "came back: " & CameBack(store) & vbLf
     store.Update "Listings", CB_Apply.FindListing(store, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Drafted")

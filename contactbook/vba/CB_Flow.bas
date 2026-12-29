@@ -380,7 +380,7 @@ Public Function WriteAttorney(ByVal store As Object, ByVal xl As Object, ByVal c
     Dim g As CBGrid, id As Long, failure As String, path As String
     NeedList store, caseId
     Set g = CB_Sheets.AttorneyGrid(store, CB_Lists.SavedList(store, caseId), caseId)
-    path = TM_Util.PathJoin(folder, FileStem(store, caseId) & " attorney sheet.xlsx")
+    path = NewPath(store, caseId, folder, "attorney sheet")
     id = CB_Sheets.Record(store, caseId, "attorney", path, CB_Sheets.RowsToRecord(g))
     On Error GoTo Failed
     CB_Excel.WriteAttorneySheet xl, path, g, CB_Cases.ShowCase(store.Find("Cases", caseId)) & ", " & CB_Schema.Today(), CB_Sheets.SheetMark(id)
@@ -392,30 +392,98 @@ Failed:
     Fail failure
 End Function
 
-' Writes the merge workbook from the saved list into folder. Nobody's progress changes: the emails
-' haven't gone out yet.
-Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal caseId As Long, ByVal folder As String) As String
-    Dim entries As Collection, recipients As CBGrid, mergePath As String, i As Long, nobody As Long, failure As String, problems As String, id As Long
+' Writes the case's email sheet: a copy of its last one with what has changed since, saved beside
+' it, or a new one in folder. fields are the template's (Nothing without one). leaveOut leaves out
+' everyone who already has a draft. settings and attachments go on the sheet; on a copy, none and
+' Nothing leave what it has. Nobody's progress changes. Returns Path and Text (what to say).
+Public Function WriteEmailSheetFor(ByVal store As Object, ByVal xl As Object, ByVal caseId As Long, ByVal fields As Collection, ByVal folder As String, _
+                                   ByVal leaveOut As Boolean, ByVal settings As TMMap, ByVal attachments As Collection) As TMMap
+    Dim entries As Collection, all As Collection, g As CBGrid, path As String, i As Long, nobody As Long, failure As String, problems As String, id As Long, out As TMMap, last As TMMap, edits As Collection, text As String, emails As Long, old As CBGrid
     NeedList store, caseId
-    Set entries = CB_Lists.SavedList(store, caseId)
-    Set recipients = CB_Lists.RecipientsGrid(entries)
-    If recipients.RowCount() < 2 Then Fail "Nobody is picked on the list of " & CaseText(store, caseId) & ". Type x beside at least one contact on the List sheet."
-    mergePath = TM_Util.PathJoin(folder, FileStem(store, caseId) & " merge.xlsx")
-    CB_Excel.WriteMergeWorkbook xl, mergePath, recipients
+    Set all = CB_Lists.SavedList(store, caseId)
+    Set entries = all
+    If leaveOut Then Set entries = CB_Generate.StillToDo(all)
+    If entries.Count = 0 Then Fail "Everyone on the list of " & CaseText(store, caseId) & " already has a draft or was contacted, so there is nobody to put on a new email sheet."
+    Set g = CB_Generate.EmailGrid(store, entries, caseId, fields)
+    If g.RowCount() < 2 Then Fail "Nobody is picked on the list of " & CaseText(store, caseId) & ". Type x beside at least one contact on the List sheet."
+    emails = g.RowCount() - 1
+    Set last = CB_Sheets.Latest(store, caseId, "email")
+    If Not last Is Nothing Then
+        If Not TM_Util.FileExists(last.GetText("FilePath")) Then Set last = Nothing
+    End If
+    If last Is Nothing Then
+        path = NewPath(store, caseId, folder, "email sheet")
+        CB_Excel.WriteEmailSheet xl, path, g, settings, attachments
+    Else
+        path = NewPath(store, caseId, TM_Util.PathParent(last.GetText("FilePath")), "email sheet")
+        Set old = CB_Excel.ReadGrid(xl, last.GetText("FilePath"), "Recipients")
+        Set edits = CB_Generate.EmailEdits(old, CB_Sheets.RowsOf(store, last.Item("SheetID")), g)
+        CB_Excel.CopyEmailSheet xl, last.GetText("FilePath"), path, edits, settings, attachments
+        text = EditsText(old, edits, emails)
+    End If
     On Error GoTo NotRecorded
-    id = CB_Sheets.Record(store, caseId, "email", mergePath, CB_Sheets.RowsToRecord(recipients))
+    id = CB_Sheets.Record(store, caseId, "email", path, CB_Sheets.RowsToRecord(g))
     On Error GoTo 0
+    text = "Saved in " & TM_Util.PathParent(path) & ":" & vbLf & TM_Util.PathName(path) & " (" & emails & IIf(emails = 1, " email", " emails") & " to build)" & text
+    If Len(CB_Generate.ToFill(g, fields)) > 0 Then text = text & vbLf & "Fill in: " & CB_Generate.ToFill(g, fields) & "."
     For i = 1 To entries.Count
         If entries.Item(i).Item("People").Count = 0 Then nobody = nobody + 1
         If Len(entries.Item(i).GetText("Problems")) > 0 Then problems = problems & vbLf & entries.Item(i).Item("Amicus").GetText("AmicusName") & ": " & entries.Item(i).GetText("Problems") & "."
     Next i
-    ExportList = "Saved in " & folder & ":" & vbLf & TM_Util.PathName(mergePath) & " (" & (recipients.RowCount() - 1) & " emails to build)"
-    If nobody > 0 Then ExportList = ExportList & vbLf & nobody & " with nobody picked aren't on it."
-    ExportList = ExportList & problems & vbLf & "When the emails have gone out, press Mark as sent."
+    If nobody > 0 Then text = text & vbLf & nobody & " with nobody picked aren't on it."
+    If entries.Count < all.Count Then text = text & vbLf & "Left out, because they already have a draft or were contacted: " & (all.Count - entries.Count) & "."
+    Set out = CB_Schema.RowOf("Path", path, "Text", text & problems)
+    Set WriteEmailSheetFor = out
     Exit Function
 NotRecorded:
     failure = Err.Description
-    Fail "The file was saved in " & folder & ", but: " & failure
+    Fail TM_Util.PathName(path) & " was saved in " & TM_Util.PathParent(path) & ", but: " & failure
+End Function
+
+' What was done to a copied sheet. emails gets the number of rows it has now.
+Private Function EditsText(ByVal old As CBGrid, ByVal edits As Collection, ByRef emails As Long) As String
+    Dim i As Long, e As TMMap, changed As TMMap, added As Long, removed As Long, back As String, rows As Long, r As Long, c As Long, filled As Boolean, list As String, hand As Long
+    Set changed = New TMMap
+    For i = 1 To edits.Count
+        Set e = edits.Item(i)
+        Select Case e.GetText("Op")
+        Case "set"
+            changed.Add e.GetText("Row"), True
+        Case "delete"
+            removed = removed + 1
+        Case "add"
+            added = added + 1
+            If e.Item("Known") Then back = back & IIf(Len(back) > 0, "; ", "") & e.Item("Cells").GetText("Organization")
+        End Select
+    Next i
+    For r = 2 To old.RowCount()
+        filled = False
+        For c = 1 To old.ColCount()
+            If Len(old.Text(r, c)) > 0 Then filled = True
+        Next c
+        If filled Then rows = rows + 1
+    Next r
+    hand = rows + added - removed - emails
+    emails = rows + added - removed
+    If changed.Count > 0 Then list = changed.Count & IIf(changed.Count = 1, " row", " rows") & " changed"
+    If added > 0 Then list = list & IIf(Len(list) > 0, ", ", "") & added & " added"
+    If removed > 0 Then list = list & IIf(Len(list) > 0, ", ", "") & removed & " removed"
+    If Len(list) = 0 Then list = "nothing in the book had changed"
+    EditsText = vbLf & "Your last email sheet was copied, so what you typed there is kept: " & list & "."
+    If hand > 0 Then EditsText = EditsText & vbLf & "Rows you added by hand are still on it: " & hand & "."
+    If Len(back) > 0 Then EditsText = EditsText & vbLf & "Their rows had been deleted there, but they are still on the list, so they are back: " & back & ". To leave someone out, take them off the list."
+End Function
+
+' A path in folder that isn't taken.
+Private Function NewPath(ByVal store As Object, ByVal caseId As Long, ByVal folder As String, ByVal what As String) As String
+    Dim stem As String, n As Long
+    stem = TM_Util.PathJoin(folder, FileStem(store, caseId) & " " & what)
+    NewPath = stem & ".xlsx"
+    n = 2
+    Do While TM_Util.FileExists(NewPath)
+        NewPath = stem & " (" & n & ").xlsx"
+        n = n + 1
+    Loop
 End Function
 
 Private Function SafeName(ByVal name As String) As String

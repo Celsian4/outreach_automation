@@ -189,11 +189,11 @@ Public Sub Run()
     If Len(CB_TestExcel.TestFolder) = 0 And Len(folder) > 0 Then
         CB_T.Start "ExportLeavesProgress"
         CB_TestSaved.SetAll s, "Listed"
-        text = CB_Flow.ExportList(s, Application, 1001, folder)
+        text = CB_Flow.WriteEmailSheetFor(s, Application, 1001, Nothing, folder, False, New TMMap, Nothing).GetText("Text")
         CB_T.Has text, "(2 emails to build)"
         CB_T.Has text, "Doe v. Sample 20"
         CB_T.Eq CB_Lists.SavedList(s, 1001).Item(1).GetText("Outcome") & CB_Lists.SavedList(s, 1001).Item(2).GetText("Outcome"), "ListedListed"
-        CB_T.Has CB_Sheets.Latest(s, 1001, "email").GetText("FilePath"), " merge.xlsx"
+        CB_T.Has CB_Sheets.Latest(s, 1001, "email").GetText("FilePath"), " email sheet.xlsx"
         CB_T.Eq CB_Sheets.RowsOf(s, 1).Item(1).Item("Cells").GetText("To"), "ann@example.org"
         CB_T.Eq CB_Flow.MarkSent(s, 1001).Item("Ids").Count, 2
     End If

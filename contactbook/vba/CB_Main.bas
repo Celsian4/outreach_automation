@@ -499,7 +499,7 @@ Private Function OfferOther(ByVal caseId As Long, ByVal kind As String) As Strin
     folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
     If Len(folder) = 0 Then Exit Function
     If other = "email" Then
-        OfferOther = vbLf & vbLf & CB_Flow.ExportList(Book(), Hidden(), caseId, folder)
+        OfferOther = vbLf & vbLf & EmailSheet(caseId, folder)
     Else
         OfferOther = vbLf & vbLf & WrittenAttorney(caseId, folder)
     End If
@@ -661,6 +661,10 @@ Failed:
     Refreshed = vbLf & "This is saved, but Excel couldn't refresh the List sheet. Press Show list before you change it again."
 End Function
 
+Private Function EmailSheet(ByVal caseId As Long, ByVal folder As String) As String
+    EmailSheet = CB_Flow.WriteEmailSheetFor(Book(), Hidden(), caseId, Nothing, folder, False, New TMMap, Nothing).GetText("Text")
+End Function
+
 Private Function ExportList() As String
     Dim folder As String, caseId As Long, saved As String
     ExportList = CANCELLED
@@ -671,7 +675,7 @@ Private Function ExportList() As String
     folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
     If Len(folder) = 0 Then Exit Function
     saved = SaveShownList(caseId)
-    ExportList = saved & CB_Flow.ExportList(Book(), Hidden(), caseId, folder)
+    ExportList = saved & EmailSheet(caseId, folder)
 End Function
 
 Private Function MarkAsSent() As String

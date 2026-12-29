@@ -389,10 +389,10 @@ Private Sub SetUpPages(ByVal wb As Object, ByVal caseTitle As String)
     wb.Windows(1).FreezePanes = True
 End Sub
 
-' The merge workbook: templatemerge's Settings and Attachments sheets as its own starter has
-' them, and the Recipients.
-Public Sub WriteMergeWorkbook(ByVal xl As Object, ByVal path As String, ByVal recipients As CBGrid)
-    Dim grids As Collection, s As CBGrid, a As CBGrid
+' The email sheet: templatemerge's Settings and Attachments tabs as its own starter has them, with
+' the given settings (name -> value) and files (Nothing = none) filled in, and the Recipients.
+Public Sub WriteEmailSheet(ByVal xl As Object, ByVal path As String, ByVal recipients As CBGrid, ByVal settings As TMMap, ByVal attachments As Collection)
+    Dim grids As Collection, s As CBGrid, a As CBGrid, i As Long, r As Long
     Set s = New CBGrid
     s.Init 3
     s.AddRow Array("Setting", "Value", "Notes")
@@ -403,12 +403,120 @@ Public Sub WriteMergeWorkbook(ByVal xl As Object, ByVal path As String, ByVal re
     s.AddRow Array("Template attachments", "keep", "keep or drop")
     s.AddRow Array("Blank fields", "skip row", "skip row doesn't build a row with an empty field; allow fills it with nothing")
     s.AddRow Array("Font", "same as template", "same as template, or one font for the whole email")
+    For r = 2 To s.RowCount()
+        If settings.Exists(s.Text(r, 1)) Then s.SetCell r, 2, settings.GetText(s.Text(r, 1))
+    Next r
     Set a = New CBGrid
     a.Init 1
     a.AddRow Array("File")
+    If Not attachments Is Nothing Then
+        For i = 1 To attachments.Count
+            a.AddRow Array(attachments.Item(i))
+        Next i
+    End If
     Set grids = New Collection
     grids.Add s
     grids.Add a
     grids.Add recipients
     WriteNewWorkbook xl, path, Array("Settings", "Attachments", "Recipients"), grids
+End Sub
+
+' A copy of an email sheet with CB_Generate.EmailEdits done to its Recipients tab; everything else
+' on it stays. settings are changed as given; attachments replaces the list unless it is Nothing.
+Public Sub CopyEmailSheet(ByVal xl As Object, ByVal fromPath As String, ByVal toPath As String, ByVal edits As Collection, ByVal settings As TMMap, ByVal attachments As Collection)
+    Dim wb As Object, ws As Object, i As Long, j As Long, e As TMMap, cells As TMMap, bottom As Long, failure As String
+    If TM_Util.FileExists(toPath) Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", TM_Util.PathName(toPath) & " already exists. Choose another name."
+    Set wb = OpenToRead(xl, fromPath)
+    On Error GoTo Failed
+    Set ws = wb.Worksheets("Recipients")
+    For i = 1 To edits.Count
+        Set e = edits.Item(i)
+        Select Case e.GetText("Op")
+        Case "column"
+            PutText ws, 1, LastUsed(ws, False) + 1, e.GetText("Heading")
+        Case "set"
+            PutText ws, e.Item("Row"), HeadingAt(ws, e.GetText("Heading")), e.GetText("Text")
+        Case "delete"
+            ws.Rows(e.Item("Row")).Delete
+        Case "add"
+            bottom = LastUsed(ws, True) + 1
+            Set cells = e.Item("Cells")
+            For j = 1 To cells.Count
+                PutText ws, bottom, HeadingAt(ws, cells.KeyAt(j)), cells.GetText(cells.KeyAt(j))
+            Next j
+        End Select
+    Next i
+    If settings.Count > 0 Then PutSettings wb.Worksheets("Settings"), settings
+    If Not attachments Is Nothing Then PutFiles wb.Worksheets("Attachments"), attachments
+    wb.SaveAs toPath, 51
+    wb.Close False
+    Exit Sub
+Failed:
+    failure = Err.Description
+    On Error Resume Next
+    wb.Close False
+    On Error GoTo 0
+    Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Couldn't copy " & TM_Util.PathName(fromPath) & ": " & failure
+End Sub
+
+Private Sub PutText(ByVal ws As Object, ByVal r As Long, ByVal c As Long, ByVal text As String)
+    ws.Cells(r, c).NumberFormat = "@"
+    ws.Cells(r, c).Value = text
+End Sub
+
+' The last row (or column) with anything in it; deleted rows still count in UsedRange.
+Private Function LastUsed(ByVal ws As Object, ByVal byRow As Boolean) As Long
+    Dim used As Object, r As Long, c As Long, rows As Long, cols As Long
+    Set used = ws.UsedRange
+    rows = used.Row + used.Rows.Count - 1
+    cols = used.Column + used.Columns.Count - 1
+    For r = 1 To rows
+        For c = 1 To cols
+            If Len(ws.Cells(r, c).Formula) > 0 Then
+                If byRow Then
+                    LastUsed = r
+                ElseIf c > LastUsed Then
+                    LastUsed = c
+                End If
+            End If
+        Next c
+    Next r
+End Function
+
+Private Function HeadingAt(ByVal ws As Object, ByVal heading As String) As Long
+    Dim c As Long, last As Long
+    last = LastUsed(ws, False)
+    For c = 1 To last
+        If HeadingAt = 0 And TM_Util.NormaliseName(CStr(ws.Cells(1, c).Text)) = TM_Util.NormaliseName(heading) Then HeadingAt = c
+    Next c
+    If HeadingAt = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "the Recipients tab has no " & heading & " column"
+End Function
+
+Private Sub PutSettings(ByVal ws As Object, ByVal settings As TMMap)
+    Dim i As Long, r As Long, last As Long, found As Long
+    last = LastUsed(ws, True)
+    For i = 1 To settings.Count
+        found = 0
+        For r = 2 To last
+            If TM_Util.NormaliseName(CStr(ws.Cells(r, 1).Text)) = TM_Util.NormaliseName(settings.KeyAt(i)) Then found = r
+        Next r
+        If found = 0 Then
+            last = last + 1
+            found = last
+            PutText ws, found, 1, settings.KeyAt(i)
+        End If
+        PutText ws, found, 2, settings.GetText(settings.KeyAt(i))
+    Next i
+End Sub
+
+Private Sub PutFiles(ByVal ws As Object, ByVal files As Collection)
+    Dim c As Long, r As Long, last As Long
+    c = HeadingAt(ws, "File")
+    last = LastUsed(ws, True)
+    For r = 2 To last
+        ws.Cells(r, c).ClearContents
+    Next r
+    For r = 1 To files.Count
+        PutText ws, r + 1, c, files.Item(r)
+    Next r
 End Sub

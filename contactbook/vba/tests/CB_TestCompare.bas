@@ -337,7 +337,7 @@ Private Sub Emails()
     Dim s As CBFakeStore, g As CBGrid, id As Long, x As CBGrid
     CB_T.Start "EmailSheetBack"
     Set s = Book()
-    Set g = CB_Lists.RecipientsGrid(CB_Lists.SavedList(s, 1001))
+    Set g = CB_Generate.EmailGrid(s, CB_Lists.SavedList(s, 1001), 1001, Nothing)
     id = CB_Sheets.Record(s, 1001, "email", "C:\out\merge.xlsx", CB_Sheets.RowsToRecord(g))
     CB_T.Eq Told(CompareEmail(s, g)), ""
     Put g, 2, "To", "ann@new.example"

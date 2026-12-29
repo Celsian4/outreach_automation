@@ -152,12 +152,16 @@ Private Sub EmailSheets()
     Dim s As CBFakeStore, g As CBGrid, out As CBGrid, rows As Collection
     CB_T.Start "EmailSheetRows"
     Set s = TwoPicked()
-    Set g = CB_Lists.RecipientsGrid(CB_Lists.SavedList(s, 1001))
+    Set g = CB_Generate.EmailGrid(s, CB_Lists.SavedList(s, 1001), 1001, Nothing)
     Set out = CB_Sheets.ContactGrid(s, g, rows)
     CB_T.Eq RowText(out, 2), "Example Rights League|Ann Poe|Legal Director|ann@example.org|A10001|P10001"
     CB_T.Eq RowText(out, 3), "Example Rights League|Cy Dunn|Staff Attorney|cy@example.org|A10001|P10002"
     CB_T.Eq RowText(out, 4), "Prof. Dee Lane|Dee Lane|Professor|dee@example.edu|A10002|P10003"
     CB_T.Eq rows.Item(1) & rows.Item(2) & rows.Item(3), "223"
+    CB_T.Start "FullNameColumn"
+    Set g = CB_Generate.EmailGrid(s, CB_Lists.SavedList(s, 1001), 1001, CB_Import.Parts("Contact;Case"))
+    Set out = CB_Sheets.ContactGrid(s, g, rows)
+    CB_T.EqNote RowText(out, 2), "Example Rights League|Ann Poe||ann@example.org|A10001|P10001", "Last name and Contact, without a First name column"
     CB_T.Start "HandMadeHeadings"
     Set g = New CBGrid
     g.Init 6
