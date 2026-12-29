@@ -31,7 +31,7 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
    second form named `CBForm`, with `CBForm.txt`. Leave both empty in the designer.
 3. **The modules.** Drag every file in the `modules` folder onto `Project1` in the Project pane. If
    dragging doesn't work, use **File > Import File...** once per file. There should then be
-   10 class modules and 36 modules whose names start with `CB`.
+   11 class modules and 38 modules whose names start with `CB`.
 4. Choose **Debug > Compile Project1**. No message means no errors. *User-defined type not defined*
    means a piece is missing or misnamed; the word after `As` on the highlighted line says which:
 
@@ -77,18 +77,35 @@ them again and does nothing else, so you can check them before you press it a se
 | --- | --- |
 | New or open book | Makes or opens the `.accdb`. It is remembered |
 | Choose case | The case that imports and lists are for. A new name adds the case, and asks when its amicus brief is due (you can leave that blank) |
-| Find or edit | Search by name, other name, tag, person, email or ID; edit one amicus and its people |
-| Import a sheet | Reads a past sheet (never changes it) and writes the **Review** and **Categories** sheets |
+| Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people |
+| Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets |
+| Use these columns | Reads that past sheet again with the columns as you set them on the **Columns** sheet |
 | Apply import | Backs up the book, then saves what the Review sheet says |
 | Show sheets | Brings the sheets forward in Excel |
 | Find duplicates | Lists pairs that look alike. Type the ID to keep, or *Not the same* |
 | Apply merges | Backs up the book, then merges those pairs |
+| Merge two people | Asks for two P IDs and shows both people side by side on the **Merge people** sheet |
+| Apply people merge | Backs up the book, then makes them one person with what is under **Keep** |
 | List rules | The case's rules for who to approach |
 | Build list | Applies the rules and writes the **List** sheet, where you pick contacts with an x |
 | Export | Writes a TemplateMerge workbook and a case sheet, and marks those amici Contacted |
 | Cases, tags, settings | Opens the small tables as sheets you can edit |
 | Save those sheets | Saves the edits |
 | Book check | Lists problems: no current contact, mistyped email, contact not confirmed in two years |
+
+**When a sheet has headings of its own**, such as *Address* for the email or *Group/Individual* for the
+organization, use the Columns sheet. It has a row for each column of the past sheet, with its heading,
+a few examples, and under **Goes to** where the book puts it. Type another field there, then press
+**Use these columns** before you edit Review: Review and Categories are made again. One column must go
+to Organization. *Ignore* leaves a column out, and *Notes* keeps it as a note. This is for that one
+sheet: the usual headings, on the HeadingMap sheet of **Cases, tags, settings**, stay as they are.
+
+**Merging two people.** Type the P ID that stays first (Find or edit shows the IDs). On the Merge
+people sheet the details that differ are bold. Under **Keep**, type any text, or a P ID to take that
+person's detail. The case history of both goes to the one that stays, and emails you don't keep are
+remembered as earlier emails. If the two are listed under different amici, choose the amicus, and say
+whether the amici should be merged too. **Find duplicates** also offers people of one amicus whose
+names are spelled nearly the same.
 
 **On the Review sheet**, the Action column decides each row:
 

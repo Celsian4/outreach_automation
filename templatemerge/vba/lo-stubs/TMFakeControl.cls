@@ -37,7 +37,12 @@ Public Navigated As Collection   ' the addresses given to Navigate
 Public NavigateError As String
 Public FocusCount As Long
 Public Watcher As Object         ' the window, told of a Change as the real control tells it
+Public EnterKeyBehavior As Boolean
+Public ColumnCount As Long
+Public ColumnWidths As String
+Public Value As Variant
 Private mListIndex As Long
+Private mCells As Collection     ' the texts given to List(row, 1 and up), by "row,column"
 
 Private Sub Class_Initialize()
     Enabled = True
@@ -60,6 +65,7 @@ End Property
 
 Public Sub Clear()
     Set Listed = New Collection
+    Set mCells = Nothing
     ListIndex = -1
 End Sub
 
@@ -76,3 +82,26 @@ Public Sub Navigate(ByVal address As String)
     If Len(NavigateError) > 0 Then Err.Raise 1004, "TMFakeControl", NavigateError
     Navigated.Add address
 End Sub
+
+' A list's cells. The real List(row, column) is a property with arguments, which LibreOffice can't
+' call on an object, so the contact book's check_vba.sh turns it into these two.
+Public Property Get ListCount() As Long
+    ListCount = Listed.Count
+End Property
+
+Public Sub SetCell(ByVal row As Long, ByVal column As Long, ByVal text As String)
+    If mCells Is Nothing Then Set mCells = New Collection
+    mCells.Add Array(row, column, text)
+End Sub
+
+Public Function Cell(ByVal row As Long, Optional ByVal column As Long = 0) As String
+    Dim one As Variant
+    If column = 0 Then
+        Cell = Listed.Item(row + 1)
+        Exit Function
+    End If
+    If mCells Is Nothing Then Exit Function
+    For Each one In mCells
+        If one(0) = row And one(1) = column Then Cell = one(2)
+    Next one
+End Function

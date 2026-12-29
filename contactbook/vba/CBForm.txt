@@ -3,7 +3,7 @@
 ' file. The rules are in CB_Edit; this only moves text between them and the screen.
 Option Explicit
 
-Private WithEvents btnSearch As MSForms.CommandButton
+Private WithEvents txtSearch As MSForms.TextBox
 Private WithEvents btnNew As MSForms.CommandButton
 Private WithEvents btnSave As MSForms.CommandButton
 Private WithEvents btnProfile As MSForms.CommandButton
@@ -18,6 +18,7 @@ Private lblStatus As MSForms.Label
 Private mAmicus As Long          ' 0 = a new one, not saved yet
 Private mPerson As Long          ' 0 = a new one, not saved yet
 Private mFilling As Boolean
+Private mFinder As CBFinder      ' Nothing = read the book again at the next letter
 
 ' ---------------------------------------------------------------- layout
 
@@ -100,9 +101,8 @@ Private Sub UserForm_Initialize()
     Me.Caption = "Contact book"
     Me.Width = 780
     Me.Height = 500
-    AddText "txtSearch", "Find", 10, 10, 150, 18
-    Set btnSearch = AddButton("btnSearch", "Search", 234, 8, 60)
-    btnSearch.Default = True
+    AddText "txtSearch", "Find", 10, 10, 216, 18
+    Set txtSearch = Me.Controls("txtSearch")
     Set lstFound = AddList("lstFound", "44;130;100", 10, 36, 284, 390)
     Set btnNew = AddButton("btnNew", "New amicus", 10, 434, 90)
 
@@ -140,6 +140,7 @@ Private Sub UserForm_Initialize()
     lblStatus.Width = 260
     lblStatus.Height = 40
     ShowAmicus 0
+    ShowFound False                       ' reads the book now, so the first letter is as quick as the rest
 End Sub
 
 ' ---------------------------------------------------------------- moving text
@@ -174,21 +175,50 @@ End Sub
 
 ' ---------------------------------------------------------------- amicus
 
-Private Sub btnSearch_Click()
-    Dim found As Collection, i As Long
+' Each letter typed searches again. The amicus on the right, and anything typed there, stays.
+Private Sub txtSearch_Change()
+    ShowFound True
+End Sub
+
+' With no message box: one at every letter would be in the way.
+Private Sub ShowFound(ByVal tell As Boolean)
+    Dim found As Collection, r As TMMap, id As String
     On Error GoTo Failed
-    Set found = CB_Edit.Search(CB_Main.Book(), GetText("txtSearch"))
+    If mFinder Is Nothing Then
+        Set mFinder = New CBFinder
+        mFinder.Load CB_Main.Book()
+    End If
+    Set found = mFinder.Find(GetText("txtSearch"))
     mFilling = True
     lstFound.Clear
-    For i = 1 To found.Count
-        AddLine lstFound, CB_Schema.ShowId("Amici", found.Item(i).Item("AmicusID")), found.Item(i).GetText("Name"), found.Item(i).GetText("Why")
-    Next i
+    For Each r In found
+        id = CB_Schema.ShowId("Amici", r.Item("AmicusID"))
+        AddLine lstFound, id, r.GetText("Name"), r.GetText("Why")
+        If r.Item("AmicusID") = mAmicus Then lstFound.ListIndex = lstFound.ListCount - 1
+    Next r
     mFilling = False
-    Say found.Count & " found."
+    If tell And Len(GetText("txtSearch")) = 0 Then
+        Say ""
+    ElseIf tell And mFinder.More Then
+        Say "The first " & found.Count & ". Type more to narrow it."
+    ElseIf tell Then
+        Say found.Count & " found."
+    End If
     Exit Sub
 Failed:
     mFilling = False
-    MsgBox Err.Description, vbExclamation, "Contact book"
+    Set mFinder = Nothing
+    Say Err.Description
+End Sub
+
+' After a save: what is found now, with the new names.
+Private Sub Refresh()
+    On Error GoTo Failed
+    If Not mFinder Is Nothing Then mFinder.Reload CB_Main.Book(), mAmicus
+    If Len(GetText("txtSearch")) > 0 Then ShowFound False
+    Exit Sub
+Failed:
+    Set mFinder = Nothing                 ' what was saved stands; the next letter reads the book again
 End Sub
 
 Private Sub lstFound_Click()
@@ -239,6 +269,7 @@ Private Sub btnSave_Click()
     f.Add "Notes", GetText("txtNotes")
     mAmicus = CB_Edit.SaveAmicus(CB_Main.Book(), mAmicus, f)
     ShowAmicus mAmicus
+    Refresh
     Say "Saved " & CB_Schema.ShowId("Amici", mAmicus) & "."
     Exit Sub
 Failed:
@@ -352,6 +383,7 @@ Private Sub btnSavePerson_Click()
     f.Add "Confirmed", IIf(Me.Controls("chkConfirmed").Value, "yes", "no")
     mPerson = CB_Edit.SavePerson(CB_Main.Book(), mPerson, mAmicus, f)
     ShowPeople mPerson
+    Refresh
     Say "Saved " & CB_Schema.ShowId("People", mPerson) & "."
     Exit Sub
 Failed:

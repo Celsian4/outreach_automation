@@ -37,7 +37,7 @@ Private Function Found(ByVal s As CBFakeStore, ByVal text As String) As String
 End Function
 
 Private Sub Edits()
-    Dim s As CBFakeStore, f As TMMap, id As Long, p As TMMap, g As CBGrid, before As String
+    Dim s As CBFakeStore, f As TMMap, id As Long, p As TMMap, g As CBGrid, before As String, finder As CBFinder
     CB_T.Start "Search"
     Set s = CB_TestPropose.SmallBook()
     CB_Apply.AddTags s, 10002, "1"
@@ -46,8 +46,28 @@ Private Sub Edits()
     CB_T.Eq Found(s, "ANN@"), "10001 contact Ann Poe ann@example.org|"
     CB_T.Eq Found(s, "academic"), "10002 tag Academic|"
     CB_T.Eq Found(s, "a10002"), "10002 ID|"
-    CB_T.Eq Found(s, "P10001"), "10001 contact Ann Poe|"
+    CB_T.Eq Found(s, "P10001"), "10001 contact Ann Poe ann@example.org|"
+    CB_T.Eq Found(s, "ann@example.org; "), "10001 contact Ann Poe ann@example.org|"
+    CB_T.EqNote Found(s, ";"), "", "nothing left to look for"
+    CB_T.EqNote Found(s, "acad"), "10002 tag Academic|", "a tag while it is typed"
+    CB_T.EqNote Found(s, "demic"), "", "but only from its start"
+    s.Insert "Amici", CB_Schema.RowOf("AmicusName", "Civil Copyrights Group", "Status", "Active")
+    CB_T.EqNote Found(s, "right"), "10001 name|10003 name|", "words that start with it come first"
+    s.Update "Amici", 10003, CB_Schema.RowOf("Status", "Merged", "MergedInto", 10002)
+    CB_T.EqNote Found(s, "copyr"), "10002 name|", "the one it was merged into"
+    CB_T.Eq Found(s, "A10003"), "10002 ID|"
     CB_T.Eq Found(s, "zzz") & Found(s, "") & Found(s, "A19999"), ""
+
+    CB_T.Start "FinderReload"
+    Set finder = New CBFinder
+    finder.Load s
+    s.Update "Amici", 10001, CB_Schema.RowOf("AmicusName", "Sample Fund")
+    s.Insert "People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Newt", "Status", "Current")
+    CB_T.Eq finder.Find("sample").Count & finder.Find("newt").Count, "00"
+    finder.Reload s, 10001
+    CB_T.Eq finder.Find("sample").Count & finder.Find("newt").Count & finder.Find("rights league").Count, "110"
+    CB_T.Eq finder.Find("erl").Item(1).GetText("Name") & finder.Find("P10001").Item(1).GetText("Name"), "Sample FundSample Fund"
+    Set s = CB_TestPropose.SmallBook()
 
     CB_T.Start "SaveAmicus"
     Set f = CB_Schema.RowOf("AmicusName", "Rights League of Example", "Kind", "organization", "Status", "Active", "Tags", "Press; Non-profit")
@@ -126,7 +146,7 @@ Public Sub Run()
     CB_T.Eq CB_Flow.CaseFor(s, "Doe v. Sample"), 0
     CB_T.Eq CB_Flow.AddCase(s, "Doe v. Sample", ""), 1001
     CB_T.Eq CB_Flow.CaseFor(s, "doe vs sample") & CB_Flow.CaseFor(s, "c1001"), "10011001"
-    Set both = CB_Flow.StartImport(s, CB_TestSheets.Sample("Organization"), 1001)
+    Set both = CB_Flow.StartImport(s, CB_TestSheets.Sample("Organization"), 1001, CB_Import.GuessFields(s, CB_TestSheets.Sample("Organization")))
     Set review = both.Item("Review")
     text = CB_Flow.ApplyImport(s, review, both.Item("Categories"), 1001, "past.xlsx")
     CB_T.Has text, "Added 2 amici"

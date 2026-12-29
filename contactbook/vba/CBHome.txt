@@ -8,10 +8,13 @@ Private WithEvents btnOpenBook As MSForms.CommandButton
 Private WithEvents btnChooseCase As MSForms.CommandButton
 Private WithEvents btnFind As MSForms.CommandButton
 Private WithEvents btnImport As MSForms.CommandButton
+Private WithEvents btnColumns As MSForms.CommandButton
 Private WithEvents btnApplyImport As MSForms.CommandButton
 Private WithEvents btnShowSheets As MSForms.CommandButton
 Private WithEvents btnDuplicates As MSForms.CommandButton
 Private WithEvents btnMerges As MSForms.CommandButton
+Private WithEvents btnTwoPeople As MSForms.CommandButton
+Private WithEvents btnApplyPeople As MSForms.CommandButton
 Private WithEvents btnCheck As MSForms.CommandButton
 Private WithEvents btnRules As MSForms.CommandButton
 Private WithEvents btnList As MSForms.CommandButton
@@ -45,7 +48,7 @@ Private Function AddButton(ByVal controlName As String, ByVal text As String, By
     Set AddButton = b
 End Function
 
-' A button in the block: line 1 to 6, place 1 to 3.
+' A button in the block: line 1 to 7, place 1 to 3.
 Private Function InBlock(ByVal controlName As String, ByVal text As String, ByVal line As Long, ByVal place As Long) As MSForms.CommandButton
     Set InBlock = AddButton(controlName, text, 12 + (place - 1) * 172, 90 + (line - 1) * 28, 164)
 End Function
@@ -64,7 +67,7 @@ End Function
 Private Sub UserForm_Initialize()
     Me.Caption = CB_Main.WindowTitle()
     Me.Width = 544
-    Me.Height = 508
+    Me.Height = 536
 
     AddLabel "lblBookName", "Book", 12, 10, 100
     Set lblBook = AddLabel("lblBook", "", 116, 10, 404)
@@ -79,8 +82,8 @@ Private Sub UserForm_Initialize()
     Set btnChooseCase = InBlock("btnChooseCase", "Choose case", 1, 2)
     Set btnFind = InBlock("btnFind", "Find or edit", 1, 3)
     Set btnImport = InBlock("btnImport", "Import a sheet", 2, 1)
-    Set btnApplyImport = InBlock("btnApplyImport", "Apply import", 2, 2)
-    Set btnShowSheets = InBlock("btnShowSheets", "Show sheets", 2, 3)
+    Set btnColumns = InBlock("btnColumns", "Use these columns", 2, 2)
+    Set btnApplyImport = InBlock("btnApplyImport", "Apply import", 2, 3)
     Set btnRules = InBlock("btnRules", "List rules", 3, 1)
     Set btnList = InBlock("btnList", "Build list", 3, 2)
     Set btnShowList = InBlock("btnShowList", "Show list", 3, 3)
@@ -90,13 +93,16 @@ Private Sub UserForm_Initialize()
     Set btnDuplicates = InBlock("btnDuplicates", "Find duplicates", 5, 1)
     Set btnMerges = InBlock("btnMerges", "Apply merges", 5, 2)
     Set btnCheck = InBlock("btnCheck", "Book check", 5, 3)
-    Set btnTables = InBlock("btnTables", "Cases, tags, settings", 6, 1)
-    Set btnSaveTables = InBlock("btnSaveTables", "Save those sheets", 6, 2)
+    Set btnTwoPeople = InBlock("btnTwoPeople", "Merge two people", 6, 1)
+    Set btnApplyPeople = InBlock("btnApplyPeople", "Apply people merge", 6, 2)
+    Set btnTables = InBlock("btnTables", "Cases, tags, settings", 7, 1)
+    Set btnSaveTables = InBlock("btnSaveTables", "Save those sheets", 7, 2)
+    Set btnShowSheets = InBlock("btnShowSheets", "Show sheets", 7, 3)
 
-    Set lblStatus = AddLabel("lblStatus", "", 12, 262, 508)
+    Set lblStatus = AddLabel("lblStatus", "", 12, 290, 508)
     Set txtResult = Me.Controls.Add("Forms.TextBox.1", "txtResult", True)
     txtResult.Left = 12
-    txtResult.Top = 280
+    txtResult.Top = 308
     txtResult.Width = 508
     txtResult.Height = 156
     txtResult.MultiLine = True
@@ -104,8 +110,8 @@ Private Sub UserForm_Initialize()
     txtResult.ScrollBars = 2              ' fmScrollBarsVertical
     txtResult.Locked = True
 
-    Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 446, 80)
-    Set btnClose = AddButton("btnClose", "Close", 440, 446, 80)
+    Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 474, 80)
+    Set btnClose = AddButton("btnClose", "Close", 440, 474, 80)
     ShowWhatIsOpen
 End Sub
 
@@ -114,6 +120,7 @@ Private Sub ShowWhatIsOpen()
     lblBook.Caption = OrNone(CB_Main.State("Book"), "none yet: press New or open book")
     lblCase.Caption = OrNone(CB_Main.State("Case"), "none")
     file = CB_Main.State("ImportFile")
+    If Len(file) = 0 And Len(CB_Main.State("ImportPath")) > 0 Then file = TM_Util.PathName(CB_Main.State("ImportPath")) & " (columns to choose)"
     If Len(file) > 0 Then file = file & ", for " & CB_Main.State("ImportCase")
     lblImport.Caption = OrNone(file, "none")
     lblList.Caption = OrNone(CB_Main.State("ListCase"), "none")
@@ -134,10 +141,13 @@ Private Sub SetRunning(ByVal running As Boolean)
     btnChooseCase.Enabled = ready
     btnFind.Enabled = ready
     btnImport.Enabled = ready
+    btnColumns.Enabled = ready
     btnApplyImport.Enabled = ready
     btnShowSheets.Enabled = ready
     btnDuplicates.Enabled = ready
     btnMerges.Enabled = ready
+    btnTwoPeople.Enabled = ready
+    btnApplyPeople.Enabled = ready
     btnCheck.Enabled = ready
     btnRules.Enabled = ready
     btnList.Enabled = ready
@@ -193,6 +203,10 @@ Private Sub btnImport_Click()
     RunButton btnImport.Caption
 End Sub
 
+Private Sub btnColumns_Click()
+    RunButton btnColumns.Caption
+End Sub
+
 Private Sub btnApplyImport_Click()
     RunButton btnApplyImport.Caption
 End Sub
@@ -207,6 +221,14 @@ End Sub
 
 Private Sub btnMerges_Click()
     RunButton btnMerges.Caption
+End Sub
+
+Private Sub btnTwoPeople_Click()
+    RunButton btnTwoPeople.Caption
+End Sub
+
+Private Sub btnApplyPeople_Click()
+    RunButton btnApplyPeople.Caption
 End Sub
 
 Private Sub btnCheck_Click()

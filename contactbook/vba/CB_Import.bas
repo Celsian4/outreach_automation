@@ -7,18 +7,33 @@ Option Explicit
 
 Private Const ROW_FIELDS As String = "Name Contact Role Email Phone Website Status Filing Notes AmicusID PersonID"
 
+' What a column can be put to on the Columns sheet, and what each means.
+Private Const CHOICES As String = "Organization=The amicus: an organization or an individual|Contact=The person to write to|Role=The contact's title|" & _
+    "Email=Email address|Phone=Phone number|Website=Web address|Status=How this case went|Filing=Past cases they filed in|" & _
+    "Notes=Kept as a note, with its heading|Amicus ID=The book's own ID, A10001|Person ID=The book's own ID, P10001|Ignore=Not read at all"
+
 Public Function ReadRows(ByVal store As Object, ByVal grid As CBGrid) As Collection
     Dim none As TMMap
     Set none = New TMMap
     Set ReadRows = ReadRowsKnowing(store, grid, none)
 End Function
 
+' The same with each column's field given, as GuessFields and FieldsChosen return them.
+Public Function ReadRowsAs(ByVal store As Object, ByVal grid As CBGrid, ByVal fields As Variant) As Collection
+    Dim none As TMMap
+    Set none = New TMMap
+    Set ReadRowsAs = ReadWith(store, grid, fields, none)
+End Function
+
 ' told says what some names standing alone on a row are: plain words -> "category" or "amicus".
 Public Function ReadRowsKnowing(ByVal store As Object, ByVal grid As CBGrid, ByVal told As TMMap) As Collection
-    Dim fields As Variant, out As Collection, r As Long, row As TMMap, category As String, known As TMMap, usual As TMMap
+    Set ReadRowsKnowing = ReadWith(store, grid, FieldsOfColumns(store, grid), told)
+End Function
+
+Private Function ReadWith(ByVal store As Object, ByVal grid As CBGrid, ByVal fields As Variant, ByVal told As TMMap) As Collection
+    Dim out As Collection, r As Long, row As TMMap, category As String, known As TMMap, usual As TMMap
     Dim label As String, seenData As Boolean, byFormat As Boolean, top As Long, alone As Boolean, asTold As String
     top = HeadingRow(store, grid)
-    fields = FieldsOfColumns(store, grid, top)
     Set known = KnownCategories(store)
     Set usual = PopulatedFormats(grid, top)
     byFormat = CB_Schema.IsYes(CB_Schema.Setting(store, "category_by_format"))
@@ -56,14 +71,14 @@ Public Function ReadRowsKnowing(ByVal store As Object, ByVal grid As CBGrid, ByV
             seenData = True
         End If
     Next r
-    Set ReadRowsKnowing = out
+    Set ReadWith = out
 End Function
 
 ' The fields the sheet has a column for.
 Public Function FieldsPresent(ByVal store As Object, ByVal grid As CBGrid) As TMMap
     Dim fields As Variant, c As Long, out As TMMap
     Set out = New TMMap
-    fields = FieldsOfColumns(store, grid, HeadingRow(store, grid))
+    fields = FieldsOfColumns(store, grid)
     For c = 1 To grid.ColCount()
         If Len(fields(c)) > 0 And fields(c) <> "?" Then out.Add fields(c), True
     Next c
@@ -112,11 +127,26 @@ Private Function FindHeadings(ByVal store As Object, ByVal grid As CBGrid) As Lo
     Next r
 End Function
 
-' The field each column fills: "" = ignore the column, "?" = unknown heading (kept in Notes).
-Private Function FieldsOfColumns(ByVal store As Object, ByVal grid As CBGrid, ByVal top As Long) As Variant
-    Dim out() As String, c As Long, map As TMMap, key As String
+Private Function FieldsOfColumns(ByVal store As Object, ByVal grid As CBGrid) As Variant
+    Dim fields As Variant
+    fields = GuessFields(store, grid)
+    If Not HasName(fields) Then Err.Raise CB_Schema.CB_ERROR, "CB_Import", "Row " & HeadingRow(store, grid) & " has no Organization or Name heading."
+    FieldsOfColumns = fields
+End Function
+
+Public Function HasName(ByVal fields As Variant) As Boolean
+    Dim c As Long
+    For c = 1 To UBound(fields)
+        If fields(c) = "Name" Then HasName = True
+    Next c
+End Function
+
+' The field each column fills by the HeadingMap: "" = ignore the column, "?" = unknown heading (kept in Notes).
+Public Function GuessFields(ByVal store As Object, ByVal grid As CBGrid) As Variant
+    Dim out() As String, c As Long, map As TMMap, key As String, top As Long
     Dim nameColumns As Long, plainName As Long, hasContact As Boolean
     ReDim out(1 To grid.ColCount())
+    top = HeadingRow(store, grid)
     Set map = Headings(store)
     For c = 1 To grid.ColCount()
         key = CB_Text.PlainWords(grid.Text(top, c))
@@ -129,12 +159,143 @@ Private Function FieldsOfColumns(ByVal store As Object, ByVal grid As CBGrid, By
             If key = "name" Then plainName = c
         End If
     Next c
-    If nameColumns = 0 Then
-        Err.Raise CB_Schema.CB_ERROR, "CB_Import", "Row 1 has no Organization or Name heading."
-    End If
     ' "Organization" and "Name" side by side: Name is then the person.
     If nameColumns > 1 And plainName > 0 And Not hasContact Then out(plainName) = "Contact"
-    FieldsOfColumns = out
+    GuessFields = out
+End Function
+
+' ---------------------------------------------------------------- the Columns sheet
+
+Private Function ColumnLetter(ByVal c As Long) As String
+    Dim s As String
+    Do While c > 0
+        s = Chr$(65 + (c - 1) Mod 26) & s
+        c = (c - 1) \ 26
+    Loop
+    ColumnLetter = s
+End Function
+
+Private Function HeadingOf(ByVal grid As CBGrid, ByVal c As Long, ByVal top As Long) As String
+    HeadingOf = OneLine(grid.Text(top, c))
+    If Len(HeadingOf) = 0 Then HeadingOf = "(blank)"
+End Function
+
+' A few of the column's cells, to tell what it holds.
+Private Function Examples(ByVal grid As CBGrid, ByVal c As Long, ByVal top As Long) As String
+    Dim r As Long, n As Long, v As String, out As String
+    For r = top + 1 To grid.RowCount()
+        v = OneLine(grid.Text(r, c))
+        If Len(v) > 40 Then v = Left$(v, 40) & "..."
+        If Len(v) > 0 And n < 3 And InStr(" | " & out & " | ", " | " & v & " | ") = 0 Then
+            If n > 0 Then out = out & " | "
+            out = out & v
+            n = n + 1
+        End If
+    Next r
+    Examples = out
+End Function
+
+' What a field is called on the Columns sheet.
+Private Function ChoiceOf(ByVal field As String) As String
+    Select Case field
+    Case "Name"
+        ChoiceOf = "Organization"
+    Case "?"
+        ChoiceOf = "Notes"
+    Case ""
+        ChoiceOf = "Ignore"
+    Case "AmicusID"
+        ChoiceOf = "Amicus ID"
+    Case "PersonID"
+        ChoiceOf = "Person ID"
+    Case Else
+        ChoiceOf = field
+    End Select
+End Function
+
+' The sheet on which the person says where each column of the past sheet goes. The choices are
+' listed beside it. top is the row its headings are on.
+Public Function ColumnsGrid(ByVal grid As CBGrid, ByVal fields As Variant, ByVal top As Long) As CBGrid
+    Dim g As CBGrid, c As Long, list As Variant, i As Long, p As Long
+    Set g = New CBGrid
+    g.Init 7
+    g.AddRow Array("Column", "Heading", "Examples", "Goes to", "", "You can type", "Meaning")
+    For c = 1 To grid.ColCount()
+        If HeadingOf(grid, c, top) <> "(blank)" Or Len(Examples(grid, c, top)) > 0 Then
+            g.AddRow Array(ColumnLetter(c), HeadingOf(grid, c, top), Examples(grid, c, top), ChoiceOf(fields(c)))
+        End If
+    Next c
+    list = Split(CHOICES, "|")
+    For i = 0 To UBound(list)
+        If g.RowCount() < i + 2 Then g.AddRow Array("")
+        p = InStr(list(i), "=")
+        g.SetCell i + 2, 6, Left$(list(i), p - 1)
+        g.SetCell i + 2, 7, Mid$(list(i), p + 1)
+    Next i
+    Set ColumnsGrid = g
+End Function
+
+Private Sub Refuse(ByVal text As String)
+    Err.Raise CB_Schema.CB_ERROR, "CB_Import", text
+End Sub
+
+' The fields as the person left them on the Columns sheet, for ReadRowsAs. The HeadingMap isn't
+' touched.
+Public Function FieldsChosen(ByVal store As Object, ByVal grid As CBGrid, ByVal columns As CBGrid) As Variant
+    Dim out() As String, usual As Variant, c As Long, r As Long, i As Long, at As Long, said As String, list As Variant, one As String, names As Long, all As String, given As Boolean, top As Long
+    top = HeadingRow(store, grid)
+    usual = GuessFields(store, grid)
+    list = Split(CHOICES, "|")
+    For i = 0 To UBound(list)
+        If i > 0 Then all = all & ", "
+        all = all & Left$(list(i), InStr(list(i), "=") - 1)
+    Next i
+    ReDim out(1 To grid.ColCount())
+    For c = 1 To grid.ColCount()
+        at = 0
+        For r = 2 To columns.RowCount()
+            If UCase$(Trim$(columns.Under(r, "Column"))) = ColumnLetter(c) Then at = r
+        Next r
+        given = HeadingOf(grid, c, top) <> "(blank)" Or Len(Examples(grid, c, top)) > 0
+        If given And at = 0 Then Refuse "The Columns sheet has no row for column " & ColumnLetter(c) & " (" & HeadingOf(grid, c, top) & "). Press Import a sheet again."
+        If given Then
+            If OneLine(columns.Under(at, "Heading")) <> HeadingOf(grid, c, top) Then Refuse "Column " & ColumnLetter(c) & " of the past sheet is headed " & HeadingOf(grid, c, top) & " now, not " & columns.Under(at, "Heading") & ". Press Import a sheet again."
+            said = CB_Text.PlainWords(columns.Under(at, "Goes to"))
+            If Len(said) = 0 Then said = "ignore"
+            one = ""
+            For i = 0 To UBound(list)
+                If CB_Text.PlainWords(Left$(list(i), InStr(list(i), "=") - 1)) = said Then one = Left$(list(i), InStr(list(i), "=") - 1)
+            Next i
+            Select Case one
+            Case ""
+                Refuse "Column " & ColumnLetter(c) & " goes to """ & columns.Under(at, "Goes to") & """, but it must be one of: " & all & "."
+            Case "Organization"
+                out(c) = "Name"
+                names = names + 1
+            Case "Notes"
+                out(c) = "?"                              ' keeps the heading with the text
+                If usual(c) = "Notes" Then out(c) = "Notes"
+            Case "Ignore"
+                out(c) = ""
+            Case Else
+                out(c) = Replace(one, " ", "")
+            End Select
+        End If
+    Next c
+    If names <> 1 Then Refuse "Type Organization beside exactly one column on the Columns sheet: the one that names the amicus, whether a group or an individual."
+    FieldsChosen = out
+End Function
+
+' The headings the book doesn't know, for a message: "Address, Docket".
+Public Function UnknownHeadings(ByVal grid As CBGrid, ByVal fields As Variant, ByVal top As Long) As String
+    Dim c As Long, out As String
+    For c = 1 To grid.ColCount()
+        If fields(c) = "?" And Len(Examples(grid, c, top)) > 0 Then
+            If Len(out) > 0 Then out = out & ", "
+            out = out & HeadingOf(grid, c, top)
+        End If
+    Next c
+    UnknownHeadings = out
 End Function
 
 Private Function FilledCells(ByVal grid As CBGrid, ByVal r As Long) As Long

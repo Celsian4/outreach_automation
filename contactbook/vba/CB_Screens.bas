@@ -51,6 +51,11 @@ End Function
 ' Fills a sheet and brings it to the front with the next step in Excel's status bar.
 Public Sub Show(ByVal name As String, ByVal g As CBGrid, ByVal mark As String, ByVal nextStep As String)
     Fill name, g, mark
+    Front name, nextStep
+End Sub
+
+' Saves the sheets and brings one that is already filled to the front.
+Public Sub Front(ByVal name As String, ByVal nextStep As String)
     SheetsFile.SaveFile
     SheetsFile.Front name, nextStep
 End Sub

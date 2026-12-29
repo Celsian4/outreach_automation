@@ -7,7 +7,6 @@ Public Const KINDS As String = "Organization|Individual|Law firm"
 Public Const AMICUS_STATUSES As String = "Active|Do not contact|Defunct"
 Public Const PERSON_STATUSES As String = "Current|Left|Bounced|Historical"
 Public Const EDIT_TABLES As String = "Cases Tags CategoryMap HeadingMap StatusMap Settings"
-Private Const MOST_RESULTS As Long = 200
 
 Private Sub Fail(ByVal text As String)
     Err.Raise CB_Schema.CB_ERROR, "CB_Edit", text
@@ -15,67 +14,17 @@ End Sub
 
 ' ---------------------------------------------------------------- search
 
-' Amici that match by ID, name, other name, tag, or a person's name or email: AmicusID, Name, Why.
+' One search on its own, as CBFinder does it.
 Public Function Search(ByVal store As Object, ByVal text As String) As Collection
-    Dim out As Collection, seen As TMMap, m As CBMatcher, all As Collection, i As Long, id As Long, words As String, r As TMMap, tagIds As TMMap, plain As String
-    Set out = New Collection
-    Set seen = New TMMap
-    Set m = New CBMatcher
-    m.Load store
-    words = CB_Text.PlainWords(text)
-    plain = LCase$(Trim$(text))
-    id = CB_Schema.ReadId("Amici", text)
-    If id > 0 Then If m.Knows(id) Then AddResult out, seen, m, id, "ID"
-    id = CB_Schema.ReadId("People", text)
-    If id > 0 Then
-        Set r = store.Find("People", id)
-        If Not r Is Nothing Then AddResult out, seen, m, r.Item("AmicusID"), "contact " & CB_Text.FullName(r)
-    End If
-    If Len(words) = 0 Then
-        Set Search = out
-        Exit Function
-    End If
-    Set all = store.Rows("Amici")
-    For i = 1 To all.Count
-        If InStr(CB_Text.PlainWords(all.Item(i).GetText("AmicusName")), words) > 0 Then AddResult out, seen, m, all.Item(i).Item("AmicusID"), "name"
-    Next i
-    Set all = store.Rows("Aliases")
-    For i = 1 To all.Count
-        If InStr(CB_Text.PlainWords(all.Item(i).GetText("AliasName")), words) > 0 Then AddResult out, seen, m, all.Item(i).Item("AmicusID"), "also known as " & all.Item(i).GetText("AliasName")
-    Next i
-    Set all = store.Rows("People")
-    For i = 1 To all.Count
-        Set r = all.Item(i)
-        If r.GetText("Status") <> "Merged" Then
-            If InStr(CB_Text.PlainWords(CB_Text.FullName(r)), words) > 0 Or (Len(plain) > 0 And InStr(LCase$(r.GetText("Email")), plain) > 0) Then
-                AddResult out, seen, m, r.Item("AmicusID"), "contact " & Trim$(CB_Text.FullName(r) & " " & r.GetText("Email"))
-            End If
-        End If
-    Next i
-    Set tagIds = New TMMap
-    Set all = store.Rows("Tags")
-    For i = 1 To all.Count
-        If CB_Text.PlainWords(all.Item(i).GetText("TagName")) = words Then tagIds.Add all.Item(i).GetText("TagID"), all.Item(i).GetText("TagName")
-    Next i
-    If tagIds.Count > 0 Then
-        Set all = store.Rows("AmicusTags")
-        For i = 1 To all.Count
-            If tagIds.Exists(all.Item(i).GetText("TagID")) Then AddResult out, seen, m, all.Item(i).Item("AmicusID"), "tag " & tagIds.GetText(all.Item(i).GetText("TagID"))
-        Next i
-    End If
-    Set Search = out
+    Dim finder As CBFinder
+    Set finder = New CBFinder
+    finder.Load store
+    Set Search = finder.Find(text)
 End Function
-
-Private Sub AddResult(ByVal out As Collection, ByVal seen As TMMap, ByVal m As CBMatcher, ByVal id As Long, ByVal why As String)
-    id = m.Resolve(id)
-    If seen.Exists(CStr(id)) Or out.Count >= MOST_RESULTS Then Exit Sub
-    seen.Add CStr(id), True
-    out.Add CB_Schema.RowOf("AmicusID", id, "Name", m.NameOf(id), "Why", why)
-End Sub
 
 ' ---------------------------------------------------------------- one amicus
 
-Private Function OneOf(ByVal value As String, ByVal choices As String, ByVal what As String) As String
+Public Function OneOf(ByVal value As String, ByVal choices As String, ByVal what As String) As String
     Dim list As Variant, i As Long
     list = Split(choices, "|")
     For i = 0 To UBound(list)
@@ -222,7 +171,7 @@ Failed:
     Fail failure
 End Function
 
-Private Function PersonText(ByVal r As TMMap) As String
+Public Function PersonText(ByVal r As TMMap) As String
     PersonText = CB_Text.FullName(r) & "; " & r.GetText("Title") & "; " & r.GetText("Email") & "; " & r.GetText("Phone") & "; " & r.GetText("Status")
 End Function
 

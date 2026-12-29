@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_HomeTests"
 ' Never import this file into Outlook.
 Option Explicit
 
-Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnApplyImport|btnShowSheets|btnDuplicates|btnMerges|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnExport|btnMarkSent|btnTables|btnSaveTables"
+Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyImport|btnShowSheets|btnDuplicates|btnMerges|btnTwoPeople|btnApplyPeople|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnExport|btnMarkSent|btnTables|btnSaveTables"
 
 Private mHome As CBHome
 Private mAnswers As CBFakeAnswers

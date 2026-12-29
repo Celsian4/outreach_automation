@@ -91,9 +91,9 @@ End Function
 ' ---------------------------------------------------------------- import
 
 ' Two grids: Review and Categories.
-Public Function StartImport(ByVal store As Object, ByVal sheet As CBGrid, ByVal caseId As Long) As TMMap
+Public Function StartImport(ByVal store As Object, ByVal sheet As CBGrid, ByVal caseId As Long, ByVal fields As Variant) As TMMap
     Dim p As TMMap, out As TMMap
-    Set p = CB_Propose.Propose(store, CB_Import.ReadRows(store, sheet), caseId)
+    Set p = CB_Propose.Propose(store, CB_Import.ReadRowsAs(store, sheet, fields), caseId)
     Set out = New TMMap
     out.Add "Review", CB_Apply.ReviewGrid(p)
     out.Add "Categories", CB_Apply.CategoryGrid(p)

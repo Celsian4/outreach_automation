@@ -15,6 +15,7 @@ if grep -nE '\b(ThisWorkbook|ActiveWorkbook|ActiveSheet)\b|\bApplication\.(Work|
     vba/*.bas vba/*.cls vba/*.txt vba/tests/*.bas vba/tests/*.cls; then
   echo "Those lines need Excel's own macro project"; exit 1
 fi
+python3 scripts/check_calls.py vba/*.bas vba/*.cls vba/*.txt vba/tests/*.bas vba/tests/*.cls ../templatemerge/vba/*.bas ../templatemerge/vba/*.cls
 export CB_TEST_DIR="$work/files" work
 merge=../templatemerge/vba
 cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls $merge/*.bas $merge/*.cls "$work/vba"
@@ -31,11 +32,15 @@ seq "$count" | xargs -P "$(nproc)" -I{} bash -c 'run_one {}'
 cp -r "$work/vba" "$work/window"
 cp $merge/tests/*.bas $merge/tests/*.cls $merge/lo-stubs/*.bas $merge/lo-stubs/*.cls "$work/window"
 cp vba/lo-stubs/*.bas "$work/window"
-python3 ../templatemerge/scripts/vba_forms_for_lo.py "$work/window" vba/CBHome.txt
+python3 ../templatemerge/scripts/vba_forms_for_lo.py "$work/window" vba/CBHome.txt vba/CBForm.txt
+# LibreOffice has no default members and no properties with arguments on an object.
+sed -i -E 's/Host\.Controls\(/Host.Controls.Named(/g; s/\.List\((.*), ([0-9])\) = (.*)$/.SetCell \1, \2, \3/; s/\.List\(/.Cell(/g' "$work/window/CBForm.cls"
 timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_HomeTests.RunHome \
   >"$work/out/window" 2>/dev/null || true
+timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_FormTests.RunForm \
+  >"$work/out/findwindow" 2>/dev/null || true
 passed=0 bad=0
-for n in $(seq "$count") window; do
+for n in $(seq "$count") window findwindow; do
   first="$(head -1 "$work/out/$n")"
   if [[ "$first" =~ ^Passed\ ([1-9][0-9]*)\;\ failed\ 0$ ]]; then
     passed=$((passed + BASH_REMATCH[1]))

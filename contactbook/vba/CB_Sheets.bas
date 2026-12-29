@@ -98,14 +98,7 @@ Public Function RowsOf(ByVal store As Object, ByVal sheetId As Long) As Collecti
 End Function
 
 Public Function StillPerson(ByVal store As Object, ByVal id As Long) As Long
-    Dim p As TMMap, hops As Long
-    StillPerson = id
-    For hops = 1 To 50
-        Set p = store.Find("People", StillPerson)
-        If p Is Nothing Then Exit Function
-        If p.Item("MergedInto") = 0 Then Exit Function
-        StillPerson = p.Item("MergedInto")
-    Next hops
+    StillPerson = CB_People.Survivor(store, id)
 End Function
 
 ' One line per filled cell: heading, tab, text, with \ before a backslash, tab or line break.

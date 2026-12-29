@@ -403,7 +403,7 @@ Private Function SaveContact(ByVal store As Object, ByVal amicusId As Long, ByVa
     End If
     SaveContact = p.Item("PersonID")
     Set changes = New TMMap
-    If Len(row.GetText("Email")) > 0 And LCase$(row.GetText("Email")) <> LCase$(p.GetText("Email")) Then
+    If Len(row.GetText("Email")) > 0 And LCase$(row.GetText("Email")) <> LCase$(p.GetText("Email")) And Not IsEarlier(p, row.GetText("Email")) Then
         If Len(p.GetText("Email")) = 0 Or CB_Schema.IsYes(row.GetText("TakeChanges")) Then
             ChangeEmail p, row.GetText("Email"), changes
         Else
@@ -444,6 +444,12 @@ Public Sub ChangeEmail(ByVal person As TMMap, ByVal email As String, ByVal chang
     changes.Add "EmailChecked", ""
     changes.Add "EmailCheckedBy", ""
 End Sub
+
+' An address the person had before the one they have now: a sheet that still shows it is old.
+Public Function IsEarlier(ByVal person As TMMap, ByVal email As String) As Boolean
+    If Len(email) = 0 Or Len(person.GetText("Email")) = 0 Then Exit Function
+    IsEarlier = InStr("; " & LCase$(person.GetText("PreviousEmails")) & ";", "; " & LCase$(email) & ";") > 0
+End Function
 
 Public Function WithPrevious(ByVal previous As String, ByVal email As String) As String
     WithPrevious = previous

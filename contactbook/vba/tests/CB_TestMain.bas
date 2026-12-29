@@ -105,7 +105,7 @@ Private Sub ExcelRefuses()
 End Sub
 
 Private Sub Steps(ByVal folder As String, ByVal files As String)
-    Dim book As String, one As String, two As String, text As String, sheets As Object
+    Dim book As String, one As String, two As String, text As String, sheets As Object, odd As String, grids As Collection, xl As Object, id As Long, before As String
     book = TM_Util.PathJoin(folder, "Main.accdb")
     one = Past(files, "past.xlsx")
     two = Past(files, "two sheets.xlsx")
@@ -152,6 +152,29 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.EqNote CB_Main.State("ImportFile"), "", "nothing left to apply"
     CB_T.Has Press("Apply import", ""), "There is no import to apply"
 
+    CB_T.Start "ColumnsPressed"
+    odd = TM_Util.PathJoin(files, "odd.xlsx")
+    Set grids = New Collection
+    grids.Add CB_TestSheets.OddSample()
+    Set xl = CB_Excel.NewHidden()
+    CB_Excel.WriteNewWorkbook xl, odd, Array("Amici"), grids
+    CB_Excel.CloseHidden xl
+    CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"
+    CB_T.Has Press("Import a sheet", "yes|" & odd), "type Organization under Goes to"
+    CB_T.Truth Not CB_Main.Problem, "not a problem, a question"
+    CB_T.Has Press("Apply import", ""), "Say what the columns of odd.xlsx are first"
+    CB_T.Has Press("Use these columns", ""), "exactly one column"
+    CB_TestScreens.TypeIn "Columns", 2, 4, "Organization"
+    CB_T.Has Press("Use these columns", ""), "Read again with your columns"
+    CB_TestScreens.TypeIn "Columns", 4, 4, "Email"
+    Same "keep the review", "Use these columns", "no"
+    before = mStore.Dump()
+    CB_T.Has Press("Apply import", ""), "The Columns sheet was changed after Review was made"
+    CB_T.Eq mStore.Dump(), before
+    CB_T.Has Press("Use these columns", "yes"), "then press Apply import"
+    CB_T.Has Press("Apply import", ""), "matched 2"
+    CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"
+
     CB_T.Start "Merge"
     mStore.Insert "Amici", CB_Schema.RowOf("AmicusName", "Exmaple Rights League", "Kind", "Organization", "Status", "Active")
     CB_T.Has Press("Find duplicates", ""), "Merged into"
@@ -159,6 +182,20 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Eq Press("Apply merges", ""), "Merged 1."
     CB_T.Eq Press("Find duplicates", ""), "No likely duplicates."
     CB_T.Has Press("Apply merges", ""), "The Duplicates sheet is empty"
+
+    CB_T.Start "TwoPeoplePressed"
+    CB_T.Has Press("Apply people merge", ""), "There is no Merge people sheet yet"
+    id = mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Anne", "LastName", "Po", "Email", "ann@new.example"))
+    before = mStore.Dump()
+    CB_T.Eq Press("Merge two people", ""), "Cancelled."
+    CB_T.Has Press("Merge two people", "P10001"), "Type two P IDs"
+    CB_T.Has Press("Merge two people", "P10001 P" & id), "Nothing is merged yet"
+    CB_T.Eq mStore.Dump(), before
+    CB_TestScreens.TypeIn "Merge people", 8, 5, "ann@new.example"
+    CB_T.Has Press("Apply people merge", ""), "P" & id & " is now part of P10001 Ann Poe"
+    CB_T.Eq mStore.Find("People", 10001).GetText("Email"), "ann@new.example"
+    mStore.Update "People", 10001, CB_Schema.RowOf("Email", "ann@example.org")
+    CB_T.Has Press("Apply people merge", ""), "The Merge people sheet is empty"
 
     CB_T.Start "BuildAndSaveList"
     CB_TestSaved.SetAll mStore, "Listed"
