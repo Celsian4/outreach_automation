@@ -471,7 +471,7 @@ def _links_without_a_page(ix) -> list[dict]:
                 f"SELECT source, pdf_url FROM passages WHERE scanned = 1 AND id IN ({','.join('?' * len(chunk))})", chunk):
             pair = counts.setdefault(source, [0, 0])
             pair[0] += 1
-            pair[1] += "#page=" not in link
+            pair[1] += "#page=" not in link and "/page/n" not in link   # a PDF page, or an Internet Archive leaf
     return [{"source": source, "sampled": n, "no_page": missing} for source, (n, missing) in sorted(counts.items())]
 
 
