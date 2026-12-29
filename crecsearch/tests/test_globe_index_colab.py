@@ -89,7 +89,7 @@ def test_import_on_a_cpu_then_embed_on_another_machine(drive, tmp_path, capsys):
     assert _go(drive, gpu=None) == 0
     assert "no GPU" in capsys.readouterr().out
     assert sorted(p.name for p in drive.save.iterdir()) == [
-        "CRECSearch.tar", "CRECSearch.tar.sha256", "SHA256SUMS", "mac-settings.txt"]
+        "CRECSearch.tar", "CRECSearch.tar.sha256", "SHA256SUMS", "mac-settings.txt", "pdfs.txt"]
     drive.home = tmp_path / "other" / "idx"  # a new runtime: nothing on its disk
     drive.home.parent.mkdir()
     (drive.trial / "out").rename(drive.trial / "gone")  # the import isn't done again
@@ -152,6 +152,128 @@ def test_join_adds_the_source_and_leaves_the_rest(drive, tmp_path, capsys):
         assert ix.config.sources_enabled == {**enabled, "globe-paddle": [1833, 1873]}
     again = join.add(drive.home, env.home, "globe-paddle")
     assert again == {"units": 0, "passages": 0, "skipped": 2} and _count(env.home) == (n, v)
+
+
+def test_join_adds_a_second_batch_of_the_same_source(drive, tmp_path):
+    """The PDFs found later are OCR'd and indexed by themselves, then join the ones already there."""
+    assert _go(drive) == 0
+    later = gi.Settings(trial=tmp_path / "drive" / "added", save=tmp_path / "drive" / "added" / "index",
+                        home=tmp_path / "local" / "added")
+    stem = "congress-33-session-1-part-2"
+    (later.trial / "pdfs").mkdir(parents=True)
+    (drive.trial / "pdfs" / f"{STEMS[0]}.pdf").rename(later.trial / "pdfs" / f"{stem}.pdf")
+    (later.trial / "out").mkdir()
+    (drive.trial / "out" / STEMS[0]).rename(later.trial / "out" / stem)
+    assert _go(later) == 0
+    main = tmp_path / "main"
+    with Index(main) as ix:
+        ix.config.set("model_revision", gi.MODEL_REVISION)
+    first, second = _count(drive.home)[0], _count(later.home)[0]
+    join.add(drive.home, main, "globe-paddle")
+    assert join.add(later.home, main, "globe-paddle") == {"units": 1, "passages": second, "skipped": 0}
+    assert _count(main) == (first + second, first + second)
+    assert join.add(later.home, main, "globe-paddle") == {"units": 0, "passages": 0, "skipped": 1}
+
+
+def test_pdfs_added_after_the_import_are_not_left_out_in_silence(drive):
+    assert _go(drive) == 0
+    _blank_pdf(drive.trial / "pdfs" / "congress-37-session-2-part-2.pdf", 2)
+    with pytest.raises(SystemExit, match="congress-37-session-2-part-2"):
+        _go(drive)
+
+
+def test_the_check_names_unreadable_pdfs_before_any_ocr(drive, capsys):
+    assert gi.main(["--check"], settings=drive) == 0
+    assert "2 PDFs, 12 pages" in capsys.readouterr().out and not drive.save.exists()
+    (drive.trial / "pdfs" / "globe part two.pdf").write_bytes((drive.trial / "pdfs" / f"{STEMS[0]}.pdf").read_bytes())
+    (drive.trial / "pdfs" / "congress-37-session-3-part-2.pdf").write_text("<html>Just a moment...</html>")
+    with pytest.raises(SystemExit) as e:
+        gi.main(["--check"], settings=drive)
+    assert "globe part two.pdf" in str(e.value) and "congress-37-session-3-part-2.pdf" in str(e.value)
+    assert STEMS[0] not in str(e.value)
+
+
+LAUNCH = """#!/bin/sh
+echo "$(basename "$1") $*" | sed "s#{code}/##g" >> {log}
+case "$*" in
+  *--left*) cat {left};;
+  *globe_index_colab.py*) [ ! -e {fail} ];;
+esac
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs bash")
+@pytest.mark.parametrize("left, ocr_ok, allow, steps", [
+    ("5", True, "", ["--check", "--left", "run 2", "stop-server", "index"]),
+    ("0", True, "", ["--check", "--left", "index"]),
+    ("5", False, "", ["--check", "--left", "run 2", "stop-server"]),
+    ("5", False, "1", ["--check", "--left", "run 2", "stop-server", "index"]),
+])
+def test_one_command_reads_the_pages_then_indexes_them(tmp_path, left, ocr_ok, allow, steps):
+    code, log = tmp_path / "code", tmp_path / "log"
+    scripts = code / "crecsearch" / "scripts"
+    scripts.mkdir(parents=True)
+    (tmp_path / "left").write_text(left)
+    (scripts / "colab_globe_ocr.sh").write_text(
+        f'echo "ocr $* $PDFS $OUT $ENVS" >> {log}\n[ "$1" != run ] || exit {0 if ocr_ok else 1}\n')
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    text = (LAUNCH.replace("{code}", str(scripts)).replace("{log}", str(log)).replace("{left}", str(tmp_path / "left"))
+            .replace("{fail}", str(tmp_path / "fail")))
+    for name, body in (("python", text), ("curl", "#!/bin/sh\n"), ("nvidia-smi", "#!/bin/sh\necho L4\n"),
+                       ("tar", "#!/bin/sh\ncat > /dev/null\n"), ("rm", "#!/bin/sh\n"), ("mv", "#!/bin/sh\n")):
+        (fake / name).write_text(body)
+        (fake / name).chmod(0o755)
+    r = subprocess.run(["bash", str(SCRIPTS / "colab_globe_index.sh"), "foreground"], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "OCR": "1",
+                            "CODE": str(code), "TRIAL": str(tmp_path / "added"), "ALLOW_MISSING": allow})
+    seen = []
+    for line in log.read_text().splitlines():
+        if "pip install" in line:
+            continue
+        seen.append("--check" if "--check" in line else "--left" if "--left" in line else
+                    "run 2" if line.startswith("ocr run 2") else "stop-server" if "ocr stop-server" in line else
+                    "index" if "globe_index_colab.py" in line else line)
+    assert seen == steps, r.stdout + r.stderr
+    assert r.returncode == (0 if steps[-1] == "index" else 1)
+    if "run 2" in steps:
+        assert f"ocr run 2 {tmp_path}/added/pdfs {tmp_path}/added/out " in log.read_text()
+
+
+def test_the_notebook_runs_the_script_with_its_settings(tmp_path, monkeypatch):
+    """Its cells, with a stand-in for Colab: what is run, and with which settings."""
+    nb = json.loads((SCRIPTS.parent / "notebooks" / "globe_ocr_index_colab.ipynb").read_text())
+    cells = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+    ran = []
+
+    class Shell:
+        def system(self, line):
+            ran.append((line, dict(os.environ)))
+    drive_mod = type(sys)("google.colab.drive")
+    drive_mod.mount = lambda path: None
+    drive_mod.flush_and_unmount = lambda: ran.append(("flush", {}))
+    colab_mod = type(sys)("google.colab")
+    colab_mod.drive = drive_mod
+    monkeypatch.setitem(sys.modules, "google.colab", colab_mod)
+    for name in ("OCR", "TRIAL", "SAVE", "COPIES", "ALLOW_MISSING", "BRANCH", "PDFS"):
+        monkeypatch.setenv(name, "")
+    ns = {"get_ipython": lambda: Shell()}
+    for i, cell in enumerate(cells):
+        cell = cell.replace("/content/drive/MyDrive", str(tmp_path)).replace("/content/", f"{tmp_path}/")
+        if i == len(cells) - 1:  # the finished index
+            done = tmp_path / "globe-added" / "index"
+            done.mkdir(parents=True)
+            for name in ("CRECSearch-final.tar", "CRECSearch-final.tar.sha256"):
+                (done / name).write_text("x")
+        exec(compile(cell, f"cell {i}", "exec"), ns)
+    lines = [line for line, _ in ran if line.startswith(("bash", "curl"))]
+    assert lines[0].startswith("curl") and "colab_globe_index.sh" in lines[0]
+    assert [x.split(".sh ")[1] for x in lines if x.startswith("bash")] == ["check", "foreground"]
+    env = ran[-2][1]
+    assert env["OCR"] == "1" and env["TRIAL"] == f"{tmp_path}/globe-added" and env["COPIES"] == "2"
+    assert env["BRANCH"] == "main" and env["ALLOW_MISSING"] == "0"
+    assert (tmp_path / "globe-added" / "pdfs").is_dir() and ran[-1][0] == "flush"
 
 
 def indexed(home):

@@ -8,7 +8,10 @@
 #   PART=1/2 bash colab_globe_ocr.sh start 2   # two runtimes sharing the work: this one runs
 #                                       # the first half of 4 shards, PART=2/2 on the other the rest
 #   bash colab_globe_ocr.sh watch       # just the overall progress bar (Ctrl+C leaves the run going)
+#   bash colab_globe_ocr.sh run N       # start, wait until the shards are done, try the pages that
+#                                       # failed once more; exit code 0 = every page is written
 #   bash colab_globe_ocr.sh stop        # stop the shards (the server keeps running)
+#   bash colab_globe_ocr.sh stop-server # stop the server this script started (frees the GPU)
 #   bash colab_globe_ocr.sh save        # save the environments now (start does it by itself)
 #
 # Run it from the folder holding ocr_pdfs.py (e.g. /content/drive/MyDrive/globe-ocr-trial).
@@ -158,6 +161,7 @@ server() {  # paddleocr runs its helpers (paddlex) by name: its bin must be on P
     PATH="$VS/bin:$PATH" $DETACH nohup paddleocr genai_server --model_name "$MODEL" --backend vllm --port "$PORT" \
       > "$LOGS/server.log" 2>&1 &
   fi
+  echo $! > "$LOGS/server.pid"
   for _ in $(seq 120); do server_up && { echo "Server is up."; return 0; }; sleep 5; done
   echo "The server didn't come up in 10 minutes; see $LOGS/server.log"; exit 1
 }
@@ -186,7 +190,43 @@ start() {
     echo $! > "$LOGS/save.pid"
     echo "The environments will be saved to $ENVS in the background (log: $LOGS/save.log)."
   fi
-  watch
+  [ -n "${NO_WATCH:-}" ] || watch
+}
+
+any_running() {
+  local f
+  for f in "$LOGS"/shard-*.pid; do [ -f "$f" ] && running "$(basename "$f" .pid)" && return 0; done
+  return 1
+}
+
+run() {
+  local left bar try
+  for try in 1 2; do
+    NO_WATCH=1 start "$1"
+    "$VP/bin/python" ocr_pdfs.py --engine paddle --pdfs "$PDFS" --out "$OUT" "${PAGEARG[@]}" --watch &
+    bar=$!  # (it ends only when every page is written, so not when some fail)
+    while any_running; do sleep 15; done
+    kill "$bar" 2>/dev/null; wait "$bar" 2>/dev/null
+    left=$("$VP/bin/python" ocr_pdfs.py --engine paddle --pdfs "$PDFS" --out "$OUT" "${PAGEARG[@]}" --left) || return 1
+    [ "$left" = 0 ] && { echo; echo "Every page is written."; return 0; }
+    echo; echo "$left pages not written$([ "$try" = 1 ] && echo '; trying them once more')."
+  done
+  grep -h "FAILED" "$LOGS"/shard-*.log 2>/dev/null | tail -5
+  echo "$left pages could not be read (logs: $LOGS)."
+  return 1
+}
+
+stop_server() {
+  local pid
+  [ -f "$LOGS/server.pid" ] || { echo "No server started by this script."; return 0; }
+  pid=$(cat "$LOGS/server.pid")
+  if [ -n "$DETACH" ]; then kill -- "-$pid" 2>/dev/null; else kill "$pid" 2>/dev/null; fi
+  for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    if [ -n "$DETACH" ]; then kill -9 -- "-$pid" 2>/dev/null; else kill -9 "$pid" 2>/dev/null; fi
+  fi
+  rm -f "$LOGS/server.pid"
+  echo "The server is stopped."
 }
 
 watch() {
@@ -207,7 +247,9 @@ stop() {
 case "${1:-}" in
   start) start "${2:-}";;
   watch) watch;;
+  run) run "${2:?give the number of copies, e.g. run 2}";;
   stop) stop;;
+  stop-server) stop_server;;
   save) save;;
   autosave) autosave;;
   *) sed -n '2,/^set -u/p' "$0" | grep '^#';;

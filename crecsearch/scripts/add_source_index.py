@@ -91,6 +91,7 @@ def add(side: Path, main: Path, source: str, *, embedder=None) -> dict[str, int]
     side, main = Path(side).expanduser(), Path(main).expanduser()
     _check_homes(side, main)
     counts = {"units": 0, "passages": 0, "skipped": 0}
+    count = "SELECT count(*) FROM passages WHERE source=?"
     with Index(side, readonly=True) as src:
         ids, mats, which, row = _vectors(src, source)
         units = src.conn.execute(f"SELECT id, {_UNIT_COLS}, year FROM units WHERE source=? "
@@ -110,6 +111,7 @@ def add(side: Path, main: Path, source: str, *, embedder=None) -> dict[str, int]
                 _refuse("the vectors don't match what this computer computes; nothing was changed")
         with cli._Running(main), Index(main) as dst, \
                 Progress(main / indexer.PROGRESS_NAME) as progress:
+            had = dst.conn.execute(count, (source,)).fetchone()[0]  # (an earlier batch of this source)
             bar = _Bar(n)
             waiting: list[tuple[str, str, int]] = []
 
@@ -156,10 +158,11 @@ def add(side: Path, main: Path, source: str, *, embedder=None) -> dict[str, int]
             enabled.setdefault(source, list(indexer._read_config(side).sources_enabled.get(source, [1789, None])))
             dst.config.set_sources_enabled(enabled)
             bar.close()
-            have = dst.conn.execute("SELECT count(*) FROM passages WHERE source=?", (source,)).fetchone()[0]
+            have = dst.conn.execute(count, (source,)).fetchone()[0]
             stored = sum(len(i) for _, i in dst.vectors([source]))
-    if not have == stored == n:
-        _refuse(f"{main} now holds {have:,} passages and {stored:,} vectors of {source}; expected {n:,}")
+    want = had + counts["passages"]
+    if not have == stored == want:
+        _refuse(f"{main} now holds {have:,} passages and {stored:,} vectors of {source}; expected {want:,}")
     return counts
 
 
