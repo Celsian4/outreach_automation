@@ -261,6 +261,88 @@ Private Sub WrittenFiles(ByVal xl As Object, ByVal folder As String)
     CB_T.Eq Refused(s, xl, folder), "Everyone on the list of C1001 Doe v. Sample (9th Cir.) already has a draft or was contacted, so there is nobody to put on a new email sheet."
 End Sub
 
+Private Function Outcomes(ByVal s As CBFakeStore) As String
+    Dim all As Collection, i As Long
+    Set all = CB_Lists.SavedList(s, 1001)
+    For i = 1 To all.Count
+        Outcomes = Outcomes & IIf(i > 1, " ", "") & all.Item(i).GetText("Outcome")
+    Next i
+End Function
+
+' An email sheet of the first three amici of the test list, with its template, in folder.
+Private Function ThreeRows(ByVal s As CBFakeStore, ByVal xl As Object, ByVal folder As String, ByVal ol As TMFakeOutlook) As String
+    Dim info As TMTemplateInfo, settings As TMMap, path As String
+    path = TM_Util.PathJoin(folder, "Test template.oft")
+    If Not TM_Util.FileExists(path) Then TM_Util.WriteUtf8File path, "made up"
+    Set info = Template("{Case}", "<p>Dear {First name},</p>")
+    info.Path = path
+    ol.Templates.Add path, info
+    CB_Lists.TakeOff s, 1001, 10004, ""
+    Set settings = CB_Schema.RowOf("Template", path, "Output folder", TM_Util.PathJoin(folder, "Output"))
+    ThreeRows = CB_Flow.WriteEmailSheetFor(s, xl, 1001, CB_Generate.FieldsOf(info), folder, False, settings, Nothing).GetText("Path")
+End Function
+
+Private Sub Drafts(ByVal xl As Object, ByVal folder As String)
+    Dim s As CBFakeStore, ol As TMFakeOutlook, path As String, before As String, report As TMReport, out As TMMap, g As CBGrid, grids As Collection, stopper As TMFakeProgress
+    CB_T.Start "CheckChangesNothing"
+    Set s = Book()
+    Set ol = New TMFakeOutlook
+    path = ThreeRows(s, xl, folder, ol)
+    before = s.Dump()
+    Set report = CB_Generate.CheckSheet(path, ol, xl)
+    CB_T.Eq report.Ready & " " & report.Built.Count & " " & report.Problems.Count, "3 0 0"
+    CB_T.Truth s.Dump() = before, "the book is as it was"
+    CB_T.EqNote report.Folder, "", "no folder made"
+
+    CB_T.Start "BuildMarks"
+    ol.FailOn.Add "Prof. Dee Lane Lane", True
+    Set out = CB_Generate.Build(s, 1001, path, ol, xl, DateSerial(2026, 12, 23), Nothing)
+    Set report = out.Item("Report")
+    CB_T.Eq report.Built.Count & " " & out.Item("Marked") & " " & out.Item("Unknown") & out.GetText("Failure"), "2 2 0"
+    CB_T.Has report.ToText(), "Disk full"
+    CB_T.Eq Outcomes(s), "Drafted Listed Drafted"
+    CB_T.Eq s.Find("Listings", 1).GetText("PersonIDs"), "10001"
+    CB_T.Start "ViewerData"
+    CB_T.Truth TM_Util.FileExists(TM_Util.PathJoin(report.Folder, "viewer-data.txt")), "the viewer knows the batch"
+    CB_T.Start "BuiltAgain"
+    CB_TestSaved.SetAll s, "Interested"
+    Set out = CB_Generate.Build(s, 1001, path, ol, xl, DateSerial(2026, 12, 23), Nothing)
+    CB_T.EqNote out.Item("Marked") & Outcomes(s), "0Interested Interested Interested", "nobody goes back"
+
+    CB_T.Start "CountsWhenGenerated"
+    CB_TestSaved.SetAll s, "Listed"
+    CB_TestAttorney.Change s, "counts_as_contacted", "generated"
+    Set out = CB_Generate.Build(s, 1001, path, ol, xl, DateSerial(2026, 12, 23), Nothing)
+    CB_T.Eq Outcomes(s), "Contacted Listed Contacted"
+    CB_TestAttorney.Change s, "counts_as_contacted", "sent"
+
+    CB_T.Start "Stopped"
+    CB_TestSaved.SetAll s, "Listed"
+    Set stopper = New TMFakeProgress
+    stopper.CancelAfter = 1
+    Set out = CB_Generate.Build(s, 1001, path, ol, xl, DateSerial(2026, 12, 23), stopper)
+    CB_T.Eq out.Item("Marked") & Outcomes(s), "1Drafted Listed Listed"
+
+    CB_T.Start "NotSaved"
+    CB_TestSaved.SetAll s, "Listed"
+    s.FailOnInsert 1
+    Set out = CB_Generate.Build(s, 1001, path, ol, xl, DateSerial(2026, 12, 23), Nothing)
+    CB_T.Has out.GetText("Failure"), "The progress wasn't saved."
+    CB_T.EqNote out.Item("Report").Built.Count & Outcomes(s), "2Listed Listed Listed", "the emails are there all the same"
+    s.FailOnInsert 0
+
+    CB_T.Start "HandAddedEmail"
+    Set g = New CBGrid
+    g.Init 4
+    g.AddRow Array("To", "First name", "Case", "Organization")
+    g.AddRow Array("GIL@press.example", "Gil", "Doe", "Sample Press Group")
+    g.AddRow Array("me@mine.example", "Me", "Doe", "Mine")
+    path = TM_Util.PathJoin(folder, "by hand.xlsx")
+    CB_Excel.WriteEmailSheet xl, path, g, CB_Schema.RowOf("Template", TM_Util.PathJoin(folder, "Test template.oft"), "Output folder", TM_Util.PathJoin(folder, "Output"), "File name", "{To}"), Nothing
+    Set out = CB_Generate.Build(s, 1001, path, ol, xl, DateSerial(2026, 12, 23), Nothing)
+    CB_T.EqNote out.Item("Report").Built.Count & " " & out.Item("Marked") & " " & out.Item("Unknown") & " " & Outcomes(s), "2 1 1 Listed Listed Drafted", "one found by address, one nobody knows"
+End Sub
+
 Private Function Refused(ByVal s As CBFakeStore, ByVal xl As Object, ByVal folder As String) As String
     Dim out As TMMap
     On Error GoTo Failed
@@ -281,8 +363,10 @@ Public Sub Run()
     If Len(CB_TestExcel.TestFolder) > 0 Then
         Set xl = CB_Excel.NewHidden()
         WrittenFiles xl, CB_TestExcel.TestFolder
+        Drafts xl, CB_TestExcel.TestFolder
         CB_Excel.CloseHidden xl
     Else
         WrittenFiles Application, folder
+        Drafts Application, folder
     End If
 End Sub

@@ -434,3 +434,74 @@ Private Function RowsGone(ByVal old As CBGrid, ByVal oldRows As Collection, ByVa
     Next i
     Set RowsGone = out
 End Function
+
+' ---------------------------------------------------------------- the drafts
+
+' TemplateMerge's check of a saved email sheet. Writes nothing.
+Public Function CheckSheet(ByVal path As String, ByVal ol As Object, ByVal xl As Object) As TMReport
+    Set CheckSheet = TM_Main.CheckWorkbook(path, ol, xl)
+End Function
+
+' Builds the drafts of an email sheet into a new dated folder, then raises the amici they are for to
+' Drafted, or to Contacted when the settings count that as contacted. Report, Marked (how many were
+' raised), Unknown (emails for nobody on the case's list) and Failure (why the marking wasn't saved).
+Public Function Build(ByVal store As Object, ByVal caseId As Long, ByVal path As String, ByVal ol As Object, ByVal xl As Object, ByVal nowStamp As Date, ByVal progress As Object) As TMMap
+    Dim out As TMMap, report As TMReport, ids As Collection, unknown As Long, outcome As String
+    Set report = TM_Main.BuildWorkbook(path, ol, xl, nowStamp, progress)
+    Set out = CB_Schema.RowOf("Marked", 0, "Unknown", 0, "Failure", "")
+    out.Add "Report", report
+    Set Build = out
+    If report.Built.Count = 0 Then Exit Function
+    On Error GoTo Failed
+    outcome = IIf(LCase$(CB_Schema.Setting(store, "counts_as_contacted")) = "generated", "Contacted", "Drafted")
+    Set ids = AmiciBuilt(store, caseId, report, unknown)
+    out.Add "Unknown", unknown
+    If ids.Count > 0 Then out.Add "Marked", CB_Lists.SetProgress(store, caseId, ids, outcome)
+    Exit Function
+Failed:
+    out.Add "Failure", Err.Description
+End Function
+
+' The amici on the case's list whose emails were built, each once. unknown gets the number of
+' emails that are for nobody on it.
+Private Function AmiciBuilt(ByVal store As Object, ByVal caseId As Long, ByVal report As TMReport, ByRef unknown As Long) As Collection
+    Dim out As Collection, seen As TMMap, onList As TMMap, mails As TMMap, entries As Collection, i As Long, j As Long, built As TMMap, row As TMRow, id As Long, people As Collection, found As Collection
+    Set out = New Collection
+    Set seen = New TMMap
+    Set onList = New TMMap
+    Set mails = New TMMap
+    Set entries = CB_Lists.SavedList(store, caseId)
+    For i = 1 To entries.Count
+        id = entries.Item(i).Item("Amicus").Item("AmicusID")
+        onList.Add CStr(id), True
+        Set people = store.RowsWith("People", "AmicusID", id)
+        For j = 1 To people.Count
+            If people.Item(j).GetText("Status") <> "Merged" Then mails.Add LCase$(people.Item(j).GetText("Email")), id
+        Next j
+    Next i
+    Set built = New TMMap
+    For i = 1 To report.BuiltRows.Count
+        built.Add CStr(report.BuiltRows.Item(i)), True
+    Next i
+    For i = 1 To report.Batch.Rows.Count
+        Set row = report.Batch.Rows.Item(i)
+        If built.Exists(CStr(row.Number)) Then
+            id = CB_Schema.ReadId("Amici", row.Values.GetText("amicusid"))
+            If id > 0 Then
+                If store.Find("Amici", id) Is Nothing Then id = 0 Else id = CB_Merge.Survivor(store, id)
+            Else
+                Set found = CB_Text.EmailsIn(row.Values.GetText("to"))
+                If found.Count > 0 Then
+                    If mails.Exists(LCase$(found.Item(1))) Then id = mails.Item(LCase$(found.Item(1)))
+                End If
+            End If
+            If Not onList.Exists(CStr(id)) Then
+                unknown = unknown + 1
+            ElseIf Not seen.Exists(CStr(id)) Then
+                seen.Add CStr(id), True
+                out.Add id
+            End If
+        End If
+    Next i
+    Set AmiciBuilt = out
+End Function

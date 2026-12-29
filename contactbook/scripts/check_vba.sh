@@ -19,7 +19,7 @@ python3 scripts/check_calls.py vba/*.bas vba/*.cls vba/*.txt vba/tests/*.bas vba
 export CB_TEST_DIR="$work/files" work
 merge=../templatemerge/vba
 cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls $merge/*.bas $merge/*.cls "$work/vba"
-cp $merge/lo-stubs/TM_Win.bas "$work/vba"
+cp $merge/lo-stubs/TM_Win.bas $merge/tests/TMFakeOutlook.cls $merge/tests/TMFakeProgress.cls "$work/vba"
 rm "$work/vba/CB_Start.bas" "$work/vba/TM_Start.bas"        # they name windows, which this run lacks
 count="$(sed -n 's/.*MODULE_COUNT As Long = \([0-9]*\).*/\1/p' vba/tests/CB_Tests.bas)"
 run_one() {
