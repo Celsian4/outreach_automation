@@ -20,9 +20,10 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+import numpy as np
 import openpyxl
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from markupsafe import Markup, escape
 from starlette.exceptions import HTTPException
@@ -46,6 +47,8 @@ MODEL_NOT_INSTALLED = ("Search model not installed on this server, so searching 
                        "Whoever runs the site: see \"Search model\" in crecsearch/README.md.")
 MODEL_MISMATCH = "The search model doesn't match the index, so searching is unavailable until the index is rebuilt."
 SEARCH_FAILED = "The search hit an unexpected problem and couldn't finish. Try again, or tell whoever runs this site."
+LOADING_MODEL = "Loading the search model"
+WARM_UP_WORDS = "warm up"
 NO_TOPIC = "Enter a topic to search for."
 NOTHING_MATCHED = "Nothing matched. Try other words, more sources or wider years."
 MODEL_RETRY_SECONDS = 60
@@ -163,6 +166,19 @@ def results_line(shown: int, kept: int, found: int) -> str:
     if kept == 1:
         return "1 match"
     return f"1 to {shown:,} of the {kept:,} best matches" if found > kept else f"1 to {shown:,} of {kept:,} matches"
+
+
+def about_passages(n: int) -> str:
+    """How many passages, as the status line says it: exact under a million, then rounded."""
+    if n < 1_000_000:
+        return f"{n:,}"
+    return f"About {n / 1_000_000:.1f}".removesuffix(".0") + " million"
+
+
+def ready_text(passages: int, span: tuple[int, int] | None) -> str:
+    if not passages or span is None:
+        return "Ready. Nothing is indexed yet"
+    return f"Ready. {about_passages(passages)} passage{'' if passages == 1 else 's'}, {years_text(*span)}"
 
 
 def years_text(first: int | None, last: int | None) -> str:
@@ -322,6 +338,9 @@ class RecordSearch:
         self.kept = KeptRankings(lambda: int(self.settings()["search_kept_lists"]))
         self._facts: Facts | None = None
         self._facts_lock = threading.Lock()
+        self.warm_thread: threading.Thread | None = None   # the warm-up, when one was started
+        self._warming = False
+        self._model_problem: str | None = None             # what the last try at the model said, until one works
 
     # ---- settings and the index -------------------------------------------------------------
     def settings(self) -> dict[str, str]:
@@ -363,6 +382,66 @@ class RecordSearch:
         with self._facts_lock:
             self._facts = facts
         return facts
+
+    # ---- the status line and the warm-up ----------------------------------------------------
+    def status(self) -> dict[str, str]:
+        """What state the search is in, for the page's header and the script that watches it."""
+        try:
+            stamp = index_stamp(self.home)
+            with self._facts_lock:
+                facts = self._facts if self._facts is not None and self._facts.stamp == stamp else None
+            if facts is None:
+                ix, stamp = self.open()
+                try:
+                    facts = self.facts(ix, stamp)
+                finally:
+                    ix.close()
+        except IndexMissing:
+            return {"state": "missing", "text": self.missing_text}
+        if self._warming:
+            return {"state": "loading", "text": LOADING_MODEL}
+        if self._model_problem:
+            return {"state": "error", "text": self._model_problem}
+        return {"state": "ready", "text": ready_text(facts.passages, facts.span)}
+
+    def start_warm_up(self) -> threading.Thread:
+        """Load the model in the background, so the first search does not wait for it."""
+        self._warming = True
+        self.warm_thread = threading.Thread(target=self._warm_up, name="record-warm-up", daemon=True)
+        self.warm_thread.start()
+        return self.warm_thread
+
+    def _warm_up(self) -> None:
+        try:
+            ix, stamp = self.open()
+            try:
+                self.facts(ix, stamp)
+                embedder = self._embedder(ix)
+                vector = embedder.query(WARM_UP_WORDS)
+                width = next((mat.shape[1] for mat, ids in ix.vectors() if len(ids)), None)
+                if width is not None and np.size(vector) != width:
+                    self._model_problem = MODEL_MISMATCH  # the index holds another size of vector
+            finally:
+                ix.close()
+        except (IndexMissing, _Problem):
+            pass                                   # no index: the status says so; model trouble: already noted
+        except Exception:
+            log.exception("Record search: the warm-up failed")
+            self._model_problem = self._model_problem or MODEL_UNAVAILABLE
+        finally:
+            self._warming = False
+
+    def _embedder(self, ix: Index):
+        """The query model for this index; its trouble is noted for the status line."""
+        try:
+            embedder = self.embedders.get(ix)
+        except ModelNotInstalled:
+            self._model_problem = MODEL_NOT_INSTALLED
+            raise _Problem(MODEL_NOT_INSTALLED, 503) from None
+        except Exception:
+            self._model_problem = MODEL_UNAVAILABLE
+            raise _Problem(MODEL_UNAVAILABLE, 503) from None
+        return embedder
 
     # ---- reading the address ----------------------------------------------------------------
     def kinds(self, facts: Facts | None) -> tuple[list[tuple[str, str]], set[str]]:
@@ -457,12 +536,7 @@ class RecordSearch:
                                   focus_pct=focus, threshold_pct=cutoff)
         qvec, embed_ms = None, 0.0
         if ask.mix > 0 and groups:  # one reading of the words serves every list
-            try:
-                embedder = self.embedders.get(ix)
-            except ModelNotInstalled:
-                raise _Problem(MODEL_NOT_INSTALLED, 503) from None
-            except Exception:
-                raise _Problem(MODEL_UNAVAILABLE, 503) from None
+            embedder = self._embedder(ix)
         ranked: dict[str, Ranking] = {}
         try:
             if ask.mix > 0 and groups:
@@ -478,6 +552,7 @@ class RecordSearch:
                 ranked[tab_slug(group.title)] = ranking
         except ValueError:  # model and index disagree (dims)
             log.exception("Record search: model and index disagree")
+            self._model_problem = MODEL_MISMATCH
             raise _Problem(MODEL_MISMATCH, 503) from None
         except sqlite3.DatabaseError:
             log.exception("Record search: the index is unreadable")
@@ -485,6 +560,8 @@ class RecordSearch:
         except Exception:
             log.exception("Record search failed")
             raise _Problem(SEARCH_FAILED, 500) from None
+        if qvec is not None:
+            self._model_problem = None  # the model read these words and the index took them
         self.kept.put(key, ranked)
         return groups, ranked, True
 
@@ -731,8 +808,14 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
     }
 
 
-def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -> RecordSearch:
+def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, warm: bool = False) -> RecordSearch:
     search = RecordSearch(site, record_home, embedder_factory)
+    if warm and site.local:
+        search.start_warm_up()
+
+    @app.get("/record/status")
+    def record_status():
+        return JSONResponse(search.status())
 
     def form_page(request: Request, problem: str | None = None, status: int = 200):
         """The form without results: the blank page, a bad address, or no index."""

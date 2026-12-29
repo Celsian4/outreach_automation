@@ -506,7 +506,8 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
 
 def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, clock=datetime.now,
                trusted_proxies: str | None = None, record_home: Path | None = None,
-               embedder_factory=None, local: bool = False, page_download=None, page_fetch=None) -> FastAPI:
+               embedder_factory=None, local: bool = False, page_download=None, page_fetch=None,
+               warm: bool = False) -> FastAPI:
     """Build the website. Refuses to start without a server secret of at least 16 characters.
 
     ``trusted_proxies``: comma-separated addresses/networks whose X-Forwarded-For is believed
@@ -518,6 +519,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     this computer's own browser, and only the Record search and its settings exist.
     ``page_download(url)``, ``page_fetch(url)``: fetch a GovInfo PDF / an Internet Archive page
     image for "See it on the page" (default: the real downloads; tests pass stand-ins).
+    ``warm``: in local mode, load the search model in the background at start, so the first
+    search does not wait for it (the status line reads "Loading the search model" meanwhile).
     """
     secret = auth.server_secret(secret)
     if trusted_proxies is None:
@@ -540,6 +543,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         ctx = {"user": getattr(request.state, "user", None), "local": local,
                "layout": "record_base.html" if local else "base.html",
                "csrf": auth.csrf_token(token, secret=secret) if token else None}
+        if local or name.startswith("record"):  # the search site's pages carry its status line
+            ctx["status"] = app.state.record.status()
         ctx.update(context or {})
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
@@ -569,7 +574,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
                       exc.status_code)
 
     app.state.record = record_search.add_routes(app, site=site, render=render, record_home=record_dir,
-                                                embedder_factory=embedder_factory)
+                                                embedder_factory=embedder_factory, warm=warm)
     app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
                                          download=page_download, fetch=page_fetch)
     history.add_routes(app, site=site, render=render, require_csrf=require_csrf)

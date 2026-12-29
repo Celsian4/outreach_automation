@@ -580,7 +580,29 @@
     });
   }
 
+  // ---- the status line: asked again every 2 seconds while the model loads ------------------
+
+  function setUpStatus() {
+    var line = document.getElementById("status");
+    if (!line || !window.fetch) return;
+    function ask() {
+      window.fetch("/record/status", {credentials: "same-origin"})
+        .then(function (response) {
+          if (!response.ok) throw new Error("status " + response.status);
+          return response.json();
+        })
+        .then(function (now) {
+          line.textContent = now.text;
+          line.setAttribute("data-state", now.state);
+          if (now.state === "loading") window.setTimeout(ask, 2000);
+        })
+        .catch(function () { window.setTimeout(ask, 10000); });      // the site is restarting: look again later
+    }
+    if (line.getAttribute("data-state") === "loading") window.setTimeout(ask, 2000);
+  }
+
   ready(function () {
+    setUpStatus();
     setUpTimes();
     setUpPane();
     setUpMenus();

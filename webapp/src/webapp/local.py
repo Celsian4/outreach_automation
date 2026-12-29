@@ -56,7 +56,7 @@ def main(argv=None, *, serve=None, open_browser=None) -> int:
         print(f"Port {args.port} is in use. Is the site already running? Try --port.", file=sys.stderr)
         return 1
 
-    app = create_app(data, secret=secrets.token_urlsafe(32), record_home=index, local=True)
+    app = create_app(data, secret=secrets.token_urlsafe(32), record_home=index, local=True, warm=True)
     url = f"http://{HOST}:{args.port}/record"
     print(f"Record search is running at {url} (Ctrl-C stops it).", flush=True)
     if not args.no_browser:
