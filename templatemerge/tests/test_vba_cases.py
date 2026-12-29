@@ -39,3 +39,14 @@ def test_cases_file_is_current(tmp_path):
     committed = ROOT / "vba" / "tests" / "cases.txt"
     assert fresh.read_bytes() == committed.read_bytes(), (
         "vba/tests/cases.txt is out of date: run python scripts/export_vba_cases.py")
+
+
+def test_self_test_knows_its_own_cases():
+    """The macro refuses another version's cases.txt by this mark (TM_Tests.MarkOf does the same sum)."""
+    data = (ROOT / "vba" / "tests" / "cases.txt").read_bytes()[2:]
+    total = 0
+    for low, high in zip(data[::2], data[1::2]):
+        total = (total * 31 + low + 256 * high) % 16777213
+    mark = f"{len(data) // 2}-{total}"
+    code = (ROOT / "vba" / "tests" / "TM_Tests.bas").read_text(encoding="ascii")
+    assert f'CASES_MARK As String = "{mark}"' in code, f'set CASES_MARK in TM_Tests.bas to "{mark}"'

@@ -3,6 +3,9 @@ Attribute VB_Name = "TM_Tests"
 ' Python engine) against the VBA modules, plus a few tests of VBA-only parts.
 Option Explicit
 
+' Which cases.txt belongs to this version; tests/test_vba_cases.py says when to change it.
+Private Const CASES_MARK As String = "329113-8532355"
+
 Private mNotWired As Boolean
 Private mCasesFolder As String
 
@@ -24,6 +27,38 @@ Public Function ReadUtf16File(ByVal path As String) As String
         If (AscW(Left$(s, 1)) And &HFFFF&) = &HFEFF& Then s = Mid$(s, 2)
     End If
     ReadUtf16File = s
+End Function
+
+' The length and a running sum of a cases file, "" when it can't be read.
+Public Function MarkOf(ByVal path As String) As String
+    Dim b() As Byte, f As Integer, i As Long, total As Long, last As Long
+    On Error GoTo Unreadable
+    If Not TM_Util.FileExists(path) Then Exit Function
+    f = FreeFile
+    Open path For Binary Access Read As #f
+    last = LOF(f) - 1
+    If last < 3 Then
+        Close #f
+        Exit Function
+    End If
+    ReDim b(0 To last)
+    Get #f, , b
+    Close #f
+    For i = 2 To last - 1 Step 2         ' after the byte-order mark
+        total = (total * 31 + b(i) + 256& * b(i + 1)) Mod 16777213
+    Next i
+    MarkOf = ((last - 1) \ 2) & "-" & total
+    Exit Function
+Unreadable:
+    On Error Resume Next
+    Close #f
+    MarkOf = ""
+End Function
+
+' True for the cases.txt that came with this version. One from an older version, still in the folder
+' the last self-test used, would show failures that aren't there (Carter's work PC, 2026-12-29).
+Public Function CasesMatch(ByVal path As String) As Boolean
+    CasesMatch = (MarkOf(path) = CASES_MARK)
 End Function
 
 ' Splits the items of a record into a map key -> kind & text (kind "s", "l" or "r").
@@ -570,6 +605,10 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     UnitStarterRefusesToOverwrite passed, failed, failures
     UnitPickerShowsExcel passed, failed, failures
     TM_ViewTests.RunViewTests passed, failed, failures
+    Check "CasesMatchOwn", CasesMatch(TM_Util.PathJoin(mCasesFolder, "cases.txt")), "mark " & _
+          MarkOf(TM_Util.PathJoin(mCasesFolder, "cases.txt")), passed, failed, failures
+    Check "CasesMatchNoOther", Not CasesMatch(TM_Util.PathJoin(mCasesFolder, "workbook-fixture.xlsx")) And _
+          Not CasesMatch(TM_Util.PathJoin(mCasesFolder, "no such file.txt")), "took another file for its own", passed, failed, failures
     Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-29.3)", _
           TM_Main.WindowTitle(), passed, failed, failures
 End Sub

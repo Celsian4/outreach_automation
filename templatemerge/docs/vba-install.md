@@ -80,12 +80,12 @@ signature when the code changes.
 1. Click **TemplateMerge**. The window opens; its title bar shows the version, for example
    `TemplateMerge (version 2026-12-29.3)`. (A title of just `TemplateMerge` means code from before
    2026-12-23; the viewer came with 2026-12-28 and the navy-and-white look with 2026-12-29.)
-2. Click **Self-test**. The first time it asks for `cases.txt`: pick the one in `vba\tests`.
+2. Click **Self-test**. When it asks for `cases.txt`, pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.
    An empty Excel window comes to the front with the file picker on top; it closes by itself
    afterwards.
 3. Expected in the report box, at the top:
-   `Passed 893 of 893; failed 0; not wired 0` (the number may differ by version; what matters
+   `Passed 894 of 894; failed 0; not wired 0` (the number may differ by version; what matters
    is `failed 0`) and further down `Office checks: passed 2; failed 0`.
    The full text is also in `vba\tests\results.txt`. If anything failed, send that file back.
 
@@ -99,9 +99,10 @@ signature when the code changes.
    (step 2.2, without inserting a new form). If there is no `TMViewForm` yet (code from before
    2026-12-28), make it now as step 2.2 says.
 3. Import the new files (step 2.3), compile, save, and sign again (step 3.2).
-4. Click **TemplateMerge** and check the version in the title bar, then run **Self-test**. The
-   first time after an update, rename or delete the old unzipped folder first, so the self-test
-   asks for the new `cases.txt`.
+4. Click **TemplateMerge** and check the version in the title bar, then run **Self-test**. If
+   it asks for `cases.txt`, pick the one in the new folder: it no longer accepts another version's.
+   (Versions up to 2026-12-29 used the old folder's file without asking, and showed failures that
+   weren't there. Rename the old unzipped folder first there.)
 
 ## Using it
 
