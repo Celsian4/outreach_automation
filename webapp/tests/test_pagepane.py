@@ -147,12 +147,15 @@ def test_no_renderer_means_text(pane, downloads, monkeypatch):
     assert pane("globe-passage")["kind"] == "image"     # a picture from the Internet Archive needs no renderer
 
 
-def test_govinfo_down_means_text_and_a_note_and_search_still_works(pane_failing, downloads):
+def test_govinfo_down_means_text_and_a_note_and_search_still_works(pane_failing, downloads, monkeypatch):
+    # where page pictures can be drawn (elsewhere nothing is downloaded: test_no_renderer_means_text);
+    # the download fails before anything is drawn, so this runs without the drawing library too
+    monkeypatch.setattr(pagepane, "can_render", lambda: True)
     j = pane_failing("rec-passage", q="wool")
     assert j["kind"] == "text" and j["note"] == NO_IMAGE and j["image"] is None and "<mark>wool</mark>" in j["text"]
     g = pane_failing("globe-passage")
     assert g["kind"] == "text" and g["note"] == NO_IMAGE
-    assert len(downloads) == (2 if can_render() else 1)
+    assert len(downloads) == 2
     assert pane_failing.client.get("/record/page.png", params={"p": "rec-passage", "page": "1"}).status_code == 404
     r = pane_failing.client.get("/record/results", params={"q": "wool duty"})
     assert r.status_code == 200 and 'class="result"' in r.text
