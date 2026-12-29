@@ -1,7 +1,7 @@
 """Import and embed the OCR'd Globe pages on Colab, straight from Google Drive. Run by
 colab_globe_index.sh (see there for the commands and the settings); safe to run again at any time.
 
-    python globe_index_colab.py [--stop-after import]
+    python globe_index_colab.py [--check | --stop-after import]
 
 1. The pages (OUT, on Drive) are imported into a new index on this machine's own disk (HOME),
    after checking against the PDFs that none is missing. No GPU needed. The import is saved to
@@ -12,6 +12,7 @@ colab_globe_index.sh (see there for the commands and the settings); safe to run 
    unpack_from_colab.sh brings to the Mac.
 
 A new runtime carries on from the newest copy in SAVE. The PDFs and OCR output are only read.
+--check only makes sure that every PDF opens and has a name the import can read (before the OCR).
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ DRIVE = "/content/drive/MyDrive"
 # the model version Carter's main index was embedded with: another would give other vectors
 MODEL_REVISION = "f9972ac22e696a105c482202646979e33e4b5a1e"
 GB = 1024 ** 3
+PDF_LIST = "pdfs.txt"  # in SAVE: the PDFs the saved import was made from
 
 
 @dataclass
@@ -85,12 +87,55 @@ def run_chunk(s: Settings) -> int:
         env={**os.environ, "PYTHONPATH": str(HERE.parent / "src")}).returncode
 
 
-def import_main(argv: list[str]) -> int:
+def _import_ocr():
     spec = importlib.util.spec_from_file_location("import_ocr", HERE / "import_ocr.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["import_ocr"] = mod
     spec.loader.exec_module(mod)
-    return mod.main(argv)
+    return mod
+
+
+def import_main(argv: list[str]) -> int:
+    return _import_ocr().main(argv)
+
+
+def check_pdfs(s: Settings) -> None:
+    """Stop, naming them, if any PDF doesn't open or has a name the import couldn't read."""
+    import pypdfium2 as pdfium
+
+    parse, bad, total = _import_ocr().parse_name, [], 0
+    paths = sorted((s.trial / "pdfs").glob("*.pdf"))
+    if not paths:
+        raise SystemExit(f"No PDFs in {s.trial / 'pdfs'}: put them there first (is Google Drive connected?).")
+    for path in paths:
+        if parse(path.stem) is None:
+            bad.append(f"  {path.name}: rename it like congress-37-session-2-part-2.pdf or "
+                       "congress-37-session-2-appendix.pdf")
+            continue
+        try:
+            doc = pdfium.PdfDocument(str(path))
+            pages = len(doc)
+            doc.close()
+        except pdfium.PdfiumError as exc:
+            bad.append(f"  {path.name}: not a readable PDF, download it again ({exc})")
+            continue
+        total += pages
+        say(f"  {path.name}: {pages:,} pages")
+    if bad:
+        raise SystemExit("Fix these files first; nothing was started:\n" + "\n".join(bad))
+    say(f"{len(paths)} PDFs, {total:,} pages.")
+
+
+def check_same_pdfs(s: Settings) -> None:
+    """PDFs added after the saved import would be left out in silence."""
+    if not (s.save / PDF_LIST).is_file() or not (s.trial / "pdfs").is_dir():
+        return
+    new = sorted({p.name for p in (s.trial / "pdfs").glob("*.pdf")}
+                 - set((s.save / PDF_LIST).read_text().splitlines()))
+    if new:
+        raise SystemExit(f"{s.save} already holds an index made without: {', '.join(new)}. Put new PDFs in a "
+                         "folder of their own (TRIAL=...), or give SAVE=... another folder to index all of these "
+                         "again; pages already read are not read again.")
 
 
 def saved(folder: Path, name: str) -> bool:
@@ -133,6 +178,7 @@ def get_index(s: Settings) -> None:
     cfg = _read_config(s.home)
     (s.save / colab.MAC_SETTINGS).write_text(
         "".join(f"{name}={cfg.get(name)}\n" for name in colab.GPU_SETTINGS))
+    (s.save / PDF_LIST).write_text("".join(f"{p.name}\n" for p in sorted((s.trial / "pdfs").glob("*.pdf"))))
     colab.write_sums(s.save / colab.MANIFEST, {colab.HOME_TAR: digest})
     say(f"Saved ({(s.save / colab.HOME_TAR).stat().st_size / GB:.1f} GB).")
 
@@ -220,11 +266,16 @@ def main(argv: list[str] | None = None, *, settings: Settings | None = None, gpu
          install=install_embedding, chunk=run_chunk) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--stop-after", choices=("import",), help="don't embed, even with a GPU")
+    p.add_argument("--check", action="store_true", help="only check the PDFs' names and that they open")
     args = p.parse_args(argv)
     s = settings or Settings.from_env()
+    if args.check:
+        check_pdfs(s)
+        return 0
     if not s.save.parent.is_dir():
         raise SystemExit(f"No folder {s.save.parent}: connect Google Drive first.")
     s.save.mkdir(exist_ok=True)
+    check_same_pdfs(s)
     if saved(s.save, colab.FINAL_TAR):
         say(f"The index is finished: {s.save / colab.FINAL_TAR}. (To build it again, move that file away.)")
         return 0

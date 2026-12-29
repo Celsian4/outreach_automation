@@ -405,6 +405,11 @@ This leaves the main index alone. To search both together, with nothing running 
 
     .venv/bin/python crecsearch/scripts/add_source_index.py ~/CRECSearch-globe-ocr ~/CRECSearch globe-paddle
 
+PDFs found later go through `crecsearch/notebooks/globe_ocr_index_colab.ipynb`: put them in
+`globe-added/pdfs` on Drive and run its three cells on an L4. It reads the pages, imports and
+embeds them in one go. Then unpack `globe-added/index` to a folder of its own and add it the same
+way; `add_source_index.py` leaves what is already there alone.
+
 Every page is kept. Roman-numbered pages (indexes, appropriations lists) have the chamber `index`
 and pages with no readable number `unnumbered`; `search --no-index-pages` leaves both out.
 `globe` (Internet Archive's scans) holds the same debates, so searching both sources shows many twice:
