@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
@@ -44,6 +44,7 @@ why will with would you your yours yourself yourselves
 """.split())
 
 _now = time.perf_counter
+_tick = time.perf_counter  # the clock the step times read
 
 
 @dataclass(frozen=True)
@@ -81,11 +82,49 @@ class DebateHit:
     passages: list[PassageHit]  # best 1-3, best first
 
 
+@dataclass(frozen=True)
+class Timings:
+    """How long each step of a search took, in milliseconds (0 for a step that did not run)."""
+    embed: float = 0.0    # turning the words into a vector
+    scan: float = 0.0     # meaning match: scoring every passage
+    lookup: float = 0.0   # meaning match: finding the matches' debates
+    keyword: float = 0.0  # exact-word match
+    group: float = 0.0    # grouping passages into debates and ranking them
+    open: float = 0.0     # opening the results shown
+
+    @property
+    def total(self) -> float:
+        return self.embed + self.scan + self.lookup + self.keyword + self.group + self.open
+
+    def plus(self, other: "Timings") -> "Timings":
+        return Timings(*(getattr(self, f.name) + getattr(other, f.name) for f in fields(self)))
+
+
+@dataclass(frozen=True)
+class RankedDebate:
+    debate_id: str
+    score: float
+    matched: int
+    total: int
+    hits: tuple[tuple[float, int], ...]  # (score, passage rowid) to show: best first, at most 3
+
+
+@dataclass(frozen=True)
+class Ranking:
+    """One search's ranked debates, without their text: `open_page` opens any slice of it."""
+    query: str
+    words: tuple[str, ...]
+    debates: tuple[RankedDebate, ...]  # best first, at most `keep`
+    found: int                         # debates ranked before the cut
+    timings: Timings = Timings()
+
+
 @dataclass
 class SearchResult:
     debates: list[DebateHit] = field(default_factory=list)
     elapsed_ms: int = 0
     coverage: dict = field(default_factory=dict)
+    timings: Timings = Timings()
 
 
 def query_words(query: str) -> list[str]:
@@ -98,38 +137,60 @@ def query_words(query: str) -> list[str]:
 
 def search(index: Index, embedder, query: str, *, filters: Filters, settings: SearchSettings) -> SearchResult:
     start = _now()
-    query = query[:MAX_QUERY_CHARS]
-    debates: list[DebateHit] = []
-    if query.strip():
-        debates = _rank(index, embedder, query, filters, settings)
+    count = max(settings.results, 0)
+    ranking = rank(index, embedder, query, filters=filters, settings=settings, keep=count)
+    debates, open_ms = open_page(index, ranking, 0, count)
     coverage = index.coverage()
     return SearchResult(debates=debates, elapsed_ms=int(round((_now() - start) * 1000)),
-                        coverage=coverage)
+                        coverage=coverage, timings=replace(ranking.timings, open=open_ms))
 
 
-def _rank(index: Index, embedder, query: str, filters: Filters, s: SearchSettings) -> list[DebateHit]:
+def _ms(since: float) -> float:
+    return (_tick() - since) * 1000
+
+
+def rank(index: Index, embedder, query: str, *, filters: Filters, settings: SearchSettings,
+         keep: int | None = None, qvec: np.ndarray | None = None) -> Ranking:
+    """Rank every debate with a matching passage; keep the best `keep` (None: all of them).
+
+    `qvec`: the query's vector when the caller already has it (the model is then not asked)."""
+    s = settings
+    query = query[:MAX_QUERY_CHARS]
+    words = query_words(query)
+    empty = Ranking(query=query, words=tuple(words), debates=(), found=0)
+    if not query.strip():
+        return empty
     w = min(max(s.meaning_pct, 0), 100) / 100
     pct = min(max(s.threshold_pct, 0), 100)
     focus = min(max(s.focus_pct, 0), 100) / 100
-    words = query_words(query)
     fused: dict[int, float] = {}
     facts: dict[int, tuple[str, str]] = {}
     matched: dict[str, int] = {}
+    embed_ms = scan_ms = lookup_ms = keyword_ms = 0.0
+    above: list[int] = []
     if w > 0:
-        ranked, above, facts = _meaning(index, embedder.query(query), filters, s.candidates, pct)
-        for rank, rowid in enumerate(ranked, 1):
-            fused[rowid] = w / (RRF_K + rank)
+        if qvec is None:
+            t = _tick()
+            qvec = embedder.query(query)
+            embed_ms = _ms(t)
+        ranked, above, facts, scan_ms, lookup_ms = _meaning(index, qvec, filters, s.candidates, pct)
+        for position, rowid in enumerate(ranked, 1):
+            fused[rowid] = w / (RRF_K + position)
         for rowid in above:
             debate_id = facts[rowid][0]
             matched[debate_id] = matched.get(debate_id, 0) + 1
     keyword: list[int] = []
     if w < 1 and words:
+        t = _tick()
         flt = IndexFilters(filters.year_from, filters.year_to, filters.chambers, filters.sources)
         keyword = [rowid for rowid, _score in index.fts(words, flt, s.candidates)]
-        for rank, rowid in enumerate(keyword, 1):
-            fused[rowid] = fused.get(rowid, 0.0) + (1 - w) / (RRF_K + rank)
+        keyword_ms = _ms(t)
+        for position, rowid in enumerate(keyword, 1):
+            fused[rowid] = fused.get(rowid, 0.0) + (1 - w) / (RRF_K + position)
+    timings = Timings(embed=embed_ms, scan=scan_ms, lookup=lookup_ms, keyword=keyword_ms)
     if not fused:
-        return []
+        return replace(empty, timings=timings)
+    t = _tick()
     facts.update(index.passage_facts([r for r in fused if r not in facts]))
     if not matched:  # meaning side off or found nothing: the keyword list decides what matched
         for rowid in keyword:
@@ -143,6 +204,7 @@ def _rank(index: Index, embedder, query: str, filters: Filters, s: SearchSetting
             by_debate.setdefault(facts[rowid][0], []).append((score / best, rowid))
     totals = index.debate_totals(list(by_debate))
     above_set = set(above) if w > 0 else set()
+    is_match = (lambda r: r in above_set) if above_set else (lambda r: True)
 
     scored = []
     for debate_id, hits in by_debate.items():
@@ -152,37 +214,54 @@ def _rank(index: Index, embedder, query: str, filters: Filters, s: SearchSetting
         score = focus * hits[0][0] + (1 - focus) * m / max(total, 3)
         scored.append((score, hits[0][1], debate_id, m, total, hits))
     scored.sort(key=lambda d: (-d[0], d[1]))
+    kept = scored if keep is None else scored[:max(keep, 0)]
+    debates = tuple(
+        RankedDebate(debate_id=debate_id, score=float(score), matched=m, total=total,
+                     hits=tuple((float(h[0]), int(h[1]))
+                                for h in hits[:1] + [h for h in hits[1:] if is_match(h[1])][:2]))
+        for score, _r, debate_id, m, total, hits in kept)
+    return Ranking(query=query, words=tuple(words), debates=debates, found=len(scored),
+                   timings=replace(timings, group=_ms(t)))
 
-    is_match = (lambda r: r in above_set) if above_set else (lambda r: True)
+
+def open_page(index: Index, ranking: Ranking, start: int, count: int) -> tuple[list[DebateHit], float]:
+    """Open `count` debates of a ranking from position `start` (from 0): their text, citations and
+    highlights. Returns them with the milliseconds it took. Debates deleted since the ranking was
+    made are skipped."""
+    t = _tick()
+    start = max(start, 0)
+    words = list(ranking.words)
     out = []
-    for score, _r, debate_id, m, total, hits in scored[:max(s.results, 0)]:
+    for rd in ranking.debates[start:start + max(count, 0)]:
         try:
-            debate, unit, _ps = index.debate(debate_id)
+            debate, unit, _ps = index.debate(rd.debate_id)
         except KeyError:
             continue  # deleted since the scan
-        shown = hits[:1] + [h for h in hits[1:] if is_match(h[1])][:2]
-        passages = index.passages([h[1] for h in shown])
-        if len(passages) != len(shown):
+        passages = index.passages([rowid for _score, rowid in rd.hits])
+        if len(passages) != len(rd.hits):
             continue  # deleted since the scan
         spans = highlights([p.text for p in passages], words)
-        out.append(DebateHit(debate=debate, unit=unit, score=float(score), matched=m,
-                             total=total, passages=[PassageHit(p, float(h[0]), sp)
-                                                    for p, h, sp in zip(passages, shown, spans)]))
-    return out
+        out.append(DebateHit(debate=debate, unit=unit, score=rd.score, matched=rd.matched,
+                             total=rd.total, passages=[PassageHit(p, score, sp) for p, (score, _rowid), sp
+                                                       in zip(passages, rd.hits, spans)]))
+    return out, _ms(t)
 
 
 def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
-             ) -> tuple[list[int], list[int], dict[int, tuple[str, str]]]:
+             ) -> tuple[list[int], list[int], dict[int, tuple[str, str]], float, float]:
     """Exact int8 dot-product scan of the filtered shards; only positive scores count.
 
-    Returns (ranking, above, facts): `above` is every row whose score is at least `pct`% of the
-    best score (best first, at most MAX_KEPT_ROWS); `ranking` is the top-k rows extended by
-    `above` (best first, ties by rowid); `facts` maps the rows of `above` to (debate_id, chamber).
+    Returns (ranking, above, facts, scan_ms, lookup_ms): `above` is every row whose score is at
+    least `pct`% of the best score (best first, at most MAX_KEPT_ROWS); `ranking` is the top-k
+    rows extended by `above` (best first, ties by rowid); `facts` maps the rows of `above` to
+    (debate_id, chamber); the two times are the scoring of every passage and the looking-up of
+    the matches' debates.
     """
+    started = _tick()
     q = quantize(qvec).astype(np.float32).ravel()
     empty = np.zeros(0, dtype=np.int64)
     if not q.any():
-        return [], [], {}
+        return [], [], {}, _ms(started), 0.0
     sources = None if filters.sources is None else sorted(filters.sources)
     best = 0
     top_s, top_i = empty, empty
@@ -216,19 +295,23 @@ def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
             still = kept_s * 100 >= pct * best  # re-filter earlier shards' rows against the new best
             kept_s, kept_i = kept_s[still], kept_i[still]
     if not best:
-        return [], [], {}
+        return [], [], {}, _ms(started), 0.0
     final = kept_s * 100 >= pct * best
     kept_s, kept_i = kept_s[final], kept_i[final]
+    scan_ms = _ms(started)
+    looking = _tick()
     facts = index.passage_facts(kept_i.tolist())
     alive = np.array([int(i) in facts and (filters.chambers is None or facts[int(i)][1] in filters.chambers)
                       for i in kept_i], dtype=bool)
     kept_s, kept_i = kept_s[alive], kept_i[alive]
+    lookup_ms = _ms(looking)
+    sorting = _tick()
     order = np.lexsort((kept_i, -kept_s))
     above = [int(i) for i in kept_i[order]]
     merged = dict(zip(top_i.tolist(), top_s.tolist()))
     merged.update(zip(kept_i.tolist(), kept_s.tolist()))
     ranking = sorted(merged, key=lambda r: (-merged[r], r))
-    return ranking, above, {r: facts[r] for r in above}
+    return ranking, above, {r: facts[r] for r in above}, scan_ms + _ms(sorting), lookup_ms
 
 
 def _top(scores: np.ndarray, ids: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
