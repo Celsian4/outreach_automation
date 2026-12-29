@@ -25,6 +25,8 @@ Public Factory As Object
 Private mConn As Object
 Private mPath As String
 Private mChanging As Boolean
+Private mVersion As Long                         ' of the open book: CB_Schema.BOOK_VERSION, or older while it is upgraded
+Private mUpgradeCopy As String
 
 Private Function NewObject(ByVal progId As String) As Object
     If Factory Is Nothing Then
@@ -49,7 +51,29 @@ Private Function ConnectText(ByVal version As Long, ByVal dbPath As String) As S
     ConnectText = "Provider=Microsoft.ACE.OLEDB." & version & ".0;Data Source=" & dbPath & ";OLE DB Services=-2;"
 End Function
 
+' Opens a book. An older one is copied and then brought up to date first.
 Public Sub Connect(ByVal dbPath As String)
+    Dim failure As String
+    mUpgradeCopy = ""
+    OpenBook dbPath
+    If mVersion = CB_Schema.BOOK_VERSION Then Exit Sub
+    On Error GoTo Failed
+    Upgrade
+    Exit Sub
+Failed:
+    failure = Err.Description
+    On Error GoTo 0
+    Disconnect
+    If Len(mUpgradeCopy) > 0 Then failure = "Couldn't bring " & TM_Util.PathName(dbPath) & " up to date: " & failure & " A copy from before is " & mUpgradeCopy & "."
+    Fail failure
+End Sub
+
+' Where the copy went when Connect brought an older book up to date, or "".
+Public Function UpgradeCopy() As String
+    UpgradeCopy = mUpgradeCopy
+End Function
+
+Private Sub OpenBook(ByVal dbPath As String)
     Dim why As String
     If Not TM_Util.FileExists(dbPath) Then Fail "Can't find the contact book " & dbPath & "."
     Disconnect
@@ -57,19 +81,75 @@ Public Sub Connect(ByVal dbPath As String)
         If Not TryConnect(12, dbPath, why) Then Fail "Can't open the contact book " & dbPath & ": " & why
     End If
     mPath = dbPath
-    If Not HasBookTables() Then
-        Disconnect
-        Fail TM_Util.PathName(dbPath) & " is a database, but not a contact book."
-    End If
+    mVersion = ReadVersion()
+    If mVersion > 0 And mVersion <= CB_Schema.BOOK_VERSION Then Exit Sub
+    Disconnect
+    If mVersion = 0 Then Fail TM_Util.PathName(dbPath) & " is a database, but not a contact book."
+    Fail TM_Util.PathName(dbPath) & " was made by a newer version of these macros. Install that version to open it."
 End Sub
 
-Private Function HasBookTables() As Boolean
+' 0 when the file isn't a contact book. The first version kept no version row.
+Private Function ReadVersion() As Long
+    Dim counters As Collection, i As Long, version As Long
     On Error GoTo Missing
-    HasBookTables = Fetch("SELECT * FROM [Counters]", New Collection, "").Count > 0
+    Set counters = Fetch("SELECT * FROM [Counters]", New Collection, "")
+    If counters.Count = 0 Then Exit Function
+    version = 1
+    For i = 1 To counters.Count
+        If counters.Item(i).GetText("TableName") = CB_Schema.VERSION_ROW Then version = CLng(counters.Item(i).Item("LastID"))
+    Next i
+    ReadVersion = version
     Exit Function
 Missing:
-    HasBookTables = False
+    ReadVersion = 0
 End Function
+
+' Tables and columns first, each only if it isn't there yet; then, together, what goes in them and
+' the version. If it is cut off, the version is still the old one, and opening the book again
+' does the rest.
+Private Sub Upgrade()
+    Dim steps As Collection, i As Long, fromVersion As Long
+    fromVersion = mVersion
+    mUpgradeCopy = BackUp()
+    Set steps = CB_Schema.UpgradeSteps(fromVersion)
+    For i = 1 To steps.Count
+        If Not Answers(steps.Item(i).GetText("Probe")) Then mConn.Execute steps.Item(i).GetText("Statement")
+    Next i
+    mVersion = CB_Schema.BOOK_VERSION
+    BeginChange
+    AddCounters fromVersion, mVersion
+    CB_Schema.SeedNew Me, fromVersion
+    WriteVersion fromVersion > 1
+    CommitChange
+End Sub
+
+Private Function Answers(ByVal probe As String) As Boolean
+    Dim rs As Object
+    On Error GoTo No
+    Set rs = mConn.Execute(probe)
+    CloseObject rs
+    Answers = True
+No:
+End Function
+
+' A counter for each table that came after fromVersion.
+Private Sub AddCounters(ByVal fromVersion As Long, ByVal version As Long)
+    Dim names As Variant, i As Long
+    names = CB_Schema.Tables()
+    For i = 0 To UBound(names)
+        If CB_Schema.TableVersion(names(i)) > fromVersion And CB_Schema.TableVersion(names(i)) <= version Then
+            Run "INSERT INTO [Counters] ([TableName], [LastID]) VALUES (?, ?)", Args2(names(i), CB_Schema.FirstId(names(i)) - 1)
+        End If
+    Next i
+End Sub
+
+Private Sub WriteVersion(ByVal hasRow As Boolean)
+    If hasRow Then
+        Run "UPDATE [Counters] SET [LastID] = ? WHERE [TableName] = ?", Args2(mVersion, CB_Schema.VERSION_ROW)
+    ElseIf mVersion > 1 Then
+        Run "INSERT INTO [Counters] ([TableName], [LastID]) VALUES (?, ?)", Args2(CB_Schema.VERSION_ROW, mVersion)
+    End If
+End Sub
 
 Private Function TryConnect(ByVal version As Long, ByVal dbPath As String, ByRef why As String) As Boolean
     Dim cn As Object
@@ -89,7 +169,12 @@ End Function
 
 ' A new, empty book with its starting tags, maps and settings. Refuses a file that exists.
 Public Sub CreateNew(ByVal dbPath As String)
-    Dim why As String, statements As Collection, i As Long, names As Variant, failure As String
+    MakeBook dbPath, CB_Schema.BOOK_VERSION
+End Sub
+
+' A book of an older version is only for the self-test, to see it upgraded.
+Public Sub MakeBook(ByVal dbPath As String, ByVal version As Long)
+    Dim why As String, statements As Collection, i As Long, failure As String
     If TM_Util.FileExists(dbPath) Then Fail TM_Util.PathName(dbPath) & " already exists. Open it instead, or choose another name."
     Disconnect
     If Not TryCreate(16, dbPath, why) Then
@@ -102,16 +187,16 @@ Public Sub CreateNew(ByVal dbPath As String)
         If Not TryConnect(12, dbPath, why) Then Fail why
     End If
     mPath = dbPath
-    Set statements = CB_Schema.CreateStatements()
+    mVersion = version
+    mUpgradeCopy = ""
+    Set statements = CB_Schema.CreateStatements(version)
     For i = 1 To statements.Count
         mConn.Execute statements.Item(i)
     Next i
-    names = CB_Schema.Tables()
     BeginChange
-    For i = 0 To UBound(names)
-        Run "INSERT INTO [Counters] ([TableName], [LastID]) VALUES (?, ?)", Args2(names(i), CB_Schema.FirstId(names(i)) - 1)
-    Next i
-    CB_Schema.SeedDefaults Me
+    AddCounters 0, version
+    WriteVersion False
+    CB_Schema.SeedDefaults Me, version
     CommitChange
     Exit Sub
 Failed:
@@ -187,13 +272,13 @@ Public Function BackUp() As String
     On Error GoTo Failed
     CopyBook mPath, target
     On Error GoTo 0
-    Connect mPath
+    OpenBook mPath
     BackUp = target
     Exit Function
 Failed:
     failure = Err.Description
     On Error GoTo 0
-    Connect mPath
+    OpenBook mPath
     Fail "Couldn't back up the contact book, so nothing was changed: " & failure
 End Function
 
@@ -333,7 +418,7 @@ End Function
 
 Public Function Insert(ByVal table As String, ByVal given As TMMap) As Long
     Dim row As TMMap, id As Long, last As Long, args As Collection, keys As Collection, i As Long, names As String, marks As String, mine As Boolean, failure As String
-    Set row = CB_Schema.CleanRow(table, given, True)
+    Set row = CB_Schema.OnlyColumnsOf(table, CB_Schema.CleanRow(table, given, True), mVersion)
     mine = Not mChanging                         ' the ID and the row are saved together
     If mine Then BeginChange
     On Error GoTo Failed

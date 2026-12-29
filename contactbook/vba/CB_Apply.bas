@@ -5,7 +5,6 @@ Option Explicit
 
 Private Const REVIEW_HEADINGS As String = "Sheet row|Read as|Action|Name|Matched|Reason|Category|Kind|Contact|Role|Email|Phone|Website|Outcome|Filing|Past cases|Notes|Other emails|Differences|Take changes"
 Private Const REVIEW_KEYS As String = "SheetRow|Kind|Action|Name|Matched|Reason|Category|AmicusKind|Contact|Role|Email|Phone|Website|Outcome|Filing|PastCases|Notes|ExtraEmails|Differences|TakeChanges"
-Private Const OUTCOMES As String = "|Listed|Contacted|No response|Interested|Declined|Signed|"
 
 Private mAddedAmici As Long
 Private mAddedPeople As Long
@@ -131,8 +130,8 @@ Public Function Unfinished(ByVal store As Object, ByVal reviewed As TMMap) As St
             If n <= 15 Then undecided = undecided & row.GetText("SheetRow")
         End Select
         If Len(row.GetText("Outcome")) > 0 Then row.Add "Outcome", CB_Lists.ProperOutcome(row.GetText("Outcome"))
-        If Len(row.GetText("Outcome")) > 0 And InStr(LCase$(OUTCOMES), "|" & LCase$(row.GetText("Outcome")) & "|") = 0 Then
-            Unfinished = "Row " & row.GetText("SheetRow") & ": the outcome """ & row.GetText("Outcome") & """ must be Listed, Contacted, No response, Interested, Declined or Signed."
+        If Len(row.GetText("Outcome")) > 0 And CB_Merge.OutcomeRank(row.GetText("Outcome")) = 0 Then
+            Unfinished = "Row " & row.GetText("SheetRow") & ": the outcome """ & row.GetText("Outcome") & """ must be " & CB_Merge.OutcomeNames() & "."
             Exit Function
         End If
     Next i

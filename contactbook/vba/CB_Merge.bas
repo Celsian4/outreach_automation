@@ -2,6 +2,9 @@ Attribute VB_Name = "CB_Merge"
 ' Finds amici that look like the same one, and merges them.
 Option Explicit
 
+' How far an amicus got on a case, least first.
+Public Const OUTCOMES As String = "Listed|Drafted|Contacted|No response|Interested|Declined|Signed"
+
 ' The amicus an ID answers to after any merges.
 Public Function Survivor(ByVal store As Object, ByVal id As Long) As Long
     Dim r As TMMap, hops As Long
@@ -348,22 +351,19 @@ Private Sub EnsurePrimary(ByVal store As Object, ByVal amicusId As Long, ByVal p
     store.Update "People", personId, CB_Schema.RowOf("IsPrimary", "yes")
 End Sub
 
-' How far an outcome got; the further one wins when two listings become one.
+' The further one wins when two listings become one; 0 for a word that isn't an outcome.
 Public Function OutcomeRank(ByVal outcome As String) As Long
-    Select Case outcome
-    Case "Signed"
-        OutcomeRank = 6
-    Case "Declined"
-        OutcomeRank = 5
-    Case "Interested"
-        OutcomeRank = 4
-    Case "No response"
-        OutcomeRank = 3
-    Case "Contacted"
-        OutcomeRank = 2
-    Case "Listed"
-        OutcomeRank = 1
-    End Select
+    Dim names As Variant, i As Long
+    names = Split(OUTCOMES, "|")
+    For i = 0 To UBound(names)
+        If names(i) = outcome Then OutcomeRank = i + 1
+    Next i
+End Function
+
+' "Listed, Drafted, ... or Signed", for messages.
+Public Function OutcomeNames() As String
+    OutcomeNames = Replace(OUTCOMES, "|", ", ")
+    OutcomeNames = Left$(OutcomeNames, InStrRev(OutcomeNames, ",") - 1) & " or" & Mid$(OutcomeNames, InStrRev(OutcomeNames, ",") + 1)
 End Function
 
 Private Sub MoveListings(ByVal store As Object, ByVal a As Long, ByVal b As Long)

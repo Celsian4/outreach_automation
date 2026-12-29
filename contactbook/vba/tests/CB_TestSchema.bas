@@ -69,11 +69,11 @@ Public Sub Run()
     CB_T.Eq CB_Schema.NumberSetting(s, "match_threshold"), 90
 
     CB_T.Start "CreateStatements"
-    Set st = CB_Schema.CreateStatements()
-    CB_T.Eq st.Count, 15
+    Set st = CB_Schema.CreateStatements(2)
+    CB_T.Eq st.Count, 17
     CB_T.Has st.Item(2), "[AmicusID] INTEGER NOT NULL CONSTRAINT FK_People_AmicusID REFERENCES [Amici] ([AmicusID])"
     For i = 1 To st.Count
-        CB_T.Truth InStr(st.Item(i), ">") = 0, "no spec marks left"
+        CB_T.Truth InStr(st.Item(i), ">") = 0 And InStr(st.Item(i), "+") = 0, "no spec marks left"
     Next i
 
     CB_T.Start "Dates"

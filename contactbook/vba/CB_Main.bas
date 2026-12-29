@@ -15,6 +15,7 @@ Public FakeStore As Object       ' and the book here, a CBFakeStore
 Private mStore As Object         ' the open book, a CBAdoStore
 Private mExcel As Object         ' the hidden Excel of the button being run
 Private mBusy As Boolean
+Private mToldCopy As String      ' the upgrade copy the person has been told about
 
 Private Sub Fail(ByVal text As String)
     Err.Raise CB_Schema.CB_ERROR, "CB_Main", text
@@ -37,7 +38,7 @@ Public Function Press(ByVal button As String) As String
     On Error GoTo Failed
     mBusy = True
     Problem = False
-    Press = RunButton(button)
+    Press = RunButton(button) & UpgradeNote()
     CB_Excel.CloseHidden mExcel
     mBusy = False
     Exit Function
@@ -47,6 +48,14 @@ Failed:
     mBusy = False
     On Error Resume Next
     CB_Excel.CloseHidden mExcel
+End Function
+
+' Once, after a book from an older version was opened.
+Private Function UpgradeNote() As String
+    If mStore Is Nothing Then Exit Function
+    If mStore.UpgradeCopy() = "" Or mStore.UpgradeCopy() = mToldCopy Then Exit Function
+    mToldCopy = mStore.UpgradeCopy()
+    UpgradeNote = vbLf & vbLf & "This book was brought up to date for this version. A copy from before is " & mToldCopy & "."
 End Function
 
 Private Function RunButton(ByVal button As String) As String

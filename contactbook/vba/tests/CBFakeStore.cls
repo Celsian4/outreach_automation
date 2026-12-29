@@ -17,6 +17,7 @@ Private mSavedLast As TMMap
 Private mFailAfter As Long
 Private mPath As String
 Public BackUps As Long
+Public CopyMade As String         ' as if opening had brought an older book up to date
 
 Private Sub Class_Initialize()
     Dim names As Variant, i As Long, empt As TMMap
@@ -46,6 +47,10 @@ End Sub
 Public Sub Disconnect()
     mPath = ""
 End Sub
+
+Public Function UpgradeCopy() As String
+    UpgradeCopy = CopyMade
+End Function
 
 ' The nth insert from now raises an error, like a lost connection.
 Public Sub FailOnInsert(ByVal n As Long)

@@ -122,6 +122,10 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Truth Not CB_Main.Problem, "not a problem"
     CB_T.Eq CB_Main.State("Book"), book
     CB_Schema.SeedDefaults mStore
+    CB_T.Start "SaysItUpgraded"
+    mStore.CopyMade = "C:\Books\Main 2026-12-29.accdb"
+    CB_T.Has Press("Find duplicates", ""), "brought up to date for this version. A copy from before is C:\Books\Main 2026-12-29.accdb."
+    CB_T.EqNote Press("Find duplicates", ""), "No likely duplicates.", "said once"
 
     CB_T.Start "ChooseCase"
     Same "no name", "Choose case", ""

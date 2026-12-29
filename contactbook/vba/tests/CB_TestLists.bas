@@ -157,12 +157,6 @@ Public Sub Run()
     CB_T.Eq CB_Apply.FindListing(s, 1001, 10001, "Listed by us").GetText("PersonIDs"), "10001;10003"
     CB_T.EqNote CB_Apply.FindListing(s, 1001, 10003, "Listed by us").GetText("Outcome"), "Listed", "nobody was written to"
     CB_T.EqNote CB_Apply.FindListing(s, 1001, 10006, "Listed by us").GetText("Outcome"), "Signed", "kept"
-    CB_T.Start "RecordOff"
-    Set s = ListBook()
-    s.Update "Settings", s.RowsWith("Settings", "SettingName", "export_records_contacted").Item(1).Item("SettingID"), CB_Schema.RowOf("SettingValue", "no")
-    CB_T.Eq CB_Lists.RecordPicks(s, chosen, 1001, "x"), 0
-    CB_T.Eq s.Rows("Listings").Count, 0
-
     CB_T.Start "CaseSheetRoundTrip"
     Set s = ListBook()
     p = Person(s, 10001, "Bo", "bo@example.org", "Current", "no")

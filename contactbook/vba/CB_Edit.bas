@@ -430,7 +430,7 @@ Private Sub Tidy(ByVal store As Object, ByVal table As String, ByVal row As TMMa
     Case "HeadingMap"
         row.Add "FieldName", OneOf(row.GetText("FieldName"), "Name|Contact|Role|Email|Phone|Website|Status|Filing|Notes|AmicusID|PersonID|Ignore", "FieldName")
     Case "StatusMap"
-        row.Add "Outcome", OneOf(row.GetText("Outcome"), "Listed|Contacted|No response|Interested|Declined|Signed", "Outcome")
+        row.Add "Outcome", OneOf(row.GetText("Outcome"), CB_Merge.OUTCOMES, "Outcome")
     Case "Settings"
         Select Case row.GetText("SettingName")
         Case "match_threshold", "stale_contact_days", "historical_years", "email_check_days"

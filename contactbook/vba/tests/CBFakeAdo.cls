@@ -17,6 +17,7 @@ Public Log As String              ' factory: one line per event
 Public Answers As Collection      ' factory: a Collection of TMMap for each SELECT to come
 Public NoAce16 As Boolean
 Public NoCopy As Boolean
+Public Has As String              ' factory: "[Column] FROM [Table]" for what an older book already has
 
 Public ActiveConnection As Object
 Public CommandType As Long
@@ -99,6 +100,11 @@ Public Function Execute(Optional ByVal sql As String = "") As Object
     Dim rs As CBFakeAdo, text As String
     text = CommandText
     If Kind <> "ADODB.Command" Then text = sql
+    If Right$(text, 12) = " WHERE 1 = 0" Then             ' a probe: an error when the column isn't there
+        If InStr(Owner.Has, Mid$(text, 8, Len(text) - 19)) = 0 Then Err.Raise -2147217904, , "No value given for one or more required parameters."
+        Set Execute = New CBFakeAdo
+        Exit Function
+    End If
     Owner.Note text & mArgs
     Set rs = New CBFakeAdo
     Set rs.Owner = Owner
@@ -107,6 +113,8 @@ Public Function Execute(Optional ByVal sql As String = "") As Object
         If Owner.Answers.Count > 0 Then
             rs.Load Owner.Answers.Item(1)
             Owner.Answers.Remove 1
+        ElseIf Left$(text, 15) = "SELECT [LastID]" Then
+            rs.LoadOne CB_Schema.RowOf("LastID", 100)
         End If
     End If
     Set Execute = rs
@@ -117,6 +125,13 @@ End Function
 Public Sub Load(ByVal rowsGiven As Collection)
     Set mRows = rowsGiven
     mAt = 1
+End Sub
+
+Public Sub LoadOne(ByVal row As TMMap)
+    Dim c As Collection
+    Set c = New Collection
+    c.Add row
+    Load c
 End Sub
 
 Public Function IsEnd() As Boolean

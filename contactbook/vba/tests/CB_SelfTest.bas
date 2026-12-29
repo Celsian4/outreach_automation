@@ -16,7 +16,8 @@ Public Function SelfTest() As String
     MkDir folder
     CB_TestExcel.TestFolder = folder
     report = CB_Main.WindowTitle() & vbLf & Application.Name & " " & Application.Version & vbLf & _
-             "Tests: " & CB_Tests.RunAll() & vbLf & "Access file: " & DatabaseReport(folder & "\Scratch.accdb")
+             "Tests: " & CB_Tests.RunAll() & vbLf & "Access file: " & DatabaseReport(folder & "\Scratch.accdb") & vbLf & _
+             "Upgrade: " & UpgradeReport(folder & "\Older.accdb")
     CB_TestExcel.TestFolder = ""
     path = folder & "\Results.txt"
     If CB_PcCheck.WriteReport(path, report) Then
@@ -51,6 +52,38 @@ Private Function DatabaseReport(ByVal path As String) As String
 Failed:
     DatabaseReport = "STOPPED: " & Err.Description
     CB_Schema.FixedToday = dateBefore
+End Function
+
+' Makes a book as version 1 made them, and opens it: nothing in it may change.
+Private Function UpgradeReport(ByVal path As String) As String
+    Dim s As CBAdoStore, id As Long, caseId As Long, before As TMMap, after As TMMap, i As Long, different As String
+    On Error GoTo Failed
+    Set s = New CBAdoStore
+    s.MakeBook path, 1
+    caseId = s.Insert("Cases", CB_Schema.RowOf("ShortName", "Doe v. Sample"))
+    id = s.Insert("Amici", CB_Schema.RowOf("AmicusName", "Example Rights League"))
+    id = s.Insert("Listings", CB_Schema.RowOf("CaseID", caseId, "AmicusID", id, "Outcome", "Signed", "Notes", String$(3000, "z")))
+    Set before = s.Find("Listings", id)
+    s.Disconnect
+    s.Connect path
+    Set after = s.Find("Listings", id)
+    For i = 1 To before.Count
+        If after.GetText(before.KeyAt(i)) <> before.GetText(before.KeyAt(i)) Then different = different & before.KeyAt(i) & " changed" & vbLf
+    Next i
+    If before.Exists("OnList") Or Not after.Exists("OnList") Then different = different & "the new columns are wrong" & vbLf
+    s.Update "Listings", id, CB_Schema.RowOf("OnList", "no", "Picked", "10001")
+    If s.Find("Listings", id).GetText("OnList") <> "no" Then different = different & "OnList isn't kept" & vbLf
+    If s.Insert("Sheets", CB_Schema.RowOf("CaseID", caseId, "Kind", "email")) <> 1 Then different = different & "the Sheets table is wrong" & vbLf
+    If CB_Schema.Setting(s, "attorney_group") <> "Type" Then different = different & "the new settings are missing" & vbLf
+    If Not TM_Util.FileExists(s.UpgradeCopy()) Then different = different & "no copy was made first" & vbLf
+    s.Disconnect
+    s.Connect path
+    If Len(s.UpgradeCopy()) > 0 Then different = different & "upgraded a second time" & vbLf
+    s.Disconnect
+    If Len(different) = 0 Then UpgradeReport = "same as expected" Else UpgradeReport = "DIFFERENT" & vbLf & different
+    Exit Function
+Failed:
+    UpgradeReport = "STOPPED: " & Err.Description
 End Function
 
 ' The same work on any store: the odd values, a refused row, an undo, an import, a failed

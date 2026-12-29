@@ -207,7 +207,7 @@ Private Sub ReadPast(ByVal store As Object, ByVal value As String, ByVal n As Lo
     Set list = CB_Import.Parts(value)
     For i = 1 To list.Count
         If CB_Merge.OutcomeRank(ProperOutcome(list.Item(i))) = 0 Then
-            Complain n, "there is no outcome """ & list.Item(i) & """. Use Listed, Contacted, No response, Interested, Declined or Signed."
+            Complain n, "there is no outcome """ & list.Item(i) & """. Use " & CB_Merge.OutcomeNames() & "."
         End If
         outcomes.Add ProperOutcome(list.Item(i)), True
     Next i
@@ -571,12 +571,10 @@ Private Sub AddCaseRows(ByVal store As Object, ByVal g As CBGrid, ByVal pick As 
     Next j
 End Sub
 
-' Puts every pick on the case: Contacted for those written to (unless the setting is off), Listed
-' for the rest. An outcome further along stays. Returns how many were newly marked Contacted.
+' Puts every pick on the case: Contacted for those written to, Listed for
+' the rest. An outcome further along stays. Returns how many were newly marked Contacted.
 Public Function RecordPicks(ByVal store As Object, ByVal picks As Collection, ByVal caseId As Long, ByVal sourceFile As String) As Long
-    Dim i As Long, l As TMMap, a As TMMap, people As Collection, ids As String, j As Long, outcome As String, r As TMMap, n As Long, failure As String, record As Boolean
-    record = CB_Schema.IsYes(CB_Schema.Setting(store, "export_records_contacted"))
-    If Not record Then Exit Function
+    Dim i As Long, l As TMMap, a As TMMap, people As Collection, ids As String, j As Long, outcome As String, r As TMMap, n As Long, failure As String
     store.BeginChange
     On Error GoTo Failed
     For i = 1 To picks.Count

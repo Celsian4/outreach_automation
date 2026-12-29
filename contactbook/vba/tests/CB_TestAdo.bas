@@ -12,7 +12,7 @@ Private Function Opened(ByVal f As CBFakeAdo, ByVal path As String) As CBAdoStor
     Dim s As CBAdoStore
     Set s = New CBAdoStore
     Set s.Factory = f
-    Answer f, CB_Schema.RowOf("TableName", "Amici", "LastID", 10000)
+    Answer f, CB_Schema.RowOf("TableName", "(version)", "LastID", 2)
     s.Connect path
     f.Log = ""
     Set Opened = s
@@ -70,12 +70,12 @@ Public Sub Run()
 
     CB_T.Start "BackUp"
     f.Log = ""
-    Answer f, CB_Schema.RowOf("TableName", "Amici", "LastID", 10000)
+    Answer f, CB_Schema.RowOf("TableName", "(version)", "LastID", 2)
     CB_T.Has s.BackUp(), "/made/up/Book 2"
     CB_T.EqNote Left$(f.Log, InStr(f.Log, "open") - 1), "close" & vbLf & "copy " & path & vbLf, "closed first, then copied, then opened"
     CB_T.Start "BackUpFails"
     f.NoCopy = True
-    Answer f, CB_Schema.RowOf("TableName", "Amici", "LastID", 10000)
+    Answer f, CB_Schema.RowOf("TableName", "(version)", "LastID", 2)
     CB_T.Eq BackUpError(s), "Couldn't back up the contact book, so nothing was changed: Permission denied"
     s.BeginChange
     CB_T.Eq BackUpError(s), "Can't back up in the middle of a change."
@@ -84,7 +84,7 @@ Public Sub Run()
     CB_T.Start "Connect"
     Set f = New CBFakeAdo
     f.NoAce16 = True
-    Answer f, CB_Schema.RowOf("TableName", "Amici", "LastID", 10000)
+    Answer f, CB_Schema.RowOf("TableName", "(version)", "LastID", 2)
     CB_T.Eq ConnectError(f, path), ""
     CB_T.Has f.Log, "OLEDB.12.0"
     CB_T.Eq ConnectError(New CBFakeAdo, path), "Book.accdb is a database, but not a contact book."

@@ -8,13 +8,17 @@ Attribute VB_Name = "CB_Schema"
 ' to another database unchanged.
 Option Explicit
 
-Public Const TABLE_NAMES As String = "Amici People Cases Listings Tags AmicusTags Aliases NotSame CategoryMap HeadingMap StatusMap ListRules ChangeLog Settings"
+Public Const TABLE_NAMES As String = "Amici People Cases Listings Tags AmicusTags Aliases NotSame CategoryMap HeadingMap StatusMap ListRules ChangeLog Settings Sheets SheetRows"
+Public Const BOOK_VERSION As Long = 2           ' goes up when a table or column is added; see UpgradeSteps
+Public Const VERSION_ROW As String = "(version)"
 Public Const CB_ERROR As Long = -2147220991      ' vbObjectError + 513
+
+Private Const OLD_EXPORT_SETTING As String = "export_records_contacted"       ' version 1 only
 
 Public FixedToday As String
 
 ' Each column is name:type. n = whole number, t = text up to 255, m = long text. n>X must be an
-' ID in table X. The first column is the table's ID.
+' ID in table X. The first column is the table's ID. +2 = added in version 2 of the book.
 Private Function Spec(ByVal table As String) As String
     Select Case table
     Case "Amici"
@@ -25,10 +29,10 @@ Private Function Spec(ByVal table As String) As String
                "MergedInto:n Notes:m Added:t Updated:t"
     Case "Cases"
         Spec = "CaseID:n Kind:t ShortName:t Caption:m Court:t Docket:t Term:t Stage:t OurSide:t BriefDue:t Decided:t " & _
-               "TopicTags:m OyezLink:m ScotusblogLink:m Notes:m"
+               "TopicTags:m OyezLink:m ScotusblogLink:m Notes:m TemplatePath:m+2 AttachmentPaths:m+2 SheetFolder:m+2"
     Case "Listings"
         Spec = "ListingID:n CaseID:n>Cases AmicusID:n>Amici Role:t PersonIDs:m CounselPersonID:n SideSupported:t Stage:t FiledOn:t " & _
-               "BriefLink:m Category:t Outcome:t FilingText:m SourceFile:t SourceRow:n Notes:m Updated:t"
+               "BriefLink:m Category:t Outcome:t FilingText:m SourceFile:t SourceRow:n Notes:m Updated:t OnList:t+2 Picked:m+2 ExtraContacts:t+2"
     Case "Tags"
         Spec = "TagID:n TagName:t TagGroup:t Description:m"
     Case "AmicusTags"
@@ -49,6 +53,10 @@ Private Function Spec(ByVal table As String) As String
         Spec = "ChangeID:n ChangedAt:t ActionName:t RecordIDs:m BeforeText:m AfterText:m"
     Case "Settings"
         Spec = "SettingID:n SettingName:t SettingValue:m Meaning:m"
+    Case "Sheets"
+        Spec = "SheetID:n CaseID:n>Cases Kind:t FilePath:m WrittenOn:t"
+    Case "SheetRows"
+        Spec = "RowID:n SheetID:n>Sheets RowOrder:n AmicusID:n>Amici PersonIDs:m Category:t Cells:m"
     Case Else
         Err.Raise CB_ERROR, "CB_Schema", "There is no table named " & table & "."
     End Select
@@ -74,6 +82,17 @@ End Function
 ' The table a number column points to, or "".
 Public Function ColumnRef(ByVal col As String) As String
     If InStr(col, ">") > 0 Then ColumnRef = Mid$(col, InStr(col, ">") + 1)
+End Function
+
+' The version of the book that brought a column, or a table.
+Private Function ColumnVersion(ByVal col As String) As Long
+    ColumnVersion = 1
+    If InStr(col, "+") > 0 Then ColumnVersion = CLng(Mid$(col, InStr(col, "+") + 1))
+End Function
+
+Public Function TableVersion(ByVal table As String) As Long
+    TableVersion = 1
+    If table = "Sheets" Or table = "SheetRows" Then TableVersion = 2
 End Function
 
 Public Function IdColumn(ByVal table As String) As String
@@ -130,35 +149,82 @@ Public Function CleanRow(ByVal table As String, ByVal given As TMMap, ByVal whol
     Set CleanRow = out
 End Function
 
-' The statements that make every table (names in brackets, so none can clash with an SQL word), in an order that suits the links between them.
-Public Function CreateStatements() As Collection
-    Dim out As Collection, names As Variant, cols As Variant, i As Long, j As Long, s As String
+' The statements that make every table of that version of the book (names in brackets, so none can
+' clash with an SQL word), in an order that suits the links between them.
+Public Function CreateStatements(ByVal version As Long) As Collection
+    Dim out As Collection, names As Variant, i As Long
+    Set out = New Collection
+    names = Tables()
+    For i = 0 To UBound(names)
+        If TableVersion(names(i)) <= version Then out.Add CreateTable(names(i), version)
+    Next i
+    out.Add "CREATE TABLE [Counters] ([TableName] VARCHAR(255) NOT NULL CONSTRAINT PK_Counters PRIMARY KEY, [LastID] INTEGER NOT NULL)"
+    Set CreateStatements = out
+End Function
+
+Private Function CreateTable(ByVal table As String, ByVal version As Long) As String
+    Dim cols As Variant, j As Long, s As String
+    cols = Columns(table)
+    s = "CREATE TABLE [" & table & "] ("
+    For j = 0 To UBound(cols)
+        If ColumnVersion(cols(j)) <= version Then
+            If j > 0 Then s = s & ", "
+            s = s & "[" & ColumnName(cols(j)) & "]" & SqlType(cols(j))
+            If j = 0 Then s = s & " NOT NULL CONSTRAINT PK_" & table & " PRIMARY KEY"
+            If Len(ColumnRef(cols(j))) > 0 Then
+                s = s & " NOT NULL CONSTRAINT FK_" & table & "_" & ColumnName(cols(j)) & _
+                    " REFERENCES [" & ColumnRef(cols(j)) & "] ([" & IdColumn(ColumnRef(cols(j))) & "])"
+            End If
+        End If
+    Next j
+    CreateTable = s & ")"
+End Function
+
+Private Function SqlType(ByVal col As String) As String
+    Select Case ColumnType(col)
+    Case "n"
+        SqlType = " INTEGER"
+    Case "t"
+        SqlType = " VARCHAR(255)"
+    Case Else
+        SqlType = " LONGTEXT"
+    End Select
+End Function
+
+' What brings a book of an older version up to this one, in order. Each step has a Probe, which
+' fails while the step is still needed, so an upgrade that was cut off can be finished.
+Public Function UpgradeSteps(ByVal fromVersion As Long) As Collection
+    Dim out As Collection, names As Variant, cols As Variant, i As Long, j As Long
     Set out = New Collection
     names = Tables()
     For i = 0 To UBound(names)
         cols = Columns(names(i))
-        s = "CREATE TABLE [" & names(i) & "] ("
-        For j = 0 To UBound(cols)
-            If j > 0 Then s = s & ", "
-            s = s & "[" & ColumnName(cols(j)) & "]"
-            Select Case ColumnType(cols(j))
-            Case "n"
-                s = s & " INTEGER"
-            Case "t"
-                s = s & " VARCHAR(255)"
-            Case Else
-                s = s & " LONGTEXT"
-            End Select
-            If j = 0 Then s = s & " NOT NULL CONSTRAINT PK_" & names(i) & " PRIMARY KEY"
-            If Len(ColumnRef(cols(j))) > 0 Then
-                s = s & " NOT NULL CONSTRAINT FK_" & names(i) & "_" & ColumnName(cols(j)) & _
-                    " REFERENCES [" & ColumnRef(cols(j)) & "] ([" & IdColumn(ColumnRef(cols(j))) & "])"
-            End If
-        Next j
-        out.Add s & ")"
+        If TableVersion(names(i)) > fromVersion Then
+            out.Add RowOf("Probe", ProbeFor(names(i), cols(0)), "Statement", CreateTable(names(i), BOOK_VERSION))
+        Else
+            For j = 0 To UBound(cols)
+                If ColumnVersion(cols(j)) > fromVersion Then
+                    out.Add RowOf("Probe", ProbeFor(names(i), cols(j)), "Statement", _
+                                  "ALTER TABLE [" & names(i) & "] ADD COLUMN [" & ColumnName(cols(j)) & "]" & SqlType(cols(j)))
+                End If
+            Next j
+        End If
     Next i
-    out.Add "CREATE TABLE [Counters] ([TableName] VARCHAR(255) NOT NULL CONSTRAINT PK_Counters PRIMARY KEY, [LastID] INTEGER NOT NULL)"
-    Set CreateStatements = out
+    Set UpgradeSteps = out
+End Function
+
+Private Function ProbeFor(ByVal table As String, ByVal col As String) As String
+    ProbeFor = "SELECT [" & ColumnName(col) & "] FROM [" & table & "] WHERE 1 = 0"
+End Function
+
+' A row without the columns that a book of that version doesn't have yet.
+Public Function OnlyColumnsOf(ByVal table As String, ByVal row As TMMap, ByVal version As Long) As TMMap
+    Dim cols As Variant, i As Long
+    cols = Columns(table)
+    For i = 0 To UBound(cols)
+        If ColumnVersion(cols(i)) > version And row.Exists(ColumnName(cols(i))) Then row.Remove ColumnName(cols(i))
+    Next i
+    Set OnlyColumnsOf = row
 End Function
 
 ' ---------------------------------------------------------------- shown IDs
@@ -214,15 +280,16 @@ Public Function IsYes(ByVal text As String) As Boolean
     IsYes = InStr("|yes|y|true|1|x|", "|" & LCase$(Trim$(text)) & "|") > 0
 End Function
 
-' Adds whatever a new book needs and leaves anything already there alone.
-Public Sub SeedDefaults(ByVal store As Object)
+' Adds whatever a new book needs and leaves anything already there alone. A version below the
+' current one is only for the self-test, which upgrades such a book.
+Public Sub SeedDefaults(ByVal store As Object, Optional ByVal version As Long = BOOK_VERSION)
     SeedSetting store, "match_threshold", "80", "How alike two names must be (0-100) to be offered as a possible match"
     SeedSetting store, "stale_contact_days", "730", "A contact not confirmed for this many days is marked stale"
     SeedSetting store, "historical_years", "5", "Counsel found only in cases older than this are kept as history, never as recipients"
     SeedSetting store, "email_check_days", "180", "An email check older than this many days counts as old"
     SeedSetting store, "email_check_level", "warn", "warn = lists mark invalid or unchecked emails; block = leaves invalid ones out; off = says nothing"
     SeedSetting store, "extra_contacts", "cc", "Several contacts for one amicus: cc = one email, the others in CC; separate = one email each"
-    SeedSetting store, "export_records_contacted", "yes", "yes = exporting a list records each amicus as Contacted on the case"
+    If version = 1 Then SeedSetting store, OLD_EXPORT_SETTING, "yes", "yes = exporting a list records each amicus as Contacted on the case"
     SeedSetting store, "generic_domains", "gmail.com;yahoo.com;outlook.com;hotmail.com;aol.com;icloud.com;msn.com;comcast.net;me.com;live.com;protonmail.com;verizon.net", "Email domains that say nothing about which organization a person is with"
     SeedSetting store, "category_by_format", "yes", "yes = a name alone on a row that is bold, filled or merged unlike its neighbours is a category"
 
@@ -247,6 +314,23 @@ Public Sub SeedDefaults(ByVal store As Object)
     SeedCategory store, "Trade associations|Industry groups", "Trade association"
     SeedCategory store, "Press organizations|Media organizations", "Press"
     If Not HasRow(store, "CategoryMap", "Label", "Uncategorized") Then store.Insert "CategoryMap", RowOf("Label", "Uncategorized", "IgnoreLabel", "yes")
+    If version > 1 Then SeedNew store, 1
+End Sub
+
+' Only what the versions after fromVersion brought, so a heading, status or tag the person
+' deleted from an older book stays deleted.
+Public Sub SeedNew(ByVal store As Object, ByVal fromVersion As Long)
+    Dim found As Collection
+    If fromVersion >= 2 Then Exit Sub
+    SeedSetting store, "attorney_columns", "Organization;Contact;Role;Email;Status;Filing;Notes", "The columns of the attorney sheet, in order. Phone and Website can be added; Organization and Email must stay"
+    SeedSetting store, "attorney_group", "Type", "The tag group whose tags make the sub-headers of the attorney sheet"
+    SeedSetting store, "attorney_notes", "blank", "blank = Notes on the attorney sheet is empty for the attorneys to use; book = it shows the book's notes about each amicus"
+    SeedSetting store, "attorney_contacts", "picked", "picked = the attorney sheet shows the contacts picked for the case; all = every current contact, with the picks marked"
+    SeedSetting store, "review_off_words", "no;remove;delete;drop;cut;take off;exclude", "Words in Status on a returned attorney sheet that mean: take this one off the list"
+    SeedSetting store, "counts_as_contacted", "sent", "sent = an amicus counts as Contacted when you press Mark as sent; generated = as soon as its email is generated"
+    SeedList store, "StatusMap", "StatusText", "Outcome", "Drafted=Drafted"
+    Set found = store.RowsWith("Settings", "SettingName", OLD_EXPORT_SETTING)
+    If found.Count > 0 Then store.Remove "Settings", found.Item(1).Item("SettingID")
 End Sub
 
 Private Function HasRow(ByVal store As Object, ByVal table As String, ByVal column As String, ByVal value As String) As Boolean
