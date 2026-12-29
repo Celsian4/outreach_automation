@@ -183,6 +183,24 @@ def test_remove_source_leaves_others_untouched(ix):
     ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
 
 
+def test_remove_passages_keeps_the_rest_of_their_unit(ix):
+    all_ = add(ix, f.unit("K", day=date(2001, 1, 1)), ["silver coinage", "gold"], ["more silver"])
+    all_.update(add(ix, f.unit("L", day=date(2002, 1, 1)), ["silver mines"], seed=1))
+    ix.flush_shards()
+    add(ix, f.unit("P", day=date(2001, 5, 1)), ["silver pending"], seed=2)
+    ids = {r[1]: r[0] for r in ix.conn.execute("SELECT id, text FROM passages")}
+    gone = [ids["silver coinage"], ids["more silver"], ids["silver pending"]]
+    assert ix.remove_passages(gone) == 3
+    ix.flush_shards()
+    left = {r[0]: r[1] for r in ix.conn.execute("SELECT text, passage_id FROM passages")}
+    assert set(left) == {"gold", "silver mines"}
+    assert same(shard_map(ix), {p: all_[p] for p in left.values()})
+    assert _counts(ix) == {"units": 3, "debates": 2, "passages": 2}  # a unit emptied is still known
+    assert {p.text for p in ix.passages([r for r, _ in ix.fts(["silver"], ALL, 10)])} == {"silver mines"}
+    ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
+    assert ix.remove_passages(gone) == 0 and ix.remove_passages([]) == 0
+
+
 def test_remove_source_year_range(ix):
     expect = {}
     for i, year in enumerate((1990, 1991, 1992, 1993)):

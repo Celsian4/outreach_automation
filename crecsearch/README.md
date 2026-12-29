@@ -421,3 +421,8 @@ Every page is kept. Roman-numbered pages (indexes, appropriations lists) have th
 and pages with no readable number `unnumbered`; `search --no-index-pages` leaves both out.
 `globe` (Internet Archive's scans) holds the same debates, so searching both sources shows many twice:
 name one with `--source`.
+
+To keep the older text only where the newer has gaps, take out what is covered, page by page
+(back up `~/CRECSearch` first; `--dry-run` only prints the table):
+
+    .venv/bin/python crecsearch/scripts/drop_covered.py ~/CRECSearch globe globe-paddle --dry-run
