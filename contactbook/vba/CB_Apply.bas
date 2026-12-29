@@ -166,7 +166,7 @@ Failed:
 End Function
 
 ' The saving itself, for a caller that has checked the rows and begun a change. atRow says which
-' row was being saved when something failed.
+' row was being saved when something failed. Rows that were saved get SavedAmicus and SavedPerson.
 Public Function SaveReviewed(ByVal store As Object, ByVal reviewed As TMMap, ByVal caseId As Long, ByVal sourceFile As String, ByRef atRow As String) As String
     Dim theCase As TMMap
     mAddedAmici = 0
@@ -245,6 +245,8 @@ Private Sub SaveRows(ByVal store As Object, ByVal reviewed As TMMap, ByVal theCa
                 FillBlank store, "Amici", amicusId, "Website", row.GetText("Website")
                 SaveListing store, theCase.Item("CaseID"), amicusId, personId, category, row, sourceFile
                 SavePastCases store, amicusId, row, sourceFile
+                row.Add "SavedAmicus", amicusId
+                row.Add "SavedPerson", personId
             End If
         End If
     Next i
@@ -421,7 +423,30 @@ Private Function SaveContact(ByVal store As Object, ByVal amicusId As Long, ByVa
     End If
 End Function
 
-Private Sub CopyName(ByVal contact As String, ByVal changes As TMMap)
+' The person named on a row who takes the place of oldId: found at the amicus, or added.
+Public Function SaveNewContact(ByVal store As Object, ByVal amicusId As Long, ByVal oldId As Long, ByVal row As TMMap) As Long
+    Dim p As TMMap, id As Long, email As String, changes As TMMap
+    email = LCase$(Trim$(row.GetText("Email")))
+    Set p = CB_Propose.FindPerson(store, amicusId, row.GetText("Contact"), email)
+    If Not p Is Nothing Then id = p.Item("PersonID")
+    If id = 0 Or id = oldId Then
+        ' An address both use finds the one who is replaced.
+        id = AddPerson(store, amicusId, row.GetText("Contact"), row.GetText("Role"), email, row.GetText("Phone"), "")
+    Else
+        Set changes = New TMMap
+        If Len(email) > 0 And email <> LCase$(p.GetText("Email")) Then ChangeEmail p, email, changes
+        If Len(row.GetText("Role")) > 0 And row.GetText("Role") <> p.GetText("Title") Then changes.Add "Title", row.GetText("Role")
+        If Len(row.GetText("Phone")) > 0 And row.GetText("Phone") <> p.GetText("Phone") Then changes.Add "Phone", row.GetText("Phone")
+        If p.GetText("Status") <> "Current" Then changes.Add "Status", "Current"
+        If changes.Count > 0 Then
+            changes.Add "Updated", CB_Schema.Today()
+            store.Update "People", id, changes
+        End If
+    End If
+    SaveNewContact = id
+End Function
+
+Public Sub CopyName(ByVal contact As String, ByVal changes As TMMap)
     Dim n As TMMap
     Set n = CB_Text.SplitPerson(contact)
     changes.Add "Prefix", n.GetText("Prefix")
@@ -536,7 +561,7 @@ Private Sub SaveListing(ByVal store As Object, ByVal caseId As Long, ByVal amicu
     mTouched.Add CStr(amicusId), True
 End Sub
 
-Private Sub SavePastCases(ByVal store As Object, ByVal amicusId As Long, ByVal row As TMMap, ByVal sourceFile As String)
+Public Sub SavePastCases(ByVal store As Object, ByVal amicusId As Long, ByVal row As TMMap, ByVal sourceFile As String)
     Dim names As Collection, i As Long, id As Long, r As TMMap
     Set names = CB_Import.Parts(row.GetText("PastCases"))
     For i = 1 To names.Count
