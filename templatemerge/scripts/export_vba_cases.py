@@ -357,15 +357,16 @@ def rowplan_cases(c: Cases) -> None:
             c.add("template_problems", {"info": info, "headers": headers},
                   lambda info=info, headers=headers: [problem_record(p) for p in
                                                        rowplan.template_problems(to_info(info), headers)])
-    for headers, infos in [
-        (RP_HEADERS + ["notes"], [rp_info(), rp_info()]),
+    for headers, infos, file_name in [
+        (RP_HEADERS + ["notes"], [rp_info(), rp_info()], ""),
         (RP_HEADERS + ["notes", "region", "zeta", "x"], [rp_info(), rp_info(html="<p>[/Intro]</p>"),
-                                                         rp_info(subject="{Region}", html="[Zeta]q[/Zeta]")]),
-        (["firstname", "company", "intro"], [rp_info(html="")]),
+                                                         rp_info(subject="{Region}", html="[Zeta]q[/Zeta]")], "{To}"),
+        (["firstname", "company", "intro"], [rp_info(html="")], "{X} {X"),
+        (RP_HEADERS + ["notes", "lastname", "amicusid", "personid"], [rp_info()], "{Last name} {To}"),
     ]:
-        c.add("unused_columns", {"headers": headers, "infos": infos},
-              lambda headers=headers, infos=infos: [problem_record(p) for p in
-                                                    rowplan.unused_columns(headers, [to_info(i) for i in infos])])
+        c.add("unused_columns", {"headers": headers, "infos": infos, "file_name": file_name},
+              lambda headers=headers, infos=infos, file_name=file_name: [problem_record(p) for p in
+                                                    rowplan.unused_columns(headers, [to_info(i) for i in infos], file_name)])
 
     def names(calls):
         taken: set[str] = set()

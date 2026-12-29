@@ -88,7 +88,7 @@ Public Function PrepareBatch(ByVal batch As TMBatch, ByVal ol As Object, ByVal m
     Next path
     If report.Stopped Then Exit Function
 
-    For Each problem In TM_RowPlan.UnusedColumns(batch.Headers, infoList)
+    For Each problem In TM_RowPlan.UnusedColumns(batch.Headers, infoList, batch.Settings.FileName)
         report.Problems.Add problem
     Next problem
     If batch.Settings.TemplateAttachments = "keep" Then

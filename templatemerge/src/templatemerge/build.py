@@ -151,7 +151,7 @@ def _prepare(workbook: Path, adapter: OutlookAdapter, mode: Literal["check", "bu
     if report.stopped:
         return prepared
 
-    report.problems.extend(unused_columns(batch.headers, list(infos.values())))
+    report.problems.extend(unused_columns(batch.headers, list(infos.values()), batch.settings.file_name))
     if batch.settings.template_attachments == "keep":
         for info in infos.values():
             if info.attachment_names:

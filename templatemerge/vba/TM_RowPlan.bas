@@ -141,9 +141,15 @@ Public Function TemplateProblems(ByVal info As TMTemplateInfo, ByVal headers As 
 End Function
 
 ' Warn about columns that no template in the batch uses (probably typos).
-Public Function UnusedColumns(ByVal headers As Collection, ByVal infos As Collection) As Collection
+Public Function UnusedColumns(ByVal headers As Collection, ByVal infos As Collection, ByVal fileName As String) As Collection
     Dim used As New TMMap, info As Variant, ti As TMTemplateInfo, k As Variant, sections As TMMap, err As String
     Dim out As New Collection, h As Variant
+    ' The contact book reads its own sheets back by these.
+    used.Add "amicusid", True
+    used.Add "personid", True
+    For Each k In TM_Merge.FieldSpellings(fileName, False).Keys()
+        used.Add CStr(k), True
+    Next k
     For Each info In infos
         Set ti = info
         For Each k In TemplateFields(ti).Keys()

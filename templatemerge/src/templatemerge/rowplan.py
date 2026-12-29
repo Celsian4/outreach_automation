@@ -28,6 +28,8 @@ _ILLEGAL_FILE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 MAX_FILE_NAME = 120
 
+_BOOK_COLUMNS = {"amicusid", "personid"}
+
 _RESERVED_DISPLAY = {"to": "To", "cc": "CC", "bcc": "BCC", "subject": "Subject",
                      "template": "Template", "attachments": "Attachments", "font": "Font"}
 
@@ -81,9 +83,12 @@ def template_problems(info: TemplateInfo, headers: list[str]) -> list[Problem]:
     return problems
 
 
-def unused_columns(headers: list[str], infos: list[TemplateInfo]) -> list[Problem]:
-    """Warn about columns that no template in the batch uses (probably typos)."""
-    used: set[str] = set()
+def unused_columns(headers: list[str], infos: list[TemplateInfo], file_name: str = "") -> list[Problem]:
+    """Warn about columns that neither a template nor the File name setting uses (probably typos).
+
+    The contact book's own ID columns are left alone: it reads its sheets back by them.
+    """
+    used: set[str] = _BOOK_COLUMNS | field_spellings(file_name, is_html=False).keys()
     for info in infos:
         used |= _template_fields(info).keys()
         try:

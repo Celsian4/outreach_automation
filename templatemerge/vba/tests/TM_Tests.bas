@@ -487,7 +487,7 @@ Private Sub Dispatch(ByVal fn As String, ByVal a As TMMap, ByRef r As Variant, B
     Case "template_problems"
         Set r = TM_RowPlan.TemplateProblems(BuildInfo(a.Item("info")), a.Item("headers"))
     Case "unused_columns"
-        Set r = TM_RowPlan.UnusedColumns(a.Item("headers"), BuildInfos(a.Item("infos")))
+        Set r = TM_RowPlan.UnusedColumns(a.Item("headers"), BuildInfos(a.Item("infos")), a.Item("file_name"))
     Case "make_file_names"
         Set r = MakeFileNamesResult(a.Item("calls"))
     Case "leftover_markers"

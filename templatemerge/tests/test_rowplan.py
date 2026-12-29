@@ -178,6 +178,12 @@ def test_unused_columns_warn_once():
     assert [p.level for p in probs] == ["warning"] and "notes" in probs[0].message.casefold()
 
 
+def test_columns_of_the_file_name_and_the_contact_book_are_not_unused():
+    headers = HEADERS + ["notes", "lastname", "amicusid", "personid"]
+    probs = unused_columns(headers, [make_info()], "{Last name} {To}")
+    assert len(probs) == 1 and '"notes"' in probs[0].message
+
+
 # ---- file names ---------------------------------------------------------
 
 def test_file_names_sanitized_and_deduplicated():
