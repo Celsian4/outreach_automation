@@ -28,7 +28,7 @@ _READ_ROWS = 200_000
 _KEPT_FILTERS = 32
 _KEPT_TABLES = 2
 
-__all__ = ["PassageTable", "Passing", "Stretch", "carry", "current", "PASSAGES", "GAP_SHARE", "MAX_STRETCHES"]
+__all__ = ["PassageTable", "Passing", "Stretch", "carry", "current", "held", "PASSAGES", "GAP_SHARE", "MAX_STRETCHES"]
 
 
 @dataclass(frozen=True)
@@ -197,6 +197,11 @@ def current(stamp: tuple, conn: sqlite3.Connection) -> PassageTable:
                 del _tables[next(iter(_tables))]
             _tables[stamp] = table
         return table
+
+
+def held(stamp: tuple) -> PassageTable | None:
+    """The table that stands for `stamp`, if one is in memory; nothing is read."""
+    return _tables.get(stamp)
 
 
 def carry(before: tuple, after: tuple) -> None:

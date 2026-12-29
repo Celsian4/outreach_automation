@@ -685,5 +685,6 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 - Corrections Ruling: a shared stretch of fewer than 3 words at the edge of two passages counts as chance, and an edit that runs across the edge of the shared part isn't carried — cost if wrong: the neighbour keeps the misreading until it is corrected itself. The same goes for some saves that edit both sides of that edge at once (22 of 6,000 made-up cases; none garbled the neighbour).
 - Corrections Ruling: permission is per account, off by default, given on the server's command line like every other account change (`webapp.cli set-correct`); the website has no account page to put it on.
 - Corrections Ruling: a corrected passage is placed on its page by its original text first, since the PDF's words hold the same misreadings.
+- Corrections Ruling: what the index holds (passages per year, chambers) is not counted again after a correction: it is tied to the passage table in memory, which corrections carry over — on the Mac's real index that count took 2 to 4.5 s on the next page.
 - Corrections Known limit: the server mounts the index folder read-only for the site, so corrections there are saved but wait until that mount is changed.
 - Corrections Known limit: `redate_globe.py` leaves a unit with a corrected passage as it is and lists it.

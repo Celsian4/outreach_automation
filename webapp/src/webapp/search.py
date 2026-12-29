@@ -234,6 +234,7 @@ class Facts:
     stamp: tuple
     coverage: dict[str, dict[int, int]]   # passages per source and year
     chambers: dict[str, frozenset[str]]   # the chambers (or kinds of statute) each source has
+    table: object = None                  # the passage table of that index state, if it was in memory
 
     @property
     def passages(self) -> int:
@@ -383,18 +384,33 @@ class RecordSearch:
         raise IndexMissing(NOT_INDEXED)  # not reached
 
     def facts(self, ix: Index, stamp: tuple) -> Facts:
+        table = self._table_of(ix, stamp)
         with self._facts_lock:
-            if self._facts is not None and self._facts.stamp == stamp:
-                return self._facts
+            kept = self._facts
+            if kept is not None and (kept.stamp == stamp or (table is not None and kept.table is table)):
+                # the same table under another stamp: a correction changed texts, which these are not about
+                if kept.stamp != stamp or kept.table is None:
+                    kept = self._facts = replace(kept, stamp=stamp, table=table)
+                return kept
         try:
             coverage = ix.coverage()
             chambers = {name: frozenset(found) for name, found in ix.chambers().items()}
         except sqlite3.DatabaseError:
             raise IndexMissing(NOT_INDEXED) from None
-        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers)
+        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers,
+                      table=table if self._table_of(ix, stamp) is table else None)
         with self._facts_lock:
             self._facts = facts
         return facts
+
+    def _table_of(self, ix: Index, stamp: tuple):
+        """The passage table in memory for the index state `stamp`; None if there is none, or if the
+        index has moved on since."""
+        table = ix.held_table()
+        try:
+            return table if index_stamp(self.home) == stamp else None
+        except IndexMissing:
+            return None
 
     def corrected_labels(self, passages) -> dict[str, str]:
         """{passage id: "Corrected by Ann, Dec. 29, 2026"} for those of `passages` that were."""
@@ -435,6 +451,7 @@ class RecordSearch:
                 self.facts(ix, stamp)
                 try:
                     ix.table()   # each passage's debate, source, year and chamber: read here, so no search waits for it
+                    self.facts(ix, stamp)   # tied to the table: a correction leaves both as they are
                 except (sqlite3.DatabaseError, OSError):
                     log.exception("Record search: the passage table could not be read")
                 embedder = self._embedder(ix)

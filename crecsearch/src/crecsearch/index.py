@@ -747,6 +747,11 @@ class Index:
         the index has changed; every opening of the same index in this process shares it."""
         return table_mod.current(self._stamp(), self.conn)
 
+    def held_table(self) -> table_mod.PassageTable | None:
+        """The table of the index as it is now if it is in memory already. While it stays the same
+        object, nothing but the texts of passages has changed (see `table.carry`)."""
+        return table_mod.held(self._stamp())
+
     def _stamp(self) -> tuple:
         """What tells one state of the database from another: the file (device, inode), its size and
         modified time, the change counter SQLite keeps in its header, and this connection's own

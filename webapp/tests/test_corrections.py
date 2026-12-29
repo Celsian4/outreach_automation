@@ -229,3 +229,32 @@ def test_accounts_from_before_get_the_column_switched_off(tmp_path):
 def test_the_name_setting(ann, data_dir, name, ok):
     form = dict(db.DEFAULTS, search_corrector_name=name, csrf=csrf_from(ann.get("/settings").text))
     assert ann.post("/settings", data=form).status_code == (303 if ok else 400)
+
+
+def test_a_correction_does_not_count_the_whole_index_again(ann, record_home, monkeypatch):
+    ann.get("/record/results?q=wool")                      # counts what the index holds, then reads the passage table
+    ann.get("/record/results?q=growers")                   # ties the two (the warm-up does this in one go)
+    counted, count = [], Index.coverage
+    monkeypatch.setattr(Index, "coverage", lambda self: counted.append(1) or count(self))
+    save(ann, TEXT.replace("growers", "zebra growers"))
+    assert ann.get("/record/corrections").status_code == 200
+    assert "<mark>zebra</mark>" in ann.get("/record/results?q=zebra&mix=0").text
+    assert counted == []
+    with Index(record_home) as ix:
+        ix.conn.execute("UPDATE units SET title = title || '.'")      # any other change: counted afresh
+    ann.get("/record/results?q=wool")
+    assert counted
+
+
+def test_after_the_warm_up_the_first_correction_counts_nothing_again(data_dir, clock, record_home, monkeypatch):
+    add_units(record_home, pane_units())
+    app = create_app(data_dir, secret=SECRET, clock=clock, record_home=record_home, local=True, warm=True,
+                     embedder_factory=fake_embedder_factory, page_download=pane_pdf)
+    app.state.record.warm_thread.join(30)
+    c = new_client(app, client=("127.0.0.1", 5000))
+    c.base_url = "http://127.0.0.1:8766"
+    counted = []
+    monkeypatch.setattr(Index, "coverage", lambda self: counted.append(1) or {})
+    assert save(c, TEXT.replace("growers", "zebra growers")).json()["applied"]
+    assert c.get("/record/corrections").status_code == 200
+    assert counted == []
