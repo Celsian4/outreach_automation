@@ -815,9 +815,26 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
     return search
 
 
+def page_from(passage) -> str | None:
+    """Who "See it on the page" will ask for this passage's page, or None when it shows text."""
+    from webapp import pagepane   # pagepane builds on this module
+
+    return pagepane.page_from(passage)
+
+
+def link_label(url: str) -> str | None:
+    """What to call a passage's stored link ("Open the PDF"), or None for one not to offer
+    (record.js names the pane's link by the same rule)."""
+    if not url.startswith("https://"):
+        return None
+    return "Open the PDF" if re.search(r"\.pdf(?:[#?]|$)", url, re.I) else "Open the page"
+
+
 class _Helpers:
     """Formatting helpers the templates call."""
 
+    page_from = staticmethod(page_from)
+    link_label = staticmethod(link_label)
     date = staticmethod(long_date)
     congress = staticmethod(congress_label)
     marked = staticmethod(marked)

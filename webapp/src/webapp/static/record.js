@@ -361,7 +361,214 @@
     });
   }
 
+  // ---- See it on the page -------------------------------------------------------------------
+
+  var NO_IMAGE = "The page image couldn't be loaded, so here is the text.";   // as webapp/pagepane.py says it
+  var SVG = "http://www.w3.org/2000/svg";
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function box(kind, b) {
+    var rect = document.createElementNS(SVG, "rect");
+    rect.setAttribute("class", kind);
+    rect.setAttribute("x", b[0]);
+    rect.setAttribute("y", b[1]);
+    rect.setAttribute("width", Math.max(0, b[2] - b[0]));
+    rect.setAttribute("height", Math.max(0, b[3] - b[1]));
+    return rect;
+  }
+
+  function setUpPane() {
+    var pane = document.getElementById("pane");
+    if (!pane || !window.fetch) return;
+    var home = pane.parentNode;                                   // beside the results, in a wide window
+    var narrow = window.matchMedia("(max-width: 1099px)");
+    var state = null;                                             // what the pane is showing
+    var asked = 0;                                                // only the latest answer is drawn
+    pane.setAttribute("tabindex", "-1");
+
+    function close() {
+      pane.hidden = true;
+      asked += 1;
+      if (!state) return;
+      if (state.card) state.card.classList.remove("showing");
+      state.button.focus();
+      state = null;
+    }
+
+    function top() {
+      var head = el("div", "pane-head");
+      var words = el("div");
+      words.appendChild(el("div", "pane-cite", state.citation));
+      if (state.heading) words.appendChild(el("div", "pane-sub", state.heading));
+      var shut = el("button", "pane-close", "Close");
+      shut.type = "button";
+      shut.setAttribute("aria-label", "Close the page");
+      shut.addEventListener("click", close);
+      head.appendChild(words);
+      head.appendChild(shut);
+      return head;
+    }
+
+    function plain(text) {
+      pane.textContent = "";
+      pane.appendChild(top());
+      pane.appendChild(el("p", "pane-wait", text));
+    }
+
+    function show(answer) {
+      var picture = answer.kind !== "text" && answer.image;
+      var view = picture ? "image" : "text";
+      var upper = el("div", "pane-top"), tools = el("div", "pane-tools"), body = el("div", "pane-body");
+      var note = el("p", "pane-note", answer.note || "");
+      var sheet = null, tabs = {};
+
+      function look(which) {
+        view = which;
+        if (sheet) sheet.hidden = view !== "image";
+        words.hidden = view !== "text";
+        Object.keys(tabs).forEach(function (name) { tabs[name].setAttribute("aria-pressed", name === view ? "true" : "false"); });
+      }
+
+      function tab(name, label) {
+        var button = el("button", "pane-tab", label);
+        button.type = "button";
+        button.addEventListener("click", function () { look(name); });
+        tabs[name] = button;
+        tools.appendChild(button);
+      }
+
+      function step(label, sign, to, off) {
+        var button = el("button", "pane-step", sign);
+        button.type = "button";
+        button.setAttribute("aria-label", label);
+        button.disabled = off;
+        button.addEventListener("click", function () { load(to); });
+        return button;
+      }
+
+      if (picture) {
+        tab("image", "Page image");
+        tab("text", "Text");
+      }
+      tools.appendChild(el("span", "grow"));
+      if (picture && answer.page !== null) {
+        var pages = el("span", "pane-pages");                      // kept together when the row wraps
+        pages.appendChild(step("Previous page", "\u2039", answer.page - 1, answer.page <= 0));
+        pages.appendChild(el("span", "pane-page", answer.kind === "scan"
+          ? "PDF page " + (answer.page + 1) + " of " + answer.pages : "Scan " + (answer.page + 1)));
+        pages.appendChild(step("Next page", "\u203a", answer.page + 1,
+                               answer.pages !== null && answer.page >= answer.pages - 1));
+        tools.appendChild(pages);
+      }
+      if (answer.pdf_url && answer.pdf_url.indexOf("https://") === 0) {
+        var out = el("a", "", /\.pdf(?:[#?]|$)/i.test(answer.pdf_url) ? "Open the PDF" : "Open the page");
+        out.href = answer.pdf_url;
+        out.rel = "noopener noreferrer";
+        tools.appendChild(out);
+      }
+
+      if (picture) {
+        sheet = el("div", "sheet");
+        var image = el("img");
+        image.alt = "The page for " + answer.citation + (answer.bands.length ? ", with the passage highlighted" : "");
+        var over = document.createElementNS(SVG, "svg");
+        over.setAttribute("class", "overlay");
+        over.setAttribute("viewBox", "0 0 1 1");
+        over.setAttribute("preserveAspectRatio", "none");
+        over.setAttribute("aria-hidden", "true");
+        answer.bands.forEach(function (b) { over.appendChild(box("band", b)); });
+        answer.marks.forEach(function (b) { over.appendChild(box("word", b)); });
+        image.addEventListener("load", function () {
+          var first = answer.bands[0];
+          if (!first || pane.hidden) return;
+          // bring the passage's first line a third of the way down: inside the pane when the
+          // pane scrolls (a wide window), else by scrolling the page
+          var line = image.getBoundingClientRect().top + first[1] * image.clientHeight;
+          if (pane.scrollHeight > pane.clientHeight + 4) {
+            pane.scrollTop += line - pane.getBoundingClientRect().top - pane.clientHeight / 3;
+          } else {
+            window.scrollBy(0, line - window.innerHeight / 3);
+          }
+        });
+        image.addEventListener("error", function () {
+          sheet.remove();
+          sheet = null;
+          note.textContent = NO_IMAGE;
+          note.hidden = false;
+          Object.keys(tabs).forEach(function (name) { tabs[name].hidden = true; });
+          look("text");
+        });
+        image.src = answer.image;
+        sheet.appendChild(image);
+        sheet.appendChild(over);
+        body.appendChild(sheet);
+      }
+      var words = el("div", "pane-text");
+      if (answer.scanned) words.appendChild(el("p", "pane-says", "Text as read from the scan, mistakes included."));
+      var quote = el("blockquote");
+      quote.innerHTML = answer.text;                               // escaped by the site, words in <mark>
+      words.appendChild(quote);
+      body.appendChild(words);
+
+      note.hidden = !answer.note;
+      pane.textContent = "";
+      upper.appendChild(top());
+      upper.appendChild(tools);
+      pane.appendChild(upper);
+      pane.appendChild(note);
+      pane.appendChild(body);
+      if (answer.bands.length) {
+        pane.appendChild(el("p", "pane-foot", "Yellow marks the passage. Orange marks your words. " +
+                                               "Click another result to change the page."));
+      }
+      look(view);
+    }
+
+    function load(page) {
+      var mine = ++asked;
+      plain(state.from ? "Fetching this page from " + state.from + "\u2026" : "Opening the text\u2026");
+      var address = "/record/pane?p=" + encodeURIComponent(state.passage) +
+                    "&q=" + encodeURIComponent(pane.getAttribute("data-q") || "") +
+                    (page === null ? "" : "&page=" + page);
+      window.fetch(address, {credentials: "same-origin"})
+        .then(function (response) {
+          if (!response.ok) throw new Error("status " + response.status);
+          return response.json();
+        })
+        .then(function (answer) { if (mine === asked && state) show(answer); })
+        .catch(function () { if (mine === asked && state) plain("This passage couldn't be opened. Try again."); });
+    }
+
+    document.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest(".see-page") : null;
+      if (!button) return;
+      var card = button.closest(".result");
+      var title = (card && card.querySelector("h2")) || document.querySelector("h1");
+      all(".result.showing").forEach(function (other) { other.classList.remove("showing"); });
+      if (card) card.classList.add("showing");
+      state = {button: button, card: card, passage: button.getAttribute("data-passage"),
+               citation: button.getAttribute("data-citation"), from: button.getAttribute("data-from") || "",
+               heading: title ? title.textContent.replace(/^\d+\.\s+/, "") : ""};
+      if (narrow.matches && card) card.insertAdjacentElement("afterend", pane);   // right under its result
+      else if (pane.parentNode !== home) home.appendChild(pane);
+      pane.hidden = false;
+      load(null);
+      pane.focus({preventScroll: true});
+      if (narrow.matches) pane.scrollIntoView({block: "nearest"});
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && state && pane.contains(document.activeElement)) close();
+    });
+  }
+
   ready(function () {
+    setUpPane();
     setUpMenus();
     setUpSources();
     setUpYears();

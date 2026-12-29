@@ -16,8 +16,8 @@
     <blockquote>{{ helpers.marked(p.text, spans) }}</blockquote>
     <p class="cite"><span class="citation">{{ p.citation }}</span>
       <button type="button" class="copy-citation" data-citation="{{ p.citation }}">Copy citation</button>
-      <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}">See it on the page</button>
-      {% if p.pdf_url %}<a href="{{ p.pdf_url }}" rel="noopener noreferrer">Open the PDF</a>{% endif %}</p>
+      <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}"{% set page_from = helpers.page_from(p) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>
+      {% set link = helpers.link_label(p.pdf_url) %}{% if link %}<a href="{{ p.pdf_url }}" rel="noopener noreferrer">{{ link }}</a>{% endif %}</p>
   </section>
   {% endfor %}
 </div>

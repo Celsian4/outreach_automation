@@ -190,7 +190,7 @@ def test_statutes_index_offers_the_kinds_menu(rec_both):
 def test_results_carry_the_hooks_for_the_script_and_the_page_pane(rec_both):
     html = results(rec_both).text
     assert re.search(r'<aside id="pane"[^>]*hidden', html)
-    assert re.search(r'<button type="button" class="see-page" data-passage="[^"]+" data-citation="[^"]+">See it on the page</button>', html)
+    assert re.search(r'<button type="button" class="see-page" data-passage="[^"]+" data-citation="[^"]+"[^>]*>See it on the page</button>', html)
     assert re.search(r'<button type="button" class="copy-citation" data-citation="[^"]+">Copy citation</button>', html)
     assert re.search(r'<progress class="focus-bar" max="\d+" value="\d+"[^>]*>', html)
     assert 'role="tablist"' in html and html.count('role="tab"') == 2

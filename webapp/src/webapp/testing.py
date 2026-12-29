@@ -173,3 +173,70 @@ def long_unit():
     return f.unit_with(u, [f"{filler} the wool tariff question arose {filler}",
                            f"{filler} a second view of the wool tariff {filler}",
                            f"wool tariff opening words then {filler}"])
+
+
+# ---- the page pane ------------------------------------------------------------------------
+# One short line of words per printed line: make_pdf writes each "\n" as a new line of the page.
+PANE_PAGE = ("The duty on imported wool was raised by the tariff\n"
+             "of that year and the growers of wool in the western\n"
+             "States asked the Senate to keep the duty as it stood")
+PANE_FILLER = ("Reports of committees were presented and referred\n"
+               "and the journal of the day before was read and approved")
+PANE_FIRST_HALF = ("Mr. President the question before the Senate today\n"
+                   "is whether the seat of the member from that State\n"
+                   "shall be declared vacant by a vote of this body")
+PANE_SECOND_HALF = ("and whether the governor may then appoint another\n"
+                    "person to hold the seat until the legislature meets\n"
+                    "again in the month of January of the coming year")
+PANE_PDF = "https://www.govinfo.gov/content/pkg/P/pdf/G.pdf"
+PANE_SPLIT_PDF = "https://www.govinfo.gov/content/pkg/P/pdf/S.pdf"
+PANE_LEAF = "https://archive.org/details/item_1/page/n7/mode/1up"
+PANE_STATUTE = "https://www.govinfo.gov/content/pkg/STATUTE-26/pdf/STATUTE-26-Pg567.pdf"
+PANE_BAD_LINKS = {"bad-http": "http://www.govinfo.gov/content/pkg/P/pdf/G.pdf#page=2",
+                  "bad-host": "https://example.org/x.pdf#page=2",
+                  "bad-kind": "https://www.govinfo.gov/content/pkg/P/html/G.htm",
+                  "bad-page": PANE_PDF + "#page=0",
+                  "bad-none": ""}
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 32
+
+
+def pane_pdf(url: str) -> bytes:
+    """What GovInfo would send for the test index's two PDFs."""
+    from crecsearch.testing.fakes import make_pdf
+
+    if url == PANE_SPLIT_PDF:
+        return make_pdf([PANE_FILLER + "\n" + PANE_FIRST_HALF, PANE_SECOND_HALF + "\n" + PANE_FILLER])
+    return make_pdf([PANE_FILLER, PANE_PAGE])
+
+
+def pane_units():
+    """A scanned bound-Record unit, a Globe unit and a statute whose passages have known ids and
+    stored links (what "See it on the page" works from)."""
+    from dataclasses import replace
+    from datetime import date
+
+    from crecsearch.testing import factories as f
+
+    def flat(text):
+        return text.replace("\n", " ")
+
+    def unit(uid, source, day, chamber, scanned, rows):
+        u = f.unit(uid, source=source, day=day, edition="bound", chamber=chamber, scanned=scanned,
+                   congress=43, session=2, volume=3)
+        u, debates = f.unit_with(u, [text for _, text, _ in rows])
+        d, passages = debates[0]
+        return u, [(d, [replace(p, passage_id=pid, pdf_url=link, scanned=scanned, citation=f"3 Cong. Rec. {n + 5} (1875)")
+                        for n, (p, (pid, _, link)) in enumerate(zip(passages, rows))])]
+
+    record = [("rec-passage", flat(PANE_PAGE), PANE_PDF + "#page=2"),
+              ("rec-other", "Something else entirely was said that day about the printing of public documents by the committee",
+               PANE_PDF + "#page=2"),
+              ("rec-split", flat(PANE_FIRST_HALF + " " + PANE_SECOND_HALF), PANE_SPLIT_PDF + "#page=1"),
+              ("rec-first", flat(PANE_FILLER), PANE_PDF),
+              ("rec-tags", "the <b>wool</b> duty & more", PANE_PDF + "#page=2")]
+    record += [(pid, flat(PANE_PAGE) + f" {n}", link) for n, (pid, link) in enumerate(PANE_BAD_LINKS.items())]
+    return [unit("REC", "CRECB-scanned", date(1875, 2, 3), "senate", True, record),
+            unit("GLB", "globe", date(1866, 5, 10), "house", True,
+                 [("globe-passage", "the House took up the wool tariff and its duties", PANE_LEAF)]),
+            unit("STA", "statutes", date(1890, 10, 1), "public-law", False,
+                 [("stat-passage", "an act to reduce the tariff duties on imported wool", PANE_STATUTE)])]

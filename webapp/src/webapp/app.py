@@ -34,6 +34,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
+from . import pagepane
 from . import search as record_search
 
 HERE = Path(__file__).parent
@@ -103,7 +104,8 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
-_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$|^/record/export\.xlsx$")
+_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$|^/record/export\.xlsx$"
+                            r"|^/record/page\.png$")
 _UPLOAD_PATH = re.compile(r"^/batches(/[^/]+/files)?$")
 _HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _ERROR_TEXT = {400: "That request couldn't be handled.", 403: FORM_EXPIRED_MESSAGE,
@@ -313,8 +315,8 @@ class _Guard:
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     headers[name] = value
-                if not path.startswith("/static/"):
-                    headers["Cache-Control"] = "no-store"
+                if not path.startswith("/static/") and not (path == "/record/page.png" and message["status"] == 200):
+                    headers["Cache-Control"] = "no-store"   # a page picture says for itself how long it keeps
             await send(message)
 
         if self.site.local:
@@ -504,7 +506,7 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
 
 def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, clock=datetime.now,
                trusted_proxies: str | None = None, record_home: Path | None = None,
-               embedder_factory=None, local: bool = False) -> FastAPI:
+               embedder_factory=None, local: bool = False, page_download=None, page_fetch=None) -> FastAPI:
     """Build the website. Refuses to start without a server secret of at least 16 characters.
 
     ``trusted_proxies``: comma-separated addresses/networks whose X-Forwarded-For is believed
@@ -514,6 +516,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     real model; tests pass a fake).
     ``local``: the search site on one computer (see ``webapp.local``): no sign-in, answers only
     this computer's own browser, and only the Record search and its settings exist.
+    ``page_download(url)``, ``page_fetch(url)``: fetch a GovInfo PDF / an Internet Archive page
+    image for "See it on the page" (default: the real downloads; tests pass stand-ins).
     """
     secret = auth.server_secret(secret)
     if trusted_proxies is None:
@@ -566,6 +570,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     app.state.record = record_search.add_routes(app, site=site, render=render, record_home=record_dir,
                                                 embedder_factory=embedder_factory)
+    app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
+                                         download=page_download, fetch=page_fetch)
 
     # --- sign-in -------------------------------------------------------------------------
 

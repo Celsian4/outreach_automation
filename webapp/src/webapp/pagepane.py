@@ -1,0 +1,170 @@
+"""See it on the page: the page a passage is printed on, beside the results.
+
+`GET /record/pane` answers what the pane shows for one passage, as JSON; `GET /record/page.png`
+is the picture. What a passage gets depends on what its stored link names:
+
+- a scanned passage with a GovInfo PDF link (the bound Record): the PDF page as a picture, with
+  the passage's lines and the searcher's words placed on it from the PDF's own word positions;
+- a scanned passage with an Internet Archive page link (the Globe): the page image, no highlight;
+- anything else (the Statutes, whose text is not a scan; a link to another host): the text.
+
+The only requests that leave the machine are for those two kinds of public page link, exactly
+as stored in the index, with no key and none of the searcher's words. PDFs and images are kept
+in `<site data folder>/page-cache`, never in the index folder. Whatever goes wrong on the way to
+a picture (no network, no renderer, a file that isn't a PDF) ends as the text, never an error.
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import Request
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException
+
+from crecsearch import search as search_mod
+from crecsearch.index import IndexMissing
+from crecsearch.locate import page_count, page_words, place
+from crecsearch.model import Passage
+from crecsearch.pagecache import PageLink, PdfCache, can_render, page_link
+from crecsearch.search import query_words
+
+from webapp.search import MAX_QUERY, RecordSearch, marked
+
+log = logging.getLogger(__name__)
+
+UNPLACED = "Couldn't place this passage on the page."
+STARTS_BEFORE = "This passage starts on the page before."
+CONTINUES = "This passage continues on the next page."
+NO_IMAGE = "The page image couldn't be loaded, so here is the text."
+NO_HIGHLIGHT = "This source's pages are shown without a highlight."
+PICTURE_CACHE = "private, max-age=86400"
+FROM = {"pdf": "GovInfo", "leaf": "the Internet Archive"}
+
+
+def _link(passage: Passage) -> PageLink | None:
+    """The page picture a passage can have: only a scanned passage has a page worth showing."""
+    return page_link(passage.pdf_url) if passage.scanned else None
+
+
+def page_from(passage: Passage) -> str | None:
+    """Who the pane will ask for this passage's page ("GovInfo"), or None when it shows text."""
+    link = _link(passage)
+    return FROM[link.kind] if link else None
+
+
+def _whole(value: str) -> int | None:
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 6 else None
+
+
+class PagePane:
+    def __init__(self, search: RecordSearch, data_dir: Path, download=None, fetch=None):
+        self.search = search
+        made = {name: fn for name, fn in (("download", download), ("fetch", fetch)) if fn is not None}
+        self.cache = PdfCache(Path(data_dir) / "page-cache", **made)
+
+    def _cache(self) -> PdfCache:
+        self.cache.limit = int(self.search.settings()["search_page_cache_mb"]) * 1024 * 1024
+        return self.cache
+
+    def passage(self, passage_id: str) -> Passage:
+        """The passage with this id; 404 when there is none (or no index)."""
+        if not passage_id:
+            raise HTTPException(404)
+        try:
+            ix, _stamp = self.search.open()
+        except IndexMissing:
+            raise HTTPException(404) from None
+        try:
+            found = ix.passage(passage_id)
+        except sqlite3.DatabaseError:
+            raise HTTPException(404) from None
+        finally:
+            ix.close()
+        if found is None:
+            raise HTTPException(404)
+        return found
+
+    def answer(self, passage: Passage, q: str, page: str) -> dict:
+        words = query_words(q[:MAX_QUERY])
+        spans = search_mod.highlights([passage.text], words)[0] if words else []
+        link = passage.pdf_url if passage.pdf_url.startswith("https://") else None
+        out = {"kind": "text", "citation": passage.citation, "pdf_url": link, "text": str(marked(passage.text, spans)),
+               "page": None, "pages": None, "image": None, "bands": [], "marks": [], "note": None,
+               "starts_before": False, "continues": False, "scanned": bool(passage.scanned)}
+        where = _link(passage)
+        if where is None:
+            return out
+        wanted = _whole(page)
+        shown = where.page if wanted is None else wanted
+        picture = f"/record/page.png?p={quote(passage.passage_id, safe='')}&page={shown}"
+        if where.kind == "leaf":
+            try:
+                self._cache().leaf_image(where.ident, shown)
+            except Exception as exc:  # no network, not a picture, no room to keep it: the text
+                log.info("page image for %s not loaded: %s", passage.passage_id, exc)
+                return {**out, "note": NO_IMAGE}
+            return {**out, "kind": "image", "page": shown, "image": picture, "note": NO_HIGHLIGHT}
+        if not can_render():
+            return out
+        try:
+            pdf = self._cache().get(where.url)
+        except Exception as exc:
+            log.info("PDF for %s not loaded: %s", passage.passage_id, exc)
+            return {**out, "note": NO_IMAGE}
+        try:
+            pages = page_count(pdf)
+            if not 0 <= shown < pages:
+                return {**out, "note": NO_IMAGE}
+            placed = place(passage.text, spans, page_words(pdf, shown))
+        except Exception as exc:  # not a PDF the renderer can read: don't keep it
+            log.info("PDF for %s not read: %s", passage.passage_id, exc)
+            self._forget(where.url)
+            return {**out, "note": NO_IMAGE}
+        out.update(kind="scan", page=shown, pages=pages, image=picture)
+        if placed is None:
+            return {**out, "note": UNPLACED}
+        notes = [text for flag, text in ((placed.starts_before, STARTS_BEFORE), (placed.continues, CONTINUES)) if flag]
+        return {**out, "bands": [[b.x0, b.y0, b.x1, b.y1] for b in placed.bands],
+                "marks": [[b.x0, b.y0, b.x1, b.y1] for b in placed.marks], "note": " ".join(notes) or None,
+                "starts_before": placed.starts_before, "continues": placed.continues}
+
+    def _forget(self, url: str) -> None:
+        try:
+            self.cache.path(url).unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+    def picture(self, passage: Passage, page: str) -> tuple[bytes, str]:
+        """The page picture and its type; 404 when this passage has none for that page."""
+        where, shown = _link(passage), _whole(page)
+        if where is None or shown is None:
+            raise HTTPException(404)
+        try:
+            if where.kind == "leaf":
+                return self._cache().leaf_image(where.ident, shown), "image/jpeg"
+            if not can_render():
+                raise HTTPException(404)
+            return self._cache().page_png(where.url, shown), "image/png"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            log.info("page picture for %s not drawn: %s", passage.passage_id, exc)
+            raise HTTPException(404) from None
+
+
+def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetch=None) -> PagePane:
+    pane = PagePane(search, data_dir, download, fetch)
+
+    @app.get("/record/pane")
+    def record_pane(request: Request, p: str = "", q: str = "", page: str = ""):
+        return JSONResponse(pane.answer(pane.passage(p), q, page))
+
+    @app.get("/record/page.png")
+    def record_page(request: Request, p: str = "", page: str = ""):
+        data, kind = pane.picture(pane.passage(p), page)
+        return Response(data, media_type=kind, headers={"Cache-Control": PICTURE_CACHE})
+
+    return pane
