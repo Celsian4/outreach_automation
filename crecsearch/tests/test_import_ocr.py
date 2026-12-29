@@ -226,6 +226,32 @@ def test_runs_of_dashes_and_dots_are_cut_and_spans_still_fit():
     assert body[a:b] == "For labor ... 300 00"
 
 
+def test_pages_from_other_scans_link_to_their_own(tmp_path):
+    """A PDF put together from the Internet Archive's scans isn't on Congress.gov: its
+    .sources.json names each page's scan, and the passages link there."""
+    out, home, pdfs = tmp_path / "out", tmp_path / "home", tmp_path / "pdfs"
+    stem = "congress-30-session-1-part-1"
+    pdfs.mkdir()
+    _write_pages(out, stem, "paddle", {n: _page(str(900 + n), "THE CONGRESSIONAL GLOBE.", "June 15, 1848.")
+                                       for n in range(1, 7)})
+    scans = [f"https://archive.org/details/sim_globe_june-{k}/page/n{n}" for k, n in
+             ((1, 7), (1, 8), (1, 9), (2, 0), (2, 1), (2, 2))]
+    (pdfs / f"{stem}.sources.json").write_text(json.dumps({"pages": scans}))
+    imp.import_engine(out, "paddle", home, pdfs=pdfs)
+    unit, debates = _passages(home, stem)
+    passages = [p for _, ps in debates for p in ps]
+    assert unit.pdf_url == unit.details_url == "https://archive.org/details/sim_globe_june-1"
+    links = [p.pdf_url for p in passages]
+    assert links[0] == f"{scans[0]}/mode/1up" and links[-1] == f"{scans[5]}/mode/1up"
+    assert set(links) <= {f"{x}/mode/1up" for x in scans}
+    (pdfs / f"{stem}.sources.json").write_text(json.dumps({"pages": scans[:-1]}))
+    with pytest.raises(SystemExit, match="names 5 pages; the PDF has 6"):
+        imp.import_engine(out, "paddle", home, pdfs=pdfs)
+    (pdfs / f"{stem}.sources.json").write_text(json.dumps({"pages": ["http://x.example/1"] * 6}))
+    with pytest.raises(SystemExit, match="not a page of an Internet Archive"):
+        imp.import_engine(out, "paddle", home, pdfs=pdfs)
+
+
 def test_missing_pages_stop_a_pdf_and_resume_does_the_rest(tmp_path):
     out, home = tmp_path / "out", tmp_path / "home"
     a, b, c = "congress-37-session-1", "congress-37-session-3-part-1", "congress-38-session-1-part-1"

@@ -577,6 +577,17 @@ def test_an_imported_globe_unit_gets_the_leaf_trace_and_local_scans():
     assert len({c.pdf_start for c in t.chunks}) == 4  # placed by the #page= links
 
 
+def test_an_imported_unit_made_of_other_scans_is_placed_by_its_own_pages():
+    raw = trial_raw()
+    for i, page in enumerate(raw.summary["pages"]):  # leaf numbers that are nothing like the PDF's
+        page["link"] = f"https://archive.org/details/sim_globe_{i // 2}/page/n{40 + i}"
+    raw.summary["pdf_url"] = "https://archive.org/details/sim_globe_0"
+    t = trace(raw, DEFAULT_REGISTRY.get("globe-dots"), cfg())
+    assert t.scan == "local"
+    _check_placed(t)
+    assert len({c.pdf_start for c in t.chunks}) == 4
+
+
 @pytest.fixture
 def trial_home(tmp_path) -> Path:
     h = tmp_path / "CRECSearch-ocrtest"

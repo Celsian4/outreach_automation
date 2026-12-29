@@ -103,12 +103,12 @@ def check_pdfs(s: Settings) -> None:
     """Stop, naming them, if any PDF doesn't open or has a name the import couldn't read."""
     import pypdfium2 as pdfium
 
-    parse, bad, total = _import_ocr().parse_name, [], 0
+    ocr, bad, total = _import_ocr(), [], 0
     paths = sorted((s.trial / "pdfs").glob("*.pdf"))
     if not paths:
         raise SystemExit(f"No PDFs in {s.trial / 'pdfs'}: put them there first (is Google Drive connected?).")
     for path in paths:
-        if parse(path.stem) is None:
+        if ocr.parse_name(path.stem) is None:
             bad.append(f"  {path.name}: rename it like congress-37-session-2-part-2.pdf or "
                        "congress-37-session-2-appendix.pdf")
             continue
@@ -119,8 +119,13 @@ def check_pdfs(s: Settings) -> None:
         except pdfium.PdfiumError as exc:
             bad.append(f"  {path.name}: not a readable PDF, download it again ({exc})")
             continue
+        try:
+            links = ocr.page_links(s.trial / "pdfs", path.stem, pages)
+        except (SystemExit, ValueError, KeyError) as exc:
+            bad.append(f"  {path.stem}{ocr.SOURCES}: {exc}")
+            continue
         total += pages
-        say(f"  {path.name}: {pages:,} pages")
+        say(f"  {path.name}: {pages:,} pages{' (Internet Archive scans)' if links else ''}")
     if bad:
         raise SystemExit("Fix these files first; nothing was started:\n" + "\n".join(bad))
     say(f"{len(paths)} PDFs, {total:,} pages.")
