@@ -1032,3 +1032,33 @@ def test_passage_meta_passage_and_chambers(fts_corpus):
     assert fts_corpus.passage("nope") is None
     assert fts_corpus.chambers() == {"CRECB-scanned": {"senate", "house"}, "globe": {"house"},
                                      "statutes": {"public-law"}}
+
+
+def test_required_phrases_must_all_be_in_a_match(ix):
+    add(ix, f.unit("U1"), ["free silver coinage", "silver that is free", "free silver and the gold standard",
+                           "the gold standard alone"])
+
+    def texts(terms, phrases, flt=ALL):
+        return sorted(p.text for p in ix.passages([r for r, _ in ix.fts(terms, flt, 10, phrases=phrases)]))
+
+    assert texts([], ["free silver"]) == ["free silver and the gold standard", "free silver coinage"]
+    assert texts(["gold"], ["free silver"]) == ["free silver and the gold standard", "free silver coinage"]
+    assert texts([], ["free silver", "gold standard"]) == ["free silver and the gold standard"]
+    assert texts(["free"], ["silver gold"]) == []
+    assert texts([], ["free silver"], IndexFilters(sources={"globe"})) == []
+
+
+def test_phrase_rows_are_every_passage_with_all_the_phrases(ix):
+    add(ix, f.unit("U1"), ["free silver coinage", "silver that is free", "free silver and the gold standard"])
+    by_text = {p.text: r for r in range(1, 4) for p in ix.passages([r])}
+    rows = ix.phrase_rows(["free silver"])
+    assert rows.dtype == np.int64
+    assert rows.tolist() == sorted([by_text["free silver coinage"], by_text["free silver and the gold standard"]])
+    assert ix.phrase_rows(["free silver", "gold standard"]).tolist() == [by_text["free silver and the gold standard"]]
+    assert ix.phrase_rows(["no such words"]).tolist() == []
+
+
+def test_very_many_phrases(ix):
+    add(ix, f.unit("U1"), ["word17 appears"])
+    many = [f"word{i}" for i in range(700)]
+    assert ix.phrase_rows(many).tolist() == [] and ix.fts(["word17"], ALL, 10, phrases=many) == []

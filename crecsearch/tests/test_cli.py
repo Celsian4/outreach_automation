@@ -812,3 +812,14 @@ def test_search_session_sees_sources_indexed_while_it_runs(env, capsys):
 def test_search_session_without_an_index_does_not_load_the_model(env, capsys):
     assert env("search") == 1
     assert "No index" in capsys.readouterr().err and env.embedders == 0
+
+
+def test_search_session_keeps_the_quotes_around_a_phrase(env, capsys):
+    """The quotes make the phrase required, so they must reach the search."""
+    _indexed(env, capsys)
+    env.lines = ['"no such phrase" tariff', 'Lincoln\'s "tariff" -n 1', '"tariff" --chamber "senate" --from "1800"']
+    assert env("search") == 0
+    out, err = capsys.readouterr()
+    assert "No debates found for '\"no such phrase\" tariff'" in out
+    assert "1 debates for 'Lincoln\\'s \"tariff\"'" in out or '1 debates for \'Lincoln\\\'s "tariff"\'' in out
+    assert err == ""  # an option's value may be quoted, as before

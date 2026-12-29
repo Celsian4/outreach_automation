@@ -773,3 +773,38 @@ def test_what_the_index_holds_is_read_once_per_index(make_app, record_home, tmp_
     build_index(incoming, tag="B")
     swap_in(incoming, record_home)
     assert "1875" in c.get("/record").text and len(calls) == 2  # a new index is read afresh
+
+
+# ---- words in quotes -----------------------------------------------------------------------------
+def test_quoted_words_are_required_and_the_page_says_so(rec):
+    loose = results(rec).text
+    assert "Every passage has" not in loose
+    page = results(rec, q='"imported wool"').text
+    assert CARD in page and "Every passage has \u201cimported wool\u201d." in page
+    texts = [html.unescape(re.sub(r"<[^>]+>", "", q)) for q in re.findall(r"<blockquote[^>]*>(.*?)</blockquote>", page, re.S)]
+    assert texts and all("imported wool" in t.lower() for t in texts)
+    assert re.search(r"<mark>imported wool</mark>", page, re.I)
+
+
+def test_quoted_words_found_nowhere_say_how_to_widen(rec):
+    page = results(rec, q='"tariff <b>zebra" "wool" wool').text
+    assert CARD not in page and "Nothing matched" not in page
+    assert "No passage in the sources and years chosen has \u201ctariff &lt;b&gt;zebra\u201d and \u201cwool\u201d. Take the quotes off to search by topic." in page
+
+
+def test_the_form_says_what_quotes_do(rec):
+    assert "Put words in quotes to see only passages that have them." in rec.get("/record").text
+
+
+def test_an_excerpt_opens_at_the_quoted_phrase():
+    text = "wool " + "filler words here " * 60 + "the free silver men " + "more words here " * 60
+    at = text.index("free silver")
+    cut, spans, _before, _after = ws.excerpt(text, [(0, 4), (at, at + 11)], 120, at=(at, at + 11))
+    assert "free silver" in cut and [cut[a:b] for a, b in spans] == ["free silver"]
+
+
+def test_the_page_pane_and_whole_debate_light_the_phrase(rec):
+    params = {"p": "U1-d0-p0", "q": '"imported wool"'}
+    assert "<mark>imported wool</mark>" in rec.get("/record/pane", params=params).json()["text"].lower()
+    whole = rec.get("/record/debate/U1-d0", params={"q": '"imported wool"'}).text
+    assert "<mark>imported wool</mark>" in whole.lower()

@@ -33,7 +33,6 @@ from crecsearch.index import IndexMissing
 from crecsearch.locate import page_count, page_words, place
 from crecsearch.model import Passage
 from crecsearch.pagecache import PageLink, PdfCache, can_render, page_link
-from crecsearch.search import query_words
 
 from webapp.search import MAX_QUERY, RecordSearch, marked
 
@@ -97,8 +96,7 @@ class PagePane:
         """What the pane shows. `quick`: don't download anything; when the page isn't kept yet,
         answer the text with `pending` naming who the page will be asked of (the pane shows the
         text, then asks again without `quick`)."""
-        words = query_words(q[:MAX_QUERY])
-        spans = search_mod.highlights([passage.text], words)[0] if words else []
+        spans = search_mod.highlights([passage.text], search_mod.highlight_terms(q))[0]
         link = passage.pdf_url if passage.pdf_url.startswith("https://") else None
         out = {"kind": "text", "citation": passage.citation, "pdf_url": link, "text": str(marked(passage.text, spans)),
                "page": None, "pages": None, "image": None, "bands": [], "marks": [], "note": None,
