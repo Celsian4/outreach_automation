@@ -511,6 +511,13 @@ class GlobeSource:
         self.imported = imported
         self.years = (FIRST_YEAR, LAST_YEAR)
         self.edition = "bound"
+        # how the source describes itself to people searching (crecsearch.groups.source_info)
+        self.label = "Congressional Globe (new scan reading)" if imported else "Congressional Globe"
+        self.about = "Debates in Congress from 1833 to 1873, before the Congressional Record began."
+        self.text_from = ("Text read by newer software from the Library of Congress's page scans."
+                          if imported else
+                          "Text read from Internet Archive scans of microfilm, so some words are misread.")
+        self.cite = "Cong. Globe, 39th Cong., 1st Sess. 2544 (1866)"
         self._items: list[dict] | None = None
         self._lock = threading.Lock()
 

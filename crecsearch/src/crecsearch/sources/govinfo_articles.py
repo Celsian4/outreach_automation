@@ -280,5 +280,15 @@ class ArticleSource:
 
 CREC = ArticleSource("CREC", "CREC", "daily", (DAILY_FROM, None))  # issues listed by date
 CRECB_DIGITAL = ArticleSource("CRECB-digital", "CRECB", "bound", (DIGITAL_BOUND_FROM, None))
+# how the sources describe themselves to people searching (crecsearch.groups.source_info)
+CREC.label = "Congressional Record (daily edition)"
+CREC.about = "The official record of what was said in Congress, as printed each day."
+CREC.text_from = "GovInfo's digital text."
+CREC.cite = "171 Cong. Rec. S7609 (daily ed. Sept. 3, 2025)"
+CRECB_DIGITAL.label = "Congressional Record (bound volumes, digital)"
+CRECB_DIGITAL.about = ("The official record of what was said in Congress, as printed in the "
+                       "permanent bound volumes.")
+CRECB_DIGITAL.text_from = "GovInfo's digital text."
+CRECB_DIGITAL.cite = "151 Cong. Rec. 1234 (2005)"
 register(CREC)
 register(CRECB_DIGITAL)

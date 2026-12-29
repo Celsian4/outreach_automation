@@ -1,10 +1,10 @@
-# Runs the tests on every pull request and on pushes to the two long-lived branches.
+# Runs the tests on every pull request and on pushes to main.
 name: tests
 
 on:
   pull_request:
   push:
-    branches: [main, feature/templatemerge]
+    branches: [main]
 
 permissions:
   contents: read

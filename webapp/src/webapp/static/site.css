@@ -17,6 +17,7 @@ h3 { font-size: 1rem; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .stack { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
 .stack label { display: flex; flex-direction: column; gap: 4px; }
+.stack label.tick { flex-direction: row; align-items: center; gap: 8px; }
 .narrow { max-width: 340px; }
 form.inline { display: inline; margin: 0; }
 input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }

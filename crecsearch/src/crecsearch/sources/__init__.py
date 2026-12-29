@@ -44,7 +44,9 @@ class Source(Protocol):
     each day of calendar `year` it has published and the package ids printing it (for the bound
     edition, the ids its `list_units` gives, so the indexer can tell which days its listings
     hold); daily and bound sources that have it take part in preferring the bound edition (see
-    crecsearch.indexer)."""
+    crecsearch.indexer). Optionally it describes itself to people searching with `label`,
+    `about`, `text_from` and `cite` (and `group`, `chambers`, `hidden_chambers`,
+    `chamber_labels`), read by crecsearch.groups."""
     name: str
     years: tuple[int, int | None]
     edition: str  # "bound" or "daily"

@@ -3,7 +3,7 @@
     python -m webapp.cli [--data DIR] add-user NAME [--no-totp]
     python -m webapp.cli [--data DIR] reset-password NAME
     python -m webapp.cli [--data DIR] set-totp NAME on|off
-    python -m webapp.cli [--data DIR] remove-user NAME   (account, sessions and batches)
+    python -m webapp.cli [--data DIR] remove-user NAME   (account, sessions, batches and past searches)
     python -m webapp.cli [--data DIR] cleanup    (expired sessions, batches idle > batch_hours,
                                                   audit log entries older than audit_days)
 """
@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from webapp import auth, db
+from webapp import auth, db, history
 from webapp.batches import BATCHES, BatchStore
 
 DATA_ENV = "TEMPLATEMERGE_DATA"
@@ -39,7 +39,7 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("state", choices=["on", "off"])
     t.add_argument("--uri-file", help="write the otpauth:// URI to this file (mode 600) "
                    "instead of printing it")
-    d = sub.add_parser("remove-user", help="delete an account, its sessions and its batches")
+    d = sub.add_parser("remove-user", help="delete an account, its sessions, its batches and its past searches")
     d.add_argument("name")
     sub.add_parser("cleanup", help="delete expired sessions, batches idle longer than the "
                    "batch_hours setting and audit log entries older than audit_days")
@@ -95,7 +95,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "remove-user":
             name = auth.remove_user(conn, args.name)
             batches = BatchStore(Path(args.data) / BATCHES).delete_owner(name)
-            print(f"Removed {name}: their sessions ended and {batches} batch(es) were deleted.")
+            searches = history.clear(conn, name)
+            print(f"Removed {name}: their sessions ended, and {batches} batch(es) and {searches} past search(es) "
+                  "were deleted.")
         elif args.command == "cleanup":
             now = time.time()
             removed = auth.cleanup(conn, now=now)

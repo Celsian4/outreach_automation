@@ -8,7 +8,7 @@ import pytest
 from crecsearch import search as search_mod
 from crecsearch.embed import quantize
 from crecsearch.index import Index
-from crecsearch.search import Filters, SearchResult, SearchSettings, search
+from crecsearch.search import Filters, SearchResult, SearchSettings, open_page, rank, search
 from crecsearch.testing import factories as f
 from crecsearch.testing.fakes import FakeEmbedder
 
@@ -387,3 +387,91 @@ def test_top_k_ties_break_by_rowid():
     ids = np.array([40, 10, 30, 20, 50], dtype=np.int64)
     s, i = search_mod._top(scores, ids, 3)
     assert sorted(zip(i.tolist(), s.tolist())) == [(10, 9), (20, 5), (50, 7)]
+
+
+# ---- rank once, open a slice, time each step -------------------------------------------------
+
+def _nine(tmp_path, emb):
+    units = [(f.unit(f"U{i}"), [[f"tariff {'wool ' * (i % 3)}{filler('n', i, 3 + i)}", filler("x", i)]])
+             for i in range(9)]
+    return build(tmp_path / "h", units, emb)
+
+
+@pytest.mark.parametrize("meaning_pct", [0, 70, 100])
+def test_rank_then_open_equals_search(tmp_path, emb, meaning_pct):
+    ix = _nine(tmp_path, emb)
+    try:
+        s = SearchSettings(meaning_pct=meaning_pct, results=5)
+        ranking = rank(ix, emb, "tariff wool", filters=ALL, settings=s)
+        hits, ms = open_page(ix, ranking, 0, s.results)
+        assert hits == search(ix, emb, "tariff wool", filters=ALL, settings=s).debates
+        assert len(hits) == 5 and ms >= 0
+        assert ranking.query == "tariff wool" and ranking.words == ("tariff", "wool")
+    finally:
+        ix.close()
+
+
+def test_open_page_slices_join_up(tmp_path, emb):
+    ix = _nine(tmp_path, emb)
+    try:
+        r = rank(ix, emb, "tariff", filters=ALL, settings=SETTINGS)
+        whole = open_page(ix, r, 0, 9)[0]
+        assert len(whole) == 9
+        assert whole == open_page(ix, r, 0, 4)[0] + open_page(ix, r, 4, 5)[0]
+        assert open_page(ix, r, 9, 5)[0] == []
+        assert open_page(ix, r, -3, 2)[0] == whole[:2]
+        assert open_page(ix, r, 0, 0)[0] == []
+    finally:
+        ix.close()
+
+
+def test_keep_cuts_the_list_and_reports_how_many_were_found(tmp_path, emb):
+    ix = _nine(tmp_path, emb)
+    try:
+        full = rank(ix, emb, "tariff", filters=ALL, settings=SETTINGS)
+        cut = rank(ix, emb, "tariff", filters=ALL, settings=SETTINGS, keep=2)
+        assert len(full.debates) == full.found == 9
+        assert cut.debates == full.debates[:2] and cut.found == 9
+        assert all(1 <= len(d.hits) <= 3 for d in full.debates)
+    finally:
+        ix.close()
+
+
+def test_each_step_is_timed(tmp_path, emb, monkeypatch):
+    ix = _nine(tmp_path, emb)
+    ticks = iter(range(0, 100_000, 5))  # each look at the clock is 5 s later
+    monkeypatch.setattr(search_mod, "_tick", lambda: next(ticks))
+    try:
+        res = search(ix, emb, "tariff", filters=ALL, settings=SETTINGS)
+        t = res.timings
+        assert min(t.embed, t.scan, t.lookup, t.keyword, t.group, t.open) >= 5000
+        assert t.total == t.embed + t.scan + t.lookup + t.keyword + t.group + t.open
+        both = t.plus(t)
+        assert both.scan == 2 * t.scan and both.total == 2 * t.total
+        off = search(ix, emb, "tariff", filters=ALL, settings=SearchSettings(meaning_pct=0)).timings
+        assert off.embed == off.scan == off.lookup == 0 and off.keyword > 0  # a step that did not run
+    finally:
+        ix.close()
+
+
+def test_rank_uses_a_vector_it_is_given(tmp_path, emb):
+    class NoQuery(FakeEmbedder):
+        def query(self, text):
+            raise AssertionError("embedded again")
+
+    ix = _nine(tmp_path, emb)
+    try:
+        r = rank(ix, NoQuery(DIMS), "tariff", filters=ALL, settings=SETTINGS, qvec=emb.query("tariff"))
+        assert r.debates == rank(ix, emb, "tariff", filters=ALL, settings=SETTINGS).debates
+        assert r.timings.embed == 0
+    finally:
+        ix.close()
+
+
+def test_empty_query_ranks_nothing(tmp_path, emb):
+    ix = _nine(tmp_path, emb)
+    try:
+        r = rank(ix, emb, "   ", filters=ALL, settings=SETTINGS)
+        assert r.debates == () and r.found == 0 and open_page(ix, r, 0, 5)[0] == []
+    finally:
+        ix.close()

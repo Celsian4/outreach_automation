@@ -517,6 +517,14 @@ class StatutesSource:
         self.group = "Statutes at Large"
         self.chambers = KINDS
         self.hidden_chambers = ("private-law",)  # shown with `search --private`
+        # how the source describes itself to people searching (crecsearch.groups.source_info)
+        self.label = "Statutes at Large"
+        self.about = "Every law and resolution of Congress as officially printed, from 1789 on."
+        self.text_from = "GovInfo's digital text. Not a scan."
+        self.cite = "Act of June 25, 1910, ch. 386, 36 Stat. 814"
+        self.chamber_labels = {"public-law": "Public laws", "private-law": "Private laws",
+                               "resolution": "Resolutions", "proclamation": "Proclamations",
+                               "treaty": "Treaties", "other": "Other"}
         self._volumes: OrderedDict[int, dict[str, Statute]] = OrderedDict()
         self._lock = threading.Lock()
         self._loading: dict[int, threading.Lock] = {}

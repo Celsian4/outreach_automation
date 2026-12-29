@@ -12,7 +12,7 @@
 
 **Execution:** task by task in one session, then one independent review of the whole branch, as for the core.
 
-**Gates:** Task 1 starts only after `ContactBookSelfTest` passes on the work PC; fix whatever it finds first. Code inside Outlook uses Outlook's own Application, so nothing has to be checked about Excel driving Outlook, and there is no setting for where emails are generated.
+**Gates:** `ContactBookSelfTest` had to pass on the work PC first; Carter reported on 2026-12-29 that it did. Code inside Outlook uses Outlook's own Application, so nothing has to be checked about Excel driving Outlook, and there is no setting for where emails are generated.
 
 ## Global Constraints
 
@@ -72,7 +72,7 @@ Words used below: an **entry** is one amicus on a list, a `TMMap` with `Amicus` 
 
 `Connect` opens the file, reads the version, and when it is older: `BackUp`, then each step whose `Probe` (`SELECT [OnList] FROM [Listings] WHERE 1 = 0`) fails, then in one transaction the counters of the new tables, `SeedNew` and the version. Probing makes an upgrade that was cut off finish at the next opening. `BackUp` closes and reopens the file through the private opening that `Connect` also uses, so it can't start an upgrade itself. `SeedNew` adds only what version 2 brought, so a heading or status the person deleted stays deleted; it removes `export_records_contacted`.
 
-- [ ] **Step 1: Merge `origin/feature/templatemerge` into the branch**, or `origin/feature/email-viewer` (one commit on top of it) while the email viewer isn't merged; Part 3 uses it. `docs/build-decisions.md` conflicts: keep both sides' lines. Run `contactbook/scripts/check_vba.sh`; expected `Passed 537`. Commit.
+- [x] **Step 1:** `origin/main` merged into the branch on 2026-12-29 (it is the working branch now). `contactbook/scripts/check_vba.sh`: `Passed 683`.
 - [ ] **Step 2: Failing tests** in `CB_TestUpgrade`
   - `Statements`: `CreateStatements(1)` has no `OnList` and no `[Sheets]`; `CreateStatements(2)` has both; `UpgradeSteps(1)` holds one statement per new column (Access adds one at a time), such as `ALTER TABLE [Listings] ADD COLUMN [OnList] VARCHAR(255)`, and one per new table; `UpgradeSteps(2)` is empty.
   - `UpgradesOnOpening`: a fake book with no version row logs, in order, close, copy, open, the steps, `begin`, the version, `commit`; the messages from `BackUp` tests still pass.

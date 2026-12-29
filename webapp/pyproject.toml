@@ -22,6 +22,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
+# page pictures for "See it on the page" (pypdfium2 and pillow); without it the pane shows text
+pages = ["crecsearch[viewer]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
