@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import date
 
@@ -8,6 +9,7 @@ import numpy as np
 import pytest
 
 from crecsearch import index as index_mod
+from crecsearch import table as table_mod
 from crecsearch.config import DEFAULTS, Config
 from crecsearch.index import Index, IndexFilters, IndexMissing, ReadOnlyIndex, swap_in
 from crecsearch.testing import factories as f
@@ -873,17 +875,109 @@ def _keyword_statements(ix: Index, run) -> list[str]:
     return got, [s for s in seen if "passages_fts MATCH" in s]
 
 
-@pytest.mark.parametrize("flt,found", [(IndexFilters(sources={"statutes"}), 2),      # few of the matches pass
-                                       (IndexFilters(year_from=1900), 0),            # none does
-                                       (IndexFilters(chambers={"house"}), 0)])
-def test_fts_never_ranks_the_matches_more_than_twice(fts_few_pass, monkeypatch, flt, found):
-    # a filter that passes few of the best matches: one look at the ranking, then one joined query,
-    # however many matches there are (it used to rank them all again for every eight times more rows)
-    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+READS_PASSAGE_ROWS = re.compile(r"\b(FROM|JOIN) passages\b(?!_)")
+
+
+@pytest.fixture
+def fts_mixed(tmp_path):
+    """Laws of two kinds turn about in one volume, after a Record unit: 40 private laws that say
+    "tariff" three times, and between them 40 public laws that say it once in a long passage, so a
+    public-law filter passes none of the best matches."""
+    home = tmp_path / "mixed"
+    record = f.unit("R1880", source="CRECB-scanned", day=date(1880, 2, 3), chamber="senate", edition="bound")
+    law = f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound")
+    with Index(home) as ix:
+        add(ix, record, _fts_texts("r", 30), seed=1)
+        dps = []
+        for i in range(80):
+            private = i % 2 == 0
+            d = f.replace(f.debate(law, i), chamber="private-law" if private else "public-law")
+            text = "tariff tariff tariff p%d" % i if private else "tariff " + " ".join(f"law{i}w{j}" for j in range(30 + i))
+            dps.append((d, [f.passage(d, 0, text)]))
+        ix.add(law, dps, f.vectors_for(dps, seed=2))
+        ix.flush_shards()
+    index = Index(home, readonly=True)
+    yield index
+    index.close()
+
+
+def _all_statements(ix: Index, run):
+    """What `run` returned, and every statement it sent to the database."""
+    seen: list[str] = []
+    ix.conn.set_trace_callback(seen.append)
+    try:
+        return run(), seen
+    finally:
+        ix.conn.set_trace_callback(None)
+
+
+@pytest.mark.parametrize("flt", FTS_FILTERS)
+def test_fts_reads_no_row_of_the_passages_table(fts_corpus, monkeypatch, flt):
+    # which passages pass a filter comes from the passage table in memory, however few pass
+    fts_corpus.table()
+    for least in (index_mod._FTS_FETCH_MIN, 2):
+        monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", least)
+        for words in (["tariff"], ["tariff", "wool", "duty"]):
+            got, seen = _all_statements(fts_corpus, lambda: fts_corpus.fts(words, flt, 5))
+            assert got == reference_fts(fts_corpus, words, flt, 5)
+            assert [s for s in seen if READS_PASSAGE_ROWS.search(s)] == []
+
+
+def test_fts_ranks_only_the_stretch_a_source_sits_in(fts_few_pass):
+    # the three Statutes passages come after 600 of the Record: only their rowids are ranked
+    fts_few_pass.table()
+    flt = IndexFilters(sources={"statutes"})
+    first, last = fts_few_pass.conn.execute("SELECT min(id), max(id) FROM passages WHERE source='statutes'").fetchone()
     got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 2))
-    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 2) and len(got) == found
-    assert got == filtered_by_hand(fts_few_pass, ["tariff"], flt, 2)
-    assert len(statements) == 2 and "JOIN passages" in statements[1] and "JOIN passages" not in statements[0]
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 2) == filtered_by_hand(fts_few_pass, ["tariff"], flt, 2)
+    assert len(got) == 2 and len(statements) == 1
+    assert f"rowid BETWEEN {first} AND {last}" in statements[0] and "JOIN passages" not in statements[0]
+
+
+@pytest.mark.parametrize("flt", [IndexFilters(year_from=1900), IndexFilters(chambers={"house"}),
+                                 IndexFilters(sources={"nosuch"})])
+def test_fts_asks_the_keyword_index_nothing_when_no_passage_passes(fts_few_pass, flt):
+    fts_few_pass.table()
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 2))
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 2) == [] and statements == []
+
+
+def test_fts_takes_every_match_of_a_stretch_once_when_few_of_its_best_pass(fts_mixed, monkeypatch):
+    # public laws rank below the private laws they sit between: one ranked look at the stretch, then
+    # one pass over its matches, the filter applied from memory (never a join to `passages`, never
+    # a look at the Record's rows before the laws)
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    fts_mixed.table()
+    flt = IndexFilters(chambers={"public-law"}, sources={"statutes"})
+    first, last = fts_mixed.conn.execute("SELECT min(id), max(id) FROM passages WHERE chamber='public-law'").fetchone()
+    for limit, found in ((2, 2), (5, 5)):
+        got, statements = _keyword_statements(fts_mixed, lambda: fts_mixed.fts(["tariff"], flt, limit))
+        assert got == reference_fts(fts_mixed, ["tariff"], flt, limit) == filtered_by_hand(fts_mixed, ["tariff"], flt, limit)
+        assert len(got) == found and len(statements) == 2
+        assert all(f"rowid BETWEEN {first} AND {last}" in s and "JOIN passages" not in s for s in statements)
+        assert "LIMIT" in statements[0] and "LIMIT" not in statements[1]
+    # a ranked look that takes in every match of the stretch needs no second pass
+    got, statements = _keyword_statements(fts_mixed, lambda: fts_mixed.fts(["tariff"], flt, 60))
+    assert got == reference_fts(fts_mixed, ["tariff"], flt, 60) and len(got) == 40 and len(statements) == 1
+    # when enough of the best do pass, the ranked look is all there is
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2000)
+    got, statements = _keyword_statements(fts_mixed, lambda: fts_mixed.fts(["tariff"], flt, 5))
+    assert got == reference_fts(fts_mixed, ["tariff"], flt, 5) and len(statements) == 1
+
+
+def test_fts_is_right_when_a_filter_s_passages_lie_in_several_stretches(fts_corpus, monkeypatch):
+    # every gap its own stretch, and none: the same rows either way
+    for share in (10 ** 9, 1):
+        monkeypatch.setattr(table_mod, "GAP_SHARE", share)
+        table_mod._tables.clear()
+        for least in (2, 2000):
+            monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", least)
+            for flt in FTS_FILTERS:
+                for words in (["tariff"], ["tariff", "wool", "duty"]):
+                    for limit in (1, 5, 500):
+                        assert fts_corpus.fts(words, flt, limit) == reference_fts(fts_corpus, words, flt, limit) \
+                            == filtered_by_hand(fts_corpus, words, flt, limit)
+    table_mod._tables.clear()
 
 
 def test_fts_ranks_once_when_the_filter_passes_enough(fts_few_pass):

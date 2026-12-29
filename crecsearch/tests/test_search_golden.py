@@ -151,6 +151,27 @@ def test_rank_then_open_returns_what_search_did_before_the_split(tmp_path_factor
         ix.close()
 
 
+def test_ranking_reads_no_row_of_the_passages_table(tmp_path_factory):
+    # the facts a ranking needs about a passage (its debate, chamber, source and year) come from the
+    # passage table in memory; the rows of `passages`, where the text is, are read only to open results
+    import re
+
+    reads_rows = re.compile(r"\b(FROM|JOIN) passages\b(?!_)")
+    ix, model = _index(tmp_path_factory), Hashed()
+    try:
+        ix.table()
+        seen: list[str] = []
+        ix.conn.set_trace_callback(seen.append)
+        for q, s, flt in cases():
+            del seen[:]
+            ranking = search_mod.rank(ix, model, q, filters=flt, settings=s)
+            assert [st for st in seen if reads_rows.search(st)] == [], (q, s, flt)
+            assert ranking.found == 0 or any("passages_fts" in st or "shards" in st for st in seen)
+    finally:
+        ix.conn.set_trace_callback(None)
+        ix.close()
+
+
 if __name__ == "__main__":
     import tempfile
 

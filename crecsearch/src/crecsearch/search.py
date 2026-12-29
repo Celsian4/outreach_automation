@@ -191,7 +191,8 @@ def rank(index: Index, embedder, query: str, *, filters: Filters, settings: Sear
     if not fused:
         return replace(empty, timings=timings)
     t = _tick()
-    facts.update(index.passage_facts([r for r in fused if r not in facts]))
+    table = index.table()
+    facts.update(table.facts([r for r in fused if r not in facts]))
     if not matched:  # meaning side off or found nothing: the keyword list decides what matched
         for rowid in keyword:
             if rowid in facts:
@@ -202,7 +203,7 @@ def rank(index: Index, embedder, query: str, *, filters: Filters, settings: Sear
     for rowid, score in fused.items():
         if rowid in facts:
             by_debate.setdefault(facts[rowid][0], []).append((score / best, rowid))
-    totals = index.debate_totals(list(by_debate))
+    totals = table.totals([hits[0][1] for hits in by_debate.values()])
     above_set = set(above) if w > 0 else set()
     is_match = (lambda r: r in above_set) if above_set else (lambda r: True)
 
@@ -263,6 +264,8 @@ def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
     if not q.any():
         return [], [], {}, _ms(started), 0.0
     sources = None if filters.sources is None else sorted(filters.sources)
+    table = index.table()
+    in_chambers = None if filters.chambers is None else table.passing(None, None, filters.chambers, None)
     best = 0
     top_s, top_i = empty, empty
     kept_s, kept_i = empty, empty
@@ -279,8 +282,9 @@ def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
         scores, sids = scores[keep], np.asarray(ids, dtype=np.int64)[keep]
         if not len(scores):
             continue
-        if filters.chambers is not None:
-            ch_s, ch_i = _in_chambers(index, scores, sids, filters.chambers, max(k, 1))
+        if in_chambers is not None:
+            wanted = in_chambers.of(sids)
+            ch_s, ch_i = _top(scores[wanted], sids[wanted], max(k, 1))
         else:
             ch_s, ch_i = scores, sids
         if len(ch_s):
@@ -300,7 +304,7 @@ def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
     kept_s, kept_i = kept_s[final], kept_i[final]
     scan_ms = _ms(started)
     looking = _tick()
-    facts = index.passage_facts(kept_i.tolist())
+    facts = table.facts(kept_i)
     alive = np.array([int(i) in facts and (filters.chambers is None or facts[int(i)][1] in filters.chambers)
                       for i in kept_i], dtype=bool)
     kept_s, kept_i = kept_s[alive], kept_i[alive]
@@ -326,21 +330,6 @@ def _top(scores: np.ndarray, ids: np.ndarray, k: int) -> tuple[np.ndarray, np.nd
     tied = tied[np.argsort(ids[tied], kind="stable")[:k - len(over)]]
     sel = np.concatenate([over, tied])
     return scores[sel], ids[sel]
-
-
-def _in_chambers(index: Index, scores: np.ndarray, ids: np.ndarray, chambers, k: int):
-    """The shard's best k rows in the given chambers: look up chambers best-first, fetching more as needed."""
-    order = np.lexsort((ids, -scores))
-    kept: list[int] = []
-    fetch, done = max(k * 2, 64), 0
-    while len(kept) < k and done < len(order):
-        batch = order[done:done + fetch]
-        found = index.passage_facts(ids[batch].tolist())
-        kept.extend(int(i) for i in batch if found.get(int(ids[i]), ("", ""))[1] in chambers)
-        done += len(batch)
-        fetch *= 2
-    kept_arr = np.array(kept[:k], dtype=np.int64)
-    return scores[kept_arr], ids[kept_arr]
 
 
 def highlights(texts: list[str], words: list[str]) -> list[list[tuple[int, int]]]:

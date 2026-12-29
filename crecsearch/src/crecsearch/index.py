@@ -22,6 +22,7 @@ from typing import Iterable, Iterator, Sequence
 
 import numpy as np
 
+from crecsearch import table as table_mod
 from crecsearch.config import DEFAULTS, Config
 from crecsearch.model import Debate, Passage, Unit
 
@@ -31,7 +32,9 @@ OLD_AFTER_SECONDS = 600
 _READ_TRIES = 5
 _OPEN_TRIES = 5
 _CHUNK = 500
-_FTS_FETCH_MIN = 2000  # ranked keyword rows checked against the filters at first (then 8x more)
+_FTS_FETCH_MIN = 2000  # ranked keyword rows of a mixed stretch checked against the filters, at least
+_FTS_READ_ROWS = 100_000  # unranked matches taken at a time
+_FTS_MATCHES = "SELECT rowid, bm25(passages_fts) AS score FROM passages_fts WHERE passages_fts MATCH ?"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS units(
@@ -611,41 +614,75 @@ class Index:
     def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int) -> list[tuple[int, float]]:
         """Keyword search: (passage rowid, BM25 score, higher is better), best first.
 
-        The matches are ranked inside the keyword index alone; only the best ones are then looked
-        up in `passages`, to drop rows the filters exclude (and rows that are gone). When that
-        leaves too few, the filters pass few of the matches: one query that joins every match to
-        `passages` and filters there gives the answer (ranking ever more rows to find the few
-        that pass costs far more, since each longer look ranks all the matches again)."""
+        Which passages pass the filters comes from the passage table in memory, never from the
+        rows of `passages`. The matches are ranked inside the keyword index, and only in the
+        stretches of rowids where passing passages lie (`Passing.stretches`): a source's passages
+        sit together, so a search of the Statutes does not score the matches of the debates. In a
+        stretch where every passage passes, the best `limit` matches are the answer. In a mixed
+        one, a longer ranked look is tried first; if too few of its rows pass, every match of the
+        stretch is taken once, unranked, and the filter and the ranking are done here."""
         expr = _match_expression(query_terms)
         if not expr or limit <= 0:
             return []
-        filters = filters or IndexFilters()
-        unfiltered = (filters.year_from is None and filters.year_to is None
-                      and filters.chambers is None and filters.sources is None)
-        fetch = limit if unfiltered else max(limit * 8, _FTS_FETCH_MIN)
-        rows = self.conn.execute(
-            "SELECT rowid, bm25(passages_fts) AS score FROM passages_fts "
-            "WHERE passages_fts MATCH ? ORDER BY score, rowid LIMIT ?", (expr, fetch)).fetchall()
-        meta = self.passage_meta(r for r, _ in rows)
-        kept = [(r, -float(score)) for r, score in rows if r in meta and _passes(meta[r], filters)]
-        if len(kept) >= limit or len(rows) < fetch:
-            return kept[:limit]
-        sql = ("SELECT p.id, bm25(passages_fts) AS score FROM passages_fts "
-               "JOIN passages p ON p.id = passages_fts.rowid WHERE passages_fts MATCH ?")
-        params: list = [expr]
-        if filters.year_from is not None:
-            sql += " AND p.year >= ?"
-            params.append(filters.year_from)
-        if filters.year_to is not None:
-            sql += " AND p.year <= ?"
-            params.append(filters.year_to)
-        for column, values in (("chamber", filters.chambers), ("source", filters.sources)):
-            if values is not None:
-                values = sorted(values)
-                sql += f" AND p.{column} IN ({','.join('?' * len(values))})"
-                params += values
-        return [(rowid, -float(score))
-                for rowid, score in self.conn.execute(sql + " ORDER BY score, p.id LIMIT ?", [*params, limit])]
+        f = filters or IndexFilters()
+        table = self.table()
+        passing = table.passing(f.year_from, f.year_to, f.chambers, f.sources)
+        whole_index = (int(table.ids[0]), int(table.ids[-1])) if len(table.ids) else None
+        found: list[tuple[int, float]] = []
+        for stretch in passing.stretches:
+            where, params = "", [expr]
+            if (stretch.first, stretch.last) != whole_index:
+                where, params = " AND rowid BETWEEN ? AND ?", [expr, stretch.first, stretch.last]
+            fetch = limit if stretch.whole else max(limit * 8, _FTS_FETCH_MIN)
+            rows = self.conn.execute(_FTS_MATCHES + where + " ORDER BY score, rowid LIMIT ?", [*params, fetch]).fetchall()
+            kept = self._passing_rows(rows, passing)
+            if len(kept) < limit and len(rows) == fetch:  # few of the best pass, and there are more matches
+                kept = self._best_passing(self.conn.execute(_FTS_MATCHES + where, params), passing, limit)
+            found += kept[:limit]
+        if len(passing.stretches) > 1:
+            found.sort(key=lambda row: (row[1], row[0]))  # bm25: lower is better; ties by rowid
+        return [(rowid, -score) for rowid, score in found[:limit]]
+
+    @staticmethod
+    def _passing_rows(rows: list[tuple[int, float]], passing: table_mod.Passing) -> list[tuple[int, float]]:
+        if not rows:
+            return []
+        ok = passing.of(np.fromiter((rowid for rowid, _score in rows), dtype=np.int64, count=len(rows)))
+        return [(rowid, float(score)) for (rowid, score), keep in zip(rows, ok.tolist()) if keep]
+
+    @staticmethod
+    def _best_passing(cursor, passing: table_mod.Passing, limit: int) -> list[tuple[int, float]]:
+        """The `limit` best (lowest score, then lowest rowid) passing rows of an unranked run of matches."""
+        rowids, scores = np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64)
+        while rows := cursor.fetchmany(_FTS_READ_ROWS):
+            got = np.array(rows, dtype=np.float64)  # rowids are whole numbers far below 2**53: exact
+            ids = got[:, 0].astype(np.int64)
+            ok = passing.of(ids)
+            rowids, scores = np.concatenate([rowids, ids[ok]]), np.concatenate([scores, got[ok, 1]])
+            if len(rowids) > limit:
+                best = np.lexsort((rowids, scores))[:limit]
+                rowids, scores = rowids[best], scores[best]
+        order = np.lexsort((rowids, scores))
+        return list(zip(rowids[order].tolist(), scores[order].tolist()))
+
+    def table(self) -> table_mod.PassageTable:
+        """Every passage's debate, source, year and chamber, in memory (see `crecsearch.table`). It
+        is read on the first call, which takes a few seconds on a large index, and again only after
+        the index has changed; every opening of the same index in this process shares it."""
+        return table_mod.current(self._stamp(), self.conn)
+
+    def _stamp(self) -> tuple:
+        """What tells one state of the database from another: the file (device, inode), its size and
+        modified time, the change counter SQLite keeps in its header, and this connection's own
+        writes (an index open for writing changes under itself)."""
+        st = os.stat(DB_NAME, dir_fd=self._dir_fd)
+        fd = os.open(DB_NAME, os.O_RDONLY, dir_fd=self._dir_fd)
+        try:
+            counter = os.pread(fd, 4, 24)
+        finally:
+            os.close(fd)
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, counter,
+                0 if self.readonly else self.conn.total_changes)
 
     def passage_meta(self, ids: Iterable[int]) -> dict[int, tuple[str, int, str]]:
         """{passage rowid: (source, year, chamber)}; unknown rowids are left out."""
