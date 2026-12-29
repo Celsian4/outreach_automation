@@ -28,6 +28,7 @@ Public Function RunForm() As String
     MergingAmici
     MergingPeople
     Duplicates
+    Deleting
     RunForm = CB_T.Summary()
     Exit Function
 Failed:
@@ -56,7 +57,7 @@ End Function
 Private Sub Look()
     Dim names As Variant, i As Long, fr As Object
     CB_T.Start "Look"
-    names = Split("btnNew 10 404 90|btnDuplicates 106 404 96|btnApplyMerges 208 404 86|btnSave 310 204 84|btnMergeAmicus 604 204 112|btnNewPerson 310 434 84|btnMergePerson 490 434 112|btnClose 674 434 80", "|")
+    names = Split("btnNew 10 404 90|btnDuplicates 106 404 96|btnApplyMerges 208 404 86|btnSave 310 204 78|btnMergeAmicus 569 204 100|btnDeleteAmicus 674 204 80|btnNewPerson 310 434 78|btnMergePerson 474 434 100|btnDeletePerson 579 434 80|btnClose 674 434 80", "|")
     For i = 0 To UBound(names)
         Set fr = mForm.Ctl(Split(names(i), " ")(0)).Parent
         CB_T.Eq Mid$(fr.Name, 4) & " " & fr.Left & " " & fr.Top & " " & fr.Width & " " & fr.Height, names(i) & " 22"
@@ -230,4 +231,47 @@ Private Sub Duplicates()
     mForm.btnApplyMerges_Click
     CB_T.Has Said(), "Nothing under Merged into"
     CB_T.EqNote mForm.Ctl("txtNotes").Text, "half typed", "nothing was merged, so nothing is read again"
+End Sub
+
+Private Sub Deleting()
+    Dim id As Long, two As Long, before As String
+    CB_T.Start "DeletingPeople"
+    mForm.btnNew_Click
+    mForm.btnDeleteAmicus_Click
+    CB_T.Eq Said(), "Choose the amicus to delete first."
+    mForm.btnDeletePerson_Click
+    CB_T.Eq Said(), "Choose the person to delete first."
+    mForm.Ctl("txtNotes").Text = ""
+    mForm.Ctl("txtAmicusName").Text = "Mistake Institute"
+    mForm.btnSave_Click
+    id = mStore.Rows("Amici").Item(mStore.Rows("Amici").Count).Item("AmicusID")
+    two = mStore.Insert("People", CB_Schema.RowOf("AmicusID", id, "FirstName", "Una", "LastName", "Wrong", "Email", "una@wrong.example"))
+    mStore.Insert "People", CB_Schema.RowOf("AmicusID", id, "FirstName", "Ray", "LastName", "Right", "Email", "ray@right.example")
+    TypeText "mistake"
+    Pick "lstFound", "A" & id
+    Pick "lstPeople", "P" & two
+    before = mStore.Dump()
+    mAnswers.Give "no"
+    mForm.btnDeletePerson_Click
+    CB_T.Eq mStore.Dump() & Said(), before & "Cancelled."
+    CB_T.EqNote mForm.Ctl("txtLastName").Text, "Wrong", "still shown"
+    mForm.btnMergePerson_Click
+    mForm.Ctl("txtNotes").Text = "half typed"
+    mAnswers.Give "yes"
+    mForm.btnDeletePerson_Click
+    CB_T.Has mAnswers.Asked, "Delete P" & two & " Una Wrong"
+    CB_T.Eq Said(), "Deleted P" & two & " Una Wrong."
+    CB_T.EqNote mForm.Ctl("lstPeople").ListCount & mForm.Ctl("txtLastName").Text & "|" & mForm.Ctl("txtNotes").Text, "1Right|half typed", "the next person, and what was typed stays"
+    CB_T.EqNote mForm.Ctl("btnMergePerson").Caption, "Merge this person", "they were to be kept in a merge"
+    TypeText "una"
+    CB_T.Eq Found(), ""
+
+    CB_T.Start "DeletingAmici"
+    TypeText "mistake"
+    mForm.btnMergeAmicus_Click
+    mAnswers.Give "yes"
+    mForm.btnDeleteAmicus_Click
+    CB_T.Eq Said() & mAnswers.Told, "Deleted A" & id & " Mistake Institute, 1 person." & mAnswers.Told
+    CB_T.EqNote Found() & mForm.Ctl("txtAmicusName").Text & mForm.Ctl("lstPeople").ListCount & mForm.Ctl("btnMergeAmicus").Caption, "0Merge this amicus", "blank, ready for the next"
+    CB_T.Truth mStore.Find("Amici", id) Is Nothing, "gone"
 End Sub

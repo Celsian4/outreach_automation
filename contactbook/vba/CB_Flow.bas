@@ -192,8 +192,11 @@ Public Function ApplyDuplicates(ByVal store As Object, ByVal g As CBGrid) As Str
                 row.Add "FromID", IIf(keep = a, b, a)
                 row.Add "IntoID", keep
             End If
-            ' Two that were made one since, with the buttons or a row above, need nothing more.
-            If row.GetText("Kind") = "not same" Or Not SameNow(store, table, a, b) Then merges.Add row
+            ' Two that were made one since, with the buttons or a row above, need nothing more, nor
+            ' does a pair one of which was deleted.
+            If Not store.Find(table, a) Is Nothing And Not store.Find(table, b) Is Nothing Then
+                If row.GetText("Kind") = "not same" Or Not SameNow(store, table, a, b) Then merges.Add row
+            End If
         End If
     Next r
     ApplyDuplicates = CB_Merge.ApplyMerges(store, merges)
@@ -435,7 +438,7 @@ Public Function WriteEmailSheetFor(ByVal store As Object, ByVal xl As Object, By
         path = NewPath(store, caseId, TM_Util.PathParent(last.GetText("FilePath")), "email sheet")
         CB_Excel.NeedSaved last.GetText("FilePath")
         Set old = CB_Excel.ReadGrid(xl, last.GetText("FilePath"), "Recipients")
-        Set edits = CB_Generate.EmailEdits(old, CB_Sheets.RowsOf(store, last.Item("SheetID")), g)
+        Set edits = CB_Generate.EmailEdits(old, WithDeleted(store, old, CB_Sheets.RowsOf(store, last.Item("SheetID"))), g)
         CB_Excel.CopyEmailSheet xl, last.GetText("FilePath"), path, edits, settings, attachments
         text = EditsText(old, edits, emails)
     End If
@@ -456,6 +459,30 @@ Public Function WriteEmailSheetFor(ByVal store As Object, ByVal xl As Object, By
 NotRecorded:
     failure = Err.Description
     Fail TM_Util.PathName(path) & " was saved in " & TM_Util.PathParent(path) & ", but: " & failure
+End Function
+
+' The record of the last email sheet, and its rows for amici that were deleted from the book since:
+' their record went with them, and without one those rows would pass for ones typed by hand.
+Private Function WithDeleted(ByVal store As Object, ByVal old As CBGrid, ByVal records As Collection) As Collection
+    Dim r As Long, c As Long, id As Long, column As Long, row As TMMap, cells As TMMap
+    column = CB_Generate.ColumnFor(old, "Amicus ID")
+    If column > 0 Then
+        For r = 2 To old.RowCount()
+            id = CB_Schema.ReadId("Amici", old.Text(r, column))
+            If id > 0 Then
+                If store.Find("Amici", id) Is Nothing Then
+                    Set cells = New TMMap
+                    For c = 1 To old.ColCount()
+                        If Len(old.Text(1, c)) > 0 Then cells.Add old.Text(1, c), old.Text(r, c)
+                    Next c
+                    Set row = CB_Schema.RowOf("AmicusID", id, "PersonIDs", "")
+                    row.Add "Cells", cells
+                    records.Add row
+                End If
+            End If
+        Next r
+    End If
+    Set WithDeleted = records
 End Function
 
 ' What was done to a copied sheet. emails gets the number of rows it has now.

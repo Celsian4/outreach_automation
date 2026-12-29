@@ -577,6 +577,27 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.EqNote CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").GetText("OnList"), "no", "what was typed is saved first"
     CB_T.Has CB_Main.AddToCase(10002), "Added A10002"
 
+    CB_T.Start "DeleteFromFind"
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Mistake Institute", "Kind", "Organization", "Status", "Active"))
+    CB_T.Has CB_Main.AddToCase(id), "Added A" & id
+    CB_TestScreens.TypeIn "List", 2, 4, "Friends"
+    before = mStore.Dump()
+    mAnswers.Give "no"
+    CB_T.Eq CB_Main.DeleteAmicus(id), "Cancelled."
+    CB_T.Eq mStore.Dump(), before
+    mAnswers.Give "yes"
+    text = CB_Main.DeleteAmicus(id)
+    CB_T.Has text, "Saved the list of C1001 Doe v. Sample: 3 amici"
+    CB_T.Has text, "Deleted A" & id & " Mistake Institute and its record in 1 case."
+    CB_T.EqNote CB_Apply.FindListing(mStore, 1001, 10001, "Listed by us").GetText("Category"), "Friends", "what was typed is saved first"
+    CB_T.EqNote CB_TestScreens.Cell("List", 4, 2), "", "off the sheet at once"
+    CB_T.Eq Press("Save list", ""), "Saved the list of C1001 Doe v. Sample: 2 amici."
+    CB_TestScreens.TypeIn "List", 2, 4, "Advocacy Organizations"
+    CB_T.Has Press("Save list", ""), "2 amici"
+    id = mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Una", "LastName", "Wrong", "Email", "una@wrong.example"))
+    mAnswers.Give "yes"
+    CB_T.EqNote CB_Main.DeletePerson(id), "Deleted P" & id & " Una Wrong.", "not on the sheet, so nothing about it"
+
     CB_T.Start "StaleListIsRefused"
     CB_TestScreens.TypeIn "List", 2, 4, "Friends"
     mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Interested")

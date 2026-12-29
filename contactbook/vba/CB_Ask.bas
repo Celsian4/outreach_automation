@@ -16,9 +16,10 @@ Public Function Ask(ByVal question As String, ByVal suggested As String) As Stri
     End If
 End Function
 
-Public Function Confirm(ByVal question As String) As Boolean
+' careful = Enter means No.
+Public Function Confirm(ByVal question As String, Optional ByVal careful As Boolean = False) As Boolean
     If Fake Is Nothing Then
-        Confirm = (MsgBox(question, vbYesNo + vbQuestion, TITLE) = vbYes)
+        Confirm = (MsgBox(question, vbYesNo + IIf(careful, vbExclamation + vbDefaultButton2, vbQuestion), TITLE) = vbYes)
     Else
         Confirm = (Fake.NextAnswer(question) = "yes")
     End If

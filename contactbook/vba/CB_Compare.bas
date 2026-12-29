@@ -278,6 +278,12 @@ Public Function CompareSheet(ByVal store As Object, ByVal grid As CBGrid, ByVal 
                 Else
                     w.Add "Person", CLng(Val(records.Item(r).GetText("PersonIDs")))
                 End If
+                If w.Item("Person") > 0 Then
+                    If store.Find("People", w.Item("Person")) Is Nothing Then       ' deleted since
+                        w.Add "Person", 0
+                        w.Add "Deleted", True
+                    End If
+                End If
                 If Not store.Find("Amici", w.Item("Amicus")) Is Nothing Then went.Add w
             End If
         Next i
@@ -491,7 +497,7 @@ End Function
 Private Function IsOther(ByVal w As TMMap, ByVal n As TMMap) As Boolean
     Dim manMoved As Boolean, mailMoved As Boolean
     If Len(n.GetText("ManKey") & n.GetText("Email")) = 0 Then Exit Function
-    If w.Item("Person") = 0 Then
+    If w.Item("Person") = 0 And Not w.Exists("Deleted") Then
         IsOther = True
         Exit Function
     End If
@@ -526,6 +532,11 @@ End Function
 Private Function FirstToSay(ByVal amicusId As Long, ByVal what As String) As Boolean
     FirstToSay = Not mSaid.Exists(amicusId & " " & what)
     mSaid.Add amicusId & " " & what, True
+End Function
+
+' Whether the sheet has something else in a cell than went out.
+Private Function Typed(ByVal w As TMMap, ByVal n As TMMap, ByVal field As String) As Boolean
+    If mHas.Exists(field) And mHad.Exists(field) Then Typed = Len(n.GetText(field)) > 0 And Flat(n.GetText(field)) <> Flat(w.GetText(field))
 End Function
 
 Private Sub PairRow(ByVal store As Object, ByVal rows As Collection, ByVal w As TMMap, ByVal n As TMMap)
@@ -563,6 +574,12 @@ Private Sub PairRow(ByVal store As Object, ByVal rows As Collection, ByVal w As 
         If News(row, "Role", "Role", w, n, p.GetText("Title")) = "clash" Then clash = True
         If News(row, "Email", "Email", w, n, p.GetText("Email")) = "clash" Then clash = True
         If News(row, "Phone", "Phone", w, n, p.GetText("Phone")) = "clash" Then clash = True
+    ElseIf w.Exists("Deleted") Then
+        If Typed(w, n, "Contact") Or Typed(w, n, "Role") Or Typed(w, n, "Email") Or Typed(w, n, "Phone") Then
+            text = w.GetText("Contact")
+            If Len(text) = 0 Then text = w.GetText("Email")
+            Tell row, "Reason", text & " was deleted from the book, so what this row says about them isn't used"
+        End If
     End If
     If FirstToSay(id, "name " & n.GetText("Name")) Then
         If News(row, "Organization", "Name", w, n, a.GetText("AmicusName")) = "clash" Then clash = True
@@ -801,6 +818,10 @@ Private Function AddedRows(ByVal store As Object, ByVal back As Collection, ByVa
         If row.GetText("Kind") = "category" Then
             If mHeads Then given.Add row
         ElseIf pair(i) = 0 Then
+            id = CB_Schema.ReadId("Amici", row.GetText("AmicusID"))
+            If id > 0 Then
+                If store.Find("Amici", id) Is Nothing Then row.Add "Deleted", CB_Schema.ShowId("Amici", id)
+            End If
             row.Add "AmicusID", ""
             row.Add "PersonID", ""
             row.Add "Said", row.GetText("Status")
@@ -818,6 +839,10 @@ Private Function AddedRows(ByVal store As Object, ByVal back As Collection, ByVa
     For i = 1 To back.Count
         Set row = back.Item(i)
         If pair(i) = 0 And row.GetText("Kind") <> "category" Then
+            If row.Exists("Deleted") And (row.GetText("Action") = "New" Or row.GetText("Action") = "Decide") Then
+                row.Add "Action", "Skip"
+                row.Add "Reason", row.GetText("Deleted") & " was deleted from the book. To add it again, type New"
+            End If
             lead = ""
             If Left$(row.GetText("Action"), 9) = "With row " Then lead = Mid$(row.GetText("Action"), 10)
             If Len(lead) > 0 And gone.Exists(lead) Then

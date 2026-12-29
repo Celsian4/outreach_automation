@@ -30,11 +30,12 @@ Public Function SelfTest() As String
 End Function
 
 Private Function DatabaseReport(ByVal path As String) As String
-    Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double, dateBefore As String, xl As Object
+    Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double, dateBefore As String, xl As Object, memory As CBFakeStore
     dateBefore = CB_Schema.FixedToday
     On Error GoTo Failed
     Set xl = CB_Excel.NewHidden()
-    wanted = Scenario(New CBFakeStore, xl, TM_Util.PathParent(path))
+    Set memory = New CBFakeStore
+    wanted = Scenario(memory, xl, TM_Util.PathParent(path))
     started = Timer
     Set s = New CBAdoStore
     s.CreateNew path
@@ -43,7 +44,7 @@ Private Function DatabaseReport(ByVal path As String) As String
     s.Disconnect
     s.Connect path                                ' still there after closing and opening again
     different = DifferentLines(got, wanted)
-    If s.Rows("Amici").Count <> 3 Then different = different & "reopened file has " & s.Rows("Amici").Count & " amici" & vbLf
+    If s.Rows("Amici").Count <> memory.Rows("Amici").Count Then different = different & "reopened file has " & s.Rows("Amici").Count & " amici" & vbLf
     s.Disconnect
     If Len(different) = 0 Then
         DatabaseReport = "same as expected, in " & Format$(Timer - started, "0.0") & " seconds"
@@ -133,6 +134,8 @@ Public Function Scenario(ByVal store As Object, ByVal xl As Object, ByVal folder
     Set ids = New Collection
     ids.Add 10001
     out.Add "contacted: " & CB_Lists.SetProgress(store, 1001, ids, "Contacted") & vbLf
+    out.Add CB_Delete.DeletePerson(store, 10002) & vbLf
+    out.Add CB_Delete.DeleteAmicus(store, 10001) & vbLf
     out.Add "problems: " & CB_Reports.BookCheck(store).Count & vbLf
     out.Add Everything(store)
     CB_Schema.FixedToday = dateBefore

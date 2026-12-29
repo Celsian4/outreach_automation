@@ -14,6 +14,8 @@ Private WithEvents btnDuplicates As MSForms.CommandButton
 Private WithEvents btnApplyMerges As MSForms.CommandButton
 Private WithEvents btnMergeAmicus As MSForms.CommandButton
 Private WithEvents btnMergePerson As MSForms.CommandButton
+Private WithEvents btnDeleteAmicus As MSForms.CommandButton
+Private WithEvents btnDeletePerson As MSForms.CommandButton
 Private WithEvents btnClose As MSForms.CommandButton
 Private WithEvents lstFound As MSForms.ListBox
 Private WithEvents lstPeople As MSForms.ListBox
@@ -115,10 +117,11 @@ Private Sub UserForm_Initialize()
     AddText "txtTags", "Tags ( ; )", 310, 106, 376, 18
     AddText "txtAliases", "Other names", 310, 130, 376, 18
     AddText "txtNotes", "Notes", 310, 154, 376, 44
-    Set btnSave = AddButton("btnSave", "Save amicus", 310, 204, 84, "main")
-    Set btnProfile = AddButton("btnProfile", "Show profile", 400, 204, 84)
-    Set btnAddToCase = AddButton("btnAddToCase", "Add to this case", 490, 204, 108)
-    Set btnMergeAmicus = AddButton("btnMergeAmicus", "", 604, 204, 112)
+    Set btnSave = AddButton("btnSave", "Save amicus", 310, 204, 78, "main")
+    Set btnProfile = AddButton("btnProfile", "Show profile", 393, 204, 76)
+    Set btnAddToCase = AddButton("btnAddToCase", "Add to this case", 474, 204, 90)
+    Set btnMergeAmicus = AddButton("btnMergeAmicus", "", 569, 204, 100)
+    Set btnDeleteAmicus = AddButton("btnDeleteAmicus", "Delete amicus", 674, 204, 80)
 
     Set lstPeople = AddList("lstPeople", "44;150;180", 310, 236, 444, 70)
     AddText "txtPrefix", "Prefix", 310, 314, 50, 18
@@ -132,9 +135,10 @@ Private Sub UserForm_Initialize()
     AddTick "chkPrimary", "Primary contact", 490, 386, 100
     AddTick "chkConfirmed", "Confirmed today", 600, 386, 110
     AddText "txtPersonNotes", "Notes", 310, 410, 376, 18
-    Set btnNewPerson = AddButton("btnNewPerson", "New person", 310, 434, 84)
-    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 400, 434, 84, "main")
-    Set btnMergePerson = AddButton("btnMergePerson", "", 490, 434, 112)
+    Set btnNewPerson = AddButton("btnNewPerson", "New person", 310, 434, 78)
+    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 393, 434, 76, "main")
+    Set btnMergePerson = AddButton("btnMergePerson", "", 474, 434, 100)
+    Set btnDeletePerson = AddButton("btnDeletePerson", "Delete person", 579, 434, 80)
     Set btnClose = AddButton("btnClose", "Close", 674, 434, 80)
 
     Set lblStatus = Me.Controls.Add("Forms.Label.1", "lblStatus", True)
@@ -478,6 +482,56 @@ End Sub
 Private Sub AfterMerge()
     Set mFinder = Nothing
     If mAmicus > 0 Then ShowAmicus CB_Merge.Survivor(CB_Main.Book(), mAmicus)
+    ShowFound False
+End Sub
+
+' ---------------------------------------------------------------- deleting
+
+Private Sub btnDeleteAmicus_Click()
+    Dim said As String
+    On Error GoTo Failed
+    If mAmicus = 0 Then
+        Say "Choose the amicus to delete first."
+        Exit Sub
+    End If
+    said = CB_Main.DeleteAmicus(mAmicus)
+    If said <> "Cancelled." Then AfterDelete
+    Answer said
+    Exit Sub
+Failed:
+    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description), True
+End Sub
+
+Private Sub btnDeletePerson_Click()
+    Dim said As String
+    On Error GoTo Failed
+    If mPerson = 0 Then
+        Say "Choose the person to delete first."
+        Exit Sub
+    End If
+    said = CB_Main.DeletePerson(mPerson)
+    If said <> "Cancelled." Then AfterDelete
+    Answer said
+    Exit Sub
+Failed:
+    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description), True
+End Sub
+
+' Shows what is left. A merge that was waiting for the duplicate of a deleted entry stops. What was
+' typed about an amicus that is still there stays.
+Private Sub AfterDelete()
+    Set mFinder = Nothing
+    If mKeepAmicus > 0 Then
+        If CB_Main.Book().Find("Amici", mKeepAmicus) Is Nothing Then KeepFor 0, 0
+    End If
+    If mKeepPerson > 0 Then
+        If CB_Main.Book().Find("People", mKeepPerson) Is Nothing Then KeepFor 0, 0
+    End If
+    If CB_Main.Book().Find("Amici", mAmicus) Is Nothing Then
+        ShowAmicus 0
+    Else
+        ShowPeople 0
+    End If
     ShowFound False
 End Sub
 

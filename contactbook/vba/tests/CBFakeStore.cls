@@ -14,6 +14,7 @@ Private mTables As TMMap       ' table name -> TMMap of ID text -> row
 Private mLast As TMMap         ' table name -> last ID given out
 Private mSavedTables As TMMap
 Private mSavedLast As TMMap
+Private mFailRemove As Long
 Private mFailAfter As Long
 Private mPath As String
 Public BackUps As Long
@@ -55,6 +56,11 @@ End Function
 ' The nth insert from now raises an error, like a lost connection.
 Public Sub FailOnInsert(ByVal n As Long)
     mFailAfter = n
+End Sub
+
+' The nth removal from now raises one too.
+Public Sub FailOnRemove(ByVal n As Long)
+    mFailRemove = n
 End Sub
 
 Private Function CopyRow(ByVal row As TMMap) As TMMap
@@ -154,7 +160,22 @@ Public Sub Update(ByVal tableName As String, ByVal id As Long, ByVal given As TM
     Next i
 End Sub
 
+' Refused, as Access does, while another row points to it.
 Public Sub Remove(ByVal tableName As String, ByVal id As Long)
+    Dim names As Variant, i As Long, cols As Variant, c As Long
+    If mFailRemove > 0 Then
+        mFailRemove = mFailRemove - 1
+        If mFailRemove = 0 Then Err.Raise CB_Schema.CB_ERROR, , "The database stopped answering."
+    End If
+    names = CB_Schema.Tables()
+    For i = 0 To UBound(names)
+        cols = CB_Schema.Columns(names(i))
+        For c = 0 To UBound(cols)
+            If CB_Schema.ColumnRef(cols(c)) = tableName Then
+                If RowsWith(names(i), CB_Schema.ColumnName(cols(c)), id).Count > 0 Then Err.Raise CB_Schema.CB_ERROR, , "The record can't be deleted because table " & names(i) & " has related records."
+            End If
+        Next c
+    Next i
     Table(tableName).Remove CStr(id)
 End Sub
 

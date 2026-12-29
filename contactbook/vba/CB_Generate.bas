@@ -520,7 +520,7 @@ End Function
 ' template and files are what was chosen in the window since the sheet was made ("" and Nothing
 ' when nothing was).
 Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch As TMBatch, ByVal template As String, ByVal files As Collection) As String
-    Dim off As Collection, ids As Collection, i As Long, sent As Collection, drafted As Collection, rank As Long, l As TMMap, out As String
+    Dim off As Collection, ids As Collection, i As Long, sent As Collection, drafted As Collection, rank As Long, l As TMMap, out As String, gone As Collection, id As Long
     If Len(template) > 0 And LCase$(template) <> LCase$(batch.Settings.Template) Then
         out = "This sheet uses the template " & TM_Util.PathName(batch.Settings.Template) & ", not " & TM_Util.PathName(template) & ", which you chose after it was made. New makes a sheet with your choice." & vbLf
     End If
@@ -542,6 +542,14 @@ Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch 
             drafted.Add store.Find("Amici", ids.Item(i)).GetText("AmicusName")
         End If
     Next i
+    Set gone = New Collection
+    For i = 1 To batch.Rows.Count
+        id = CB_Schema.ReadId("People", batch.Rows.Item(i).Values.GetText("personid"))
+        If id > 0 Then
+            If store.Find("People", id) Is Nothing Then gone.Add batch.Rows.Item(i).Values.GetText("to")
+        End If
+    Next i
+    If gone.Count > 0 Then out = out & "Deleted from the book since this sheet was made: " & FirstFew(gone) & ". New makes a sheet without them." & vbLf
     If off.Count > 0 Then out = out & "Not on the case's list: " & FirstFew(off) & "." & vbLf
     If drafted.Count > 0 Then out = out & "They have a draft already, so this makes another: " & FirstFew(drafted) & "." & vbLf
     If sent.Count > 0 Then out = out & "Contacted already: " & FirstFew(sent) & "." & vbLf

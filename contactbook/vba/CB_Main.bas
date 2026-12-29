@@ -649,6 +649,50 @@ Public Function MergeAmici(ByVal staysId As Long, ByVal goesId As Long) As Strin
     MergeAmici = names & " is now part of " & CB_Schema.ShowId("Amici", staysId) & " " & stays.GetText("AmicusName") & "."
 End Function
 
+' From the Find or edit window: takes an amicus out of the book, after asking.
+Public Function DeleteAmicus(ByVal amicusId As Long) As String
+    Dim caseId As Long, saved As String
+    Problem = False
+    If Not CB_Ask.Confirm(CB_Delete.AmicusQuestion(Book(), amicusId), True) Then
+        DeleteAmicus = CANCELLED
+        Exit Function
+    End If
+    caseId = CaseShowing(CB_Schema.ShowId("Amici", amicusId))
+    If caseId > 0 Then saved = SaveShownList(caseId)
+    DeleteAmicus = saved & CB_Delete.DeleteAmicus(Book(), amicusId)
+    If caseId > 0 Then DeleteAmicus = DeleteAmicus & Refreshed(caseId)
+End Function
+
+' The same for a person.
+Public Function DeletePerson(ByVal personId As Long) As String
+    Dim caseId As Long, saved As String
+    Problem = False
+    If Not CB_Ask.Confirm(CB_Delete.PersonQuestion(Book(), personId), True) Then
+        DeletePerson = CANCELLED
+        Exit Function
+    End If
+    caseId = CaseShowing(CB_Schema.ShowId("People", personId))
+    If caseId > 0 Then saved = SaveShownList(caseId)
+    DeletePerson = saved & CB_Delete.DeletePerson(Book(), personId)
+    If caseId > 0 Then DeletePerson = DeletePerson & Refreshed(caseId)
+End Function
+
+' The case of the List sheet when that sheet names this ID, else 0. What was typed there has to be saved
+' first: afterwards the sheet would name someone the book doesn't have, and couldn't be.
+Private Function CaseShowing(ByVal id As String) As Long
+    Dim g As CBGrid, wasOpen As Boolean, caseId As Long, r As Long, c As Long
+    If Len(State("ListCase")) = 0 Then Exit Function
+    caseId = CaseIn(State("ListCase"))
+    If caseId = 0 Then Exit Function
+    Set g = CB_Screens.ReadFor("List", MarkFor(caseId), wasOpen)
+    If g Is Nothing Then Exit Function
+    For r = 2 To g.RowCount()
+        For c = 1 To g.ColCount()
+            If Left$(g.Text(r, c) & " ", Len(id) + 1) = id & " " Then CaseShowing = caseId
+        Next c
+    Next r
+End Function
+
 ' The one person of an amicus, or 0 when it has none or several.
 Private Function OnlyPerson(ByVal amicusId As Long) As Long
     Dim people As Collection, i As Long, found As Long
