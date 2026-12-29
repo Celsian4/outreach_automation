@@ -74,8 +74,10 @@ Private Function HasIds(ByVal grid As CBGrid) As Boolean
 End Function
 
 Private Function StemOf(ByVal fileName As String) As String
-    StemOf = LCase$(fileName)
-    If InStrRev(StemOf, ".") > 1 Then StemOf = Left$(StemOf, InStrRev(StemOf, ".") - 1)
+    Dim s As String
+    s = LCase$(fileName)
+    If InStrRev(s, ".") > 1 Then s = Left$(s, InStrRev(s, ".") - 1)
+    StemOf = s
 End Function
 
 ' ---------------------------------------------------------------- the two sides
@@ -127,8 +129,9 @@ Private Function SideRows(ByVal store As Object, ByVal grid As CBGrid, ByVal tol
             names.Add CB_Text.PlainWords(g.Text(i, 1)), "amicus"
         Next i
     Else
+        r = CB_Import.HeadingRow(store, grid)
         For i = 1 To grid.ColCount()
-            If CB_Text.PlainWords(grid.Text(CB_Import.HeadingRow(store, grid), i)) = "use" Then useColumn = i
+            If CB_Text.PlainWords(grid.Text(r, i)) = "use" Then useColumn = i
         Next i
     End If
     Set has = CB_Import.FieldsPresent(store, g)
