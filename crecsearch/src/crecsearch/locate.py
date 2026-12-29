@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Sequence
 
-from crecsearch.pagecache import RendererMissing, can_render
+from crecsearch.pagecache import PDFIUM, RendererMissing, can_render
 
 __all__ = ["MIN_RUN", "MIN_SHARE", "MIN_WORDS", "Box", "Placement", "Word", "page_count", "page_words", "place"]
 
@@ -67,55 +67,67 @@ def _open(pdf: bytes):
 
 
 def page_count(pdf: bytes) -> int:
-    doc = _open(pdf)
-    try:
-        return len(doc)
-    finally:
-        doc.close()
+    with PDFIUM:
+        doc = _open(pdf)
+        try:
+            return len(doc)
+        finally:
+            doc.close()
 
 
 def page_words(pdf: bytes, page: int) -> list[Word]:
     """The words of one page (counted from 0) in the PDF's reading order, with their boxes."""
-    doc = _open(pdf)
-    try:
-        if not 0 <= page < len(doc):
-            raise IndexError(f"page {page} of a {len(doc)}-page PDF")
-        sheet = doc[page]
-        width, height = sheet.get_width(), sheet.get_height()
-        chars = sheet.get_textpage()
-        count = chars.count_chars()
-        text = chars.get_text_range(0, count) if count else ""
-        if len(text) != count:      # the two disagree on some PDFs: ask for each character by itself
-            text = "".join((chars.get_text_range(i, 1) or " ")[:1] for i in range(count))
-        words: list[Word] = []
-        letters: list[str] = []
-        box: list[float] = []
+    with PDFIUM:   # one thread at a time inside PDFium, until everything opened here is closed
+        doc = _open(pdf)
+        try:
+            if not 0 <= page < len(doc):
+                raise IndexError(f"page {page} of a {len(doc)}-page PDF")
+            sheet = doc[page]
+            try:
+                chars = sheet.get_textpage()
+                try:
+                    return _words(sheet, chars)
+                finally:
+                    chars.close()
+            finally:
+                sheet.close()
+        finally:
+            doc.close()
 
-        def close() -> None:
-            if letters and box and box[0] < box[2] and box[1] < box[3]:
-                words.append(Word("".join(letters), *(round(min(max(v, 0.0), 1.0), 4) for v in box)))
-            letters.clear()
-            box.clear()
 
-        for i, ch in enumerate(text):
-            if ch.isspace() or ch == "\x00":
-                close()
-                continue
-            letters.append(ch)
-            if ch in _BREAK_MARKS:      # the rest of the word is on the next line: a word of its own
-                close()
-                continue
-            left, bottom, right, top = chars.get_charbox(i)
-            if right - left < width * _FLAT or top - bottom < height * _FLAT:
-                # a letter with no drawn shape (the hidden text layer of a scan): the font's own box
-                left, bottom, right, top = chars.get_charbox(i, loose=True)
-            if right > left and top > bottom and width > 0 and height > 0:
-                x0, y0, x1, y1 = left / width, 1 - top / height, right / width, 1 - bottom / height
-                box[:] = [min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1)] if box else [x0, y0, x1, y1]
-        close()
-        return words
-    finally:
-        doc.close()
+def _words(sheet, chars) -> list[Word]:
+    width, height = sheet.get_width(), sheet.get_height()
+    count = chars.count_chars()
+    text = chars.get_text_range(0, count) if count else ""
+    if len(text) != count:      # the two disagree on some PDFs: ask for each character by itself
+        text = "".join((chars.get_text_range(i, 1) or " ")[:1] for i in range(count))
+    words: list[Word] = []
+    letters: list[str] = []
+    box: list[float] = []
+
+    def close() -> None:
+        if letters and box and box[0] < box[2] and box[1] < box[3]:
+            words.append(Word("".join(letters), *(round(min(max(v, 0.0), 1.0), 4) for v in box)))
+        letters.clear()
+        box.clear()
+
+    for i, ch in enumerate(text):
+        if ch.isspace() or ch == "\x00":
+            close()
+            continue
+        letters.append(ch)
+        if ch in _BREAK_MARKS:      # the rest of the word is on the next line: a word of its own
+            close()
+            continue
+        left, bottom, right, top = chars.get_charbox(i)
+        if right - left < width * _FLAT or top - bottom < height * _FLAT:
+            # a letter with no drawn shape (the hidden text layer of a scan): the font's own box
+            left, bottom, right, top = chars.get_charbox(i, loose=True)
+        if right > left and top > bottom and width > 0 and height > 0:
+            x0, y0, x1, y1 = left / width, 1 - top / height, right / width, 1 - bottom / height
+            box[:] = [min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1)] if box else [x0, y0, x1, y1]
+    close()
+    return words
 
 
 # ---- placing a passage ----------------------------------------------------------------------

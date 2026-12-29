@@ -16,7 +16,12 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-__all__ = ["PageLink", "PdfCache", "RendererMissing", "can_render", "page_link"]
+__all__ = ["PDFIUM", "PageLink", "PdfCache", "RendererMissing", "can_render", "page_link"]
+
+# PDFium is not thread-safe (two threads inside it end the process), and the website answers
+# several requests at once: everything that opens a PDF with pypdfium2 holds this lock from
+# opening the document until every object made from it is closed.
+PDFIUM = threading.RLock()
 
 ALLOWED_HOSTS = {"www.govinfo.gov"}  # public links only: no API key is ever sent
 IMAGE_HOSTS = {"archive.org"}        # Internet Archive leaf images (the Globe)
@@ -190,16 +195,24 @@ class PdfCache:
                                   "pip install -e \"./crecsearch[viewer]\"")
         import pypdfium2 as pdfium
 
-        doc = pdfium.PdfDocument(data)
-        try:
-            if not 0 <= page < len(doc):
-                raise IndexError(f"page {page + 1} of a {len(doc)}-page PDF")
-            pg = doc[page]
-            scale = width / max(1.0, pg.get_width())
-            img = pg.render(scale=scale, grayscale=True).to_pil()
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            return buf.getvalue()
-        finally:
-            doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(data)
+            try:
+                if not 0 <= page < len(doc):
+                    raise IndexError(f"page {page + 1} of a {len(doc)}-page PDF")
+                pg = doc[page]
+                try:
+                    scale = width / max(1.0, pg.get_width())
+                    bitmap = pg.render(scale=scale, grayscale=True)
+                    try:
+                        img = bitmap.to_pil().copy()  # its own pixels: the bitmap is closed here, not by a later clean-up
+                    finally:
+                        bitmap.close()
+                finally:
+                    pg.close()
+            finally:
+                doc.close()
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
 
