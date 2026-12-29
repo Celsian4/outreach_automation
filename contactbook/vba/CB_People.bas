@@ -179,6 +179,17 @@ Private Function ConfirmedOn(ByVal stays As TMMap, ByVal goes As TMMap, ByVal em
 End Function
 
 ' "Merge P10044 Anne Po into P10001 Ann Poe", from the names in the book.
+' What to say when one of the two was deleted since the sheet was made, else "".
+Public Function Gone(ByVal store As Object, ByVal g As CBGrid) As String
+    Dim c As Long, id As Long
+    For c = 3 To 2 Step -1
+        id = CB_Schema.ReadId("People", FirstWord(g.Text(1, c)))
+        If id > 0 Then
+            If store.Find("People", id) Is Nothing Then Gone = CB_Schema.ShowId("People", id) & " was deleted from the book, so nothing was merged, and the Merge people sheet is cleared."
+        End If
+    Next c
+End Function
+
 Public Function PairText(ByVal store As Object, ByVal g As CBGrid) As String
     Dim staysId As Long, goesId As Long
     staysId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 2)))

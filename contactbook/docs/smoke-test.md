@@ -24,6 +24,9 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | Add a new amicus `Examplle Rights League`, then **Find duplicates**; in Excel type `A10001` under Merged into; back in the window, **Apply merges** | `Merged 1.` The window stays open while you type in Excel |
 | Add a person `Anne Po`, `ann@new.example` to A10001. Click Ann Poe, **Merge this person**; click Anne Po, **Merge into P10001** | Excel shows the Merge people sheet, with first name, last name and email in bold |
 | Under Keep beside Email type `ann@new.example`; in the window, **Apply merges**, **Yes** | `P100.. is now part of P10001 Ann Poe`. Close the window |
+| **Find or edit**: add a new amicus `Mistake Institute`, then **Delete amicus**, **No** | It is still there |
+| **Delete amicus**, **Yes** | `Deleted A100.. Mistake Institute.` It is gone from the list on the left, and there is a new dated backup beside the book |
+| Add a person `Una Wrong` to A10001, then **Delete person**, **Yes** | `Deleted P100.. Una Wrong.` The others are still there. Close the window |
 | Copy `Past sheet.xlsx`, change the heading Organization to `Group/Individual` and Email to `Address`; **Import a sheet**, pick the copy | The Columns sheet. Nothing on Review yet |
 | Under Goes to type `Organization` and `Email` beside them; **Use these columns** | Review shows the same rows as before. Press **Apply review**: `matched 2` |
 | **List rules**: `Include tag`, `Advocacy organization; Academic`; **Build list** | 2 amici, Ann and Dee ticked |

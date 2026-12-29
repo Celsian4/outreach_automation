@@ -237,6 +237,14 @@ Private Function Recipients(ByVal path As String) As CBGrid
     CB_Excel.CloseHidden xl
 End Function
 
+Private Function TryDelete(ByVal amicusId As Long) As String
+    On Error GoTo Failed
+    TryDelete = CB_Main.DeleteAmicus(amicusId)
+    Exit Function
+Failed:
+    TryDelete = "ERROR " & Err.Description
+End Function
+
 Private Function Outcome(ByVal amicusId As Long) As String
     Outcome = CB_Apply.FindListing(mStore, 1001, amicusId, "Listed by us").GetText("Outcome")
 End Function
@@ -597,6 +605,40 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     id = mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Una", "LastName", "Wrong", "Email", "una@wrong.example"))
     mAnswers.Give "yes"
     CB_T.EqNote CB_Main.DeletePerson(id), "Deleted P" & id & " Una Wrong.", "not on the sheet, so nothing about it"
+
+    CB_T.Start "DeleteTakenOff"
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Off Institute", "Kind", "Organization", "Status", "Active"))
+    mStore.Insert "Listings", CB_Schema.RowOf("CaseID", 1001, "AmicusID", id, "Role", "Listed by us", "OnList", "no")
+    CB_T.Has Press("Show list", ""), "This is the saved list"
+    CB_TestScreens.TypeIn "List", 2, 4, "Friends"
+    mAnswers.Give "yes"
+    CB_T.Has CB_Main.DeleteAmicus(id), "Saved the list of C1001 Doe v. Sample: 2 amici"
+    CB_T.EqNote CB_Apply.FindListing(mStore, 1001, 10001, "Listed by us").GetText("Category"), "Friends", "what was typed isn't lost, though the amicus wasn't on the sheet"
+    CB_TestScreens.TypeIn "List", 2, 4, "Advocacy Organizations"
+    CB_T.Has Press("Save list", ""), "2 amici"
+
+    CB_T.Start "DeleteWithClosedSheets"
+    id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Closed Institute", "Kind", "Organization", "Status", "Active"))
+    CB_T.Has CB_Main.AddToCase(id), "Added A" & id
+    CB_TestScreens.TypeIn "List", 2, 4, "Friends"
+    CB_Screens.SheetsFile.SaveFile
+    CB_TestScreens.CloseUnsaved
+    before = mStore.Dump()
+    mAnswers.Give "yes"
+    CB_T.Has TryDelete(id), "The sheets had been closed, so nothing was done."
+    CB_T.Eq mStore.Dump(), before
+    mAnswers.Give "yes"
+    CB_T.EqNote Left$(TryDelete(id), 5), "Saved", "they're open again and checked"
+    CB_TestScreens.TypeIn "List", 2, 4, "Advocacy Organizations"
+    CB_T.Has Press("Save list", ""), "2 amici"
+
+    CB_T.Start "DeleteWhileMergeWaits"
+    id = mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Una", "LastName", "Twice"))
+    CB_T.Has CB_Main.MergePeople(10001, id), "Nothing is merged yet"
+    mAnswers.Give "yes"
+    CB_T.Has CB_Main.DeletePerson(id), "Deleted P" & id
+    CB_T.Has Press("Apply merges", ""), "P" & id & " was deleted from the book, so nothing was merged, and the Merge people sheet is cleared."
+    CB_T.Eq mStore.Find("People", 10001).GetText("Status"), "Current"
 
     CB_T.Start "StaleListIsRefused"
     CB_TestScreens.TypeIn "List", 2, 4, "Friends"

@@ -134,6 +134,7 @@ Public Function Scenario(ByVal store As Object, ByVal xl As Object, ByVal folder
     Set ids = New Collection
     ids.Add 10001
     out.Add "contacted: " & CB_Lists.SetProgress(store, 1001, ids, "Contacted") & vbLf
+    out.Add Everything(store)
     out.Add CB_Delete.DeletePerson(store, 10002) & vbLf
     out.Add CB_Delete.DeleteAmicus(store, 10001) & vbLf
     out.Add "problems: " & CB_Reports.BookCheck(store).Count & vbLf

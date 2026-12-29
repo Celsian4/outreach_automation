@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_Main"
 Option Explicit
 
 Private Const APP As String = "ContactBook"
-Private Const APP_VERSION As String = "2026-12-29.3"       ' change it with every new install file
+Private Const APP_VERSION As String = "2026-12-29.4"       ' change it with every new install file
 Private Const CANCELLED As String = "Cancelled."
 Private Const REVIEW_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply review."
 Private Const RETURN_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet, then press Apply review. You can type another action there: Update, Swap (another contact in this one's place), Drop (don't use this contact), Take off (the whole amicus), Note, or Keep to leave the book as it is."
@@ -600,6 +600,8 @@ End Function
 ' Always asks: the sheet may have been left there days ago. No puts it aside.
 Private Function ApplyPeople(ByVal g As CBGrid) As String
     Dim question As String
+    ApplyPeople = CB_People.Gone(Book(), g)
+    If Len(ApplyPeople) > 0 Then Exit Function
     ApplyPeople = CANCELLED
     Select Case CB_Ask.YesNoCancel(CB_People.PairText(Book(), g) & ", with what is under Keep on the Merge people sheet?" & vbLf & vbLf & "Yes = merge them" & vbLf & "No = don't, and clear the sheet" & vbLf & "Cancel = leave the sheet for later")
     Case "yes"
@@ -651,46 +653,56 @@ End Function
 
 ' From the Find or edit window: takes an amicus out of the book, after asking.
 Public Function DeleteAmicus(ByVal amicusId As Long) As String
-    Dim caseId As Long, saved As String
-    Problem = False
-    If Not CB_Ask.Confirm(CB_Delete.AmicusQuestion(Book(), amicusId), True) Then
-        DeleteAmicus = CANCELLED
-        Exit Function
-    End If
-    caseId = CaseShowing(CB_Schema.ShowId("Amici", amicusId))
-    If caseId > 0 Then saved = SaveShownList(caseId)
-    DeleteAmicus = saved & CB_Delete.DeleteAmicus(Book(), amicusId)
-    If caseId > 0 Then DeleteAmicus = DeleteAmicus & Refreshed(caseId)
+    DeleteAmicus = Deleting("Amici", amicusId, CB_Delete.AmicusQuestion(Book(), amicusId))
 End Function
 
 ' The same for a person.
 Public Function DeletePerson(ByVal personId As Long) As String
-    Dim caseId As Long, saved As String
-    Problem = False
-    If Not CB_Ask.Confirm(CB_Delete.PersonQuestion(Book(), personId), True) Then
-        DeletePerson = CANCELLED
-        Exit Function
-    End If
-    caseId = CaseShowing(CB_Schema.ShowId("People", personId))
-    If caseId > 0 Then saved = SaveShownList(caseId)
-    DeletePerson = saved & CB_Delete.DeletePerson(Book(), personId)
-    If caseId > 0 Then DeletePerson = DeletePerson & Refreshed(caseId)
+    DeletePerson = Deleting("People", personId, CB_Delete.PersonQuestion(Book(), personId))
 End Function
 
-' The case of the List sheet when that sheet names this ID, else 0. What was typed there has to be saved
-' first: afterwards the sheet would name someone the book doesn't have, and couldn't be.
-Private Function CaseShowing(ByVal id As String) As Long
-    Dim g As CBGrid, wasOpen As Boolean, caseId As Long, r As Long, c As Long
+Private Function Deleting(ByVal table As String, ByVal id As Long, ByVal question As String) As String
+    Dim caseId As Long, saved As String, failure As String
+    Problem = False
+    If Not CB_Ask.Confirm(question, True) Then
+        Deleting = CANCELLED
+        Exit Function
+    End If
+    caseId = CaseShowing(table, id)
+    If caseId > 0 Then saved = SaveShownList(caseId)
+    On Error GoTo Failed
+    If table = "Amici" Then
+        Deleting = saved & CB_Delete.DeleteAmicus(Book(), id)
+    Else
+        Deleting = saved & CB_Delete.DeletePerson(Book(), id)
+    End If
+    On Error GoTo 0
+    If caseId > 0 Then Deleting = Deleting & Refreshed(caseId)
+    Exit Function
+Failed:
+    failure = Err.Description
+    Fail saved & failure
+End Function
+
+' The case of the List sheet when deleting this entry changes that case's list, else 0. What was typed
+' there has to be saved first: afterwards the sheet would be out of date, and couldn't be.
+Private Function CaseShowing(ByVal table As String, ByVal id As Long) As Long
+    Dim g As CBGrid, wasOpen As Boolean, caseId As Long, r As Long, c As Long, touched As Boolean, name As String
     If Len(State("ListCase")) = 0 Then Exit Function
     caseId = CaseIn(State("ListCase"))
     If caseId = 0 Then Exit Function
     Set g = CB_Screens.ReadFor("List", MarkFor(caseId), wasOpen)
     If g Is Nothing Then Exit Function
+    touched = CB_Delete.Touches(Book(), table, id, caseId)
+    name = CB_Schema.ShowId(table, id) & " "
     For r = 2 To g.RowCount()
         For c = 1 To g.ColCount()
-            If Left$(g.Text(r, c) & " ", Len(id) + 1) = id & " " Then CaseShowing = caseId
+            If Left$(g.Text(r, c) & " ", Len(name)) = name Then touched = True
         Next c
     Next r
+    If Not touched Then Exit Function
+    If Not wasOpen And (CB_Flow.SheetSum(g) <> State("ListSum") Or State("ListNew") = "yes") Then CB_Screens.HadBeenClosed "List"
+    CaseShowing = caseId
 End Function
 
 ' The one person of an amicus, or 0 when it has none or several.

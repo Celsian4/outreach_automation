@@ -32,7 +32,7 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt`,
    `CBGenerate.txt`. Leave all three empty in the designer.
 3. **The modules.** Drag every file in the `modules` folder onto `Project1` in the Project pane. If
    dragging doesn't work, use **File > Import File...** once per file. There should then be
-   11 class modules and 48 modules whose names start with `CB`.
+   11 class modules and 50 modules whose names start with `CB`.
 4. Choose **Debug > Compile Project1**. No message means no errors. *User-defined type not defined*
    means a piece is missing or misnamed; the word after `As` on the highlighted line says which:
 
@@ -82,7 +82,7 @@ sheets, Show sheets, Book check and Self-test.
 | --- | --- |
 | New or open book | Makes or opens the `.accdb`. It is remembered |
 | Choose case | The case that imports and lists are for. A new name adds the case, and asks when its amicus brief is due (you can leave that blank) |
-| Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people; merge duplicates (below) |
+| Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people; merge duplicates and delete entries (below) |
 | Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets |
 | Use these columns | Reads that past sheet again with the columns as you set them on the **Columns** sheet |
 | Apply review | Backs up the book, then saves what the Review sheet says, for an import and for a sheet that came back |
@@ -128,6 +128,23 @@ sheet: the usual headings, on the HeadingMap sheet of **Cases, tags, settings**,
 
 Outlook itself waits while Find or edit is open. You can close it in the middle of filling in a merge
 sheet: open it again later and press **Apply merges**.
+
+**Deleting** is in the **Find or edit** window too. Click the entry and press **Delete amicus** or **Delete
+person**. The window says what goes with it and asks first; Enter means No. The book is backed up before
+anything is deleted.
+
+- *An amicus* goes with its people, tags, other names, its record in every case, and any amici merged
+  into it earlier. Its people's names are also taken out of other amici's records, for example as counsel.
+- *A person* is taken off every case's list and record. If they were the only one you were going to
+  write to on a case, that case then has nobody picked for the amicus, and you choose someone else.
+- *To keep the history* and just stop writing to them, don't delete: set the amicus's Status to **Do not
+  contact**, or the person's to **Left**. The book remembers that, and an import can't bring them back
+  onto a list. After a deletion, importing an old sheet that has them adds them again.
+- *What still has them:* the backup copies beside the book, sheets and drafts you made earlier, and one
+  line in the book's change history with the names. **Generate emails** warns you when an email sheet
+  still has someone who was deleted; **New** makes a sheet without them.
+- *To undo a deletion*, open the backup made just before it, with **New or open book**. Anything you
+  saved after that backup isn't in it. An ID is never used again.
 
 **On the Review sheet**, the Action column decides each row:
 

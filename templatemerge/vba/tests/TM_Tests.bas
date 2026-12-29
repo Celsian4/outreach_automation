@@ -609,7 +609,7 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
           MarkOf(TM_Util.PathJoin(mCasesFolder, "cases.txt")), passed, failed, failures
     Check "CasesMatchNoOther", Not CasesMatch(TM_Util.PathJoin(mCasesFolder, "workbook-fixture.xlsx")) And _
           Not CasesMatch(TM_Util.PathJoin(mCasesFolder, "no such file.txt")), "took another file for its own", passed, failed, failures
-    Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-29.3)", _
+    Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-29.4)", _
           TM_Main.WindowTitle(), passed, failed, failures
 End Sub
 

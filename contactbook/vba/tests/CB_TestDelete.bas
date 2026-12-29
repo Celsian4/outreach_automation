@@ -66,7 +66,7 @@ Private Function PicksOf(ByVal s As CBFakeStore, ByVal amicusId As Long) As Stri
 End Function
 
 Private Sub Amici()
-    Dim s As CBFakeStore, before As String, text As String, l As TMMap, i As Long
+    Dim s As CBFakeStore, before As String, text As String, l As TMMap, i As Long, id As Long
     CB_T.Start "AskAmicus"
     Set s = Book()
     before = s.Dump()
@@ -75,6 +75,7 @@ Private Sub Amici()
     CB_T.Has text, "- 2 people: Ann Poe; Cy Dunn" & vbLf
     CB_T.Has text, "- its record in 2 cases: Doe v. Sample; Old v. Older"
     CB_T.Has text, "- merged into it earlier: A10005 ER League"
+    CB_T.Has text, "- its people's names in other amici's records, in 1 case: Old v. Older (2019)"
     CB_T.Has text, "The book is backed up first."
     CB_T.Has text, "set its Status to Do not contact"
     CB_T.Eq s.Dump(), before
@@ -84,15 +85,18 @@ Private Sub Amici()
     CB_T.Has Asked(s, "Amici", 77777), "The book has no amicus A77777."
 
     CB_T.Start "LongNamesFit"
+    s.Update "Amici", 10002, CB_Schema.RowOf("AmicusName", String$(200, "n"), "Status", "Do not contact")
     For i = 1 To 40
-        s.Insert "People", CB_Schema.RowOf("AmicusID", 10002, "FirstName", String$(200, "f"), "LastName", "Q", "Status", "Current")
+        id = s.Insert("People", CB_Schema.RowOf("AmicusID", 10002, "FirstName", String$(200, "f"), "LastName", "Q", "Status", "Current"))
         s.Insert "Cases", CB_Schema.RowOf("ShortName", String$(200, "c"))
         s.Insert "Listings", CB_Schema.RowOf("CaseID", 1002 + i, "AmicusID", 10002, "Role", "Listed by us")
+        s.Insert "Listings", CB_Schema.RowOf("CaseID", 1002 + i, "AmicusID", 10003, "Role", "Filed amicus brief", "CounselPersonID", id)
         s.Insert "Amici", CB_Schema.RowOf("AmicusName", String$(200, "a"), "Status", "Merged", "MergedInto", 10002)
     Next i
     text = Asked(s, "Amici", 10002)
     CB_T.Truth Len(text) < 1023, "a message box cuts off what is longer: " & Len(text)
-    CB_T.Has text, "; and 37 more"
+    CB_T.Has text, "; and 38 more"
+    CB_T.Has text, "an import could add it again. To keep it off your lists, press No."
 
     CB_T.Start "DeleteAmicus"
     Set s = Book()
@@ -109,7 +113,7 @@ Private Sub Amici()
     CB_T.EqNote s.Rows("ListRules").Item(3).GetText("RuleValue"), "A10004;Prof. Dee Lane", "left as it was"
     Set l = s.RowsWith("ChangeLog", "ActionName", "delete").Item(1)
     CB_T.Eq l.GetText("RecordIDs"), "A10001 A10005"
-    CB_T.Has l.GetText("BeforeText"), "Example Rights League; Organization; Active; people: Ann Poe, Cy Dunn; cases: Doe v. Sample, Old v. Older"
+    CB_T.Has l.GetText("BeforeText"), "Example Rights League; Organization; Active; people: Ann Poe, Cy Dunn; cases: Doe v. Sample, Old v. Older (2019); named for other amici in: Old v. Older (2019)"
     CB_T.Eq CB_TestSaved.Saved(s), "10002:10003 10003:10004 10004:10005"
     CB_T.EqNote CB_Reports.BookCheck(s).Count, 0, "the book has no problems"
     CB_T.EqNote s.Insert("Amici", CB_Schema.RowOf("AmicusName", "Newer")), 10006, "an ID isn't used again"
@@ -132,7 +136,7 @@ Private Sub Amici()
 End Sub
 
 Private Sub People()
-    Dim s As CBFakeStore, text As String, before As String
+    Dim s As CBFakeStore, text As String, before As String, id As Long
     CB_T.Start "AskPerson"
     Set s = Book()
     before = s.Dump()
@@ -159,7 +163,23 @@ Private Sub People()
     CB_T.Eq Deleted(s, "People", 10002), "Deleted P10002 Cy Dunn. Nobody is picked for A10001 now on: Doe v. Sample."
     CB_T.EqNote PicksOf(s, 10001), "none", "nobody else steps in unasked"
     CB_T.Eq CB_TestSaved.Saved(s), "10001: 10002:10003 10003:10004 10004:10005"
-    CB_T.EqNote PicksOf(s, 10002), "", "a list where nobody was picked by hand is left alone"
+    CB_T.EqNote PicksOf(s, 10002), "", "another amicus's list is left alone"
+
+    CB_T.Start "DeleteUsualContact"
+    Set s = Book()
+    s.Update "Listings", CB_Apply.FindListing(s, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Picked", "", "PersonIDs", "")
+    CB_T.Eq Left$(CB_TestSaved.Saved(s), 11), "10001:10001"
+    CB_T.Has Deleted(s, "People", 10001), "Nobody is picked for A10001 now on: Doe v. Sample. They were the primary contact"
+    CB_T.EqNote Left$(CB_TestSaved.Saved(s), 7), "10001: ", "Cy Dunn isn't written to unasked"
+    Set s = Book()
+    s.Update "Listings", CB_Apply.FindListing(s, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Picked", "", "PersonIDs", "")
+    CB_T.EqNote Deleted(s, "People", 10002), "Deleted P10002 Cy Dunn.", "wasn't the one to write to"
+    CB_T.Eq Left$(CB_TestSaved.Saved(s), 11), "10001:10001"
+
+    CB_T.Start "NamelessPerson"
+    id = s.Insert("People", CB_Schema.RowOf("AmicusID", 10002, "Email", "bo@example.org", "Status", "Current"))
+    CB_T.Has Deleted(s, "People", id), "bo@example.org"
+    CB_T.Truth InStr(s.Dump(), "bo@example.org") = 0, "the change history doesn't keep the address"
 End Sub
 
 ' Sheets that were made before the deletion.
@@ -197,12 +217,12 @@ End Sub
 
 ' The next email sheet is made from the last one, which may still have a deleted amicus on it.
 Private Sub EmailSheets()
-    Dim s As CBFakeStore, xl As Object, folder As String, out As TMMap, g As CBGrid, r As Long, all As String, ran As Boolean, batch As TMBatch, errText As String
+    Dim s As CBFakeStore, xl As Object, folder As String, out As TMMap, g As CBGrid, r As Long, all As String, ran As Boolean, batch As TMBatch, errText As String, text As String
     folder = CB_TestExcel.TestFolder
     If Len(folder) = 0 Then folder = Environ("CB_TEST_DIR")
     If Len(folder) = 0 Then Exit Sub
     folder = TM_Util.PathJoin(folder, "deleted")
-    MkDir folder
+    If Len(Dir$(folder, vbDirectory)) = 0 Then MkDir folder
     CB_T.Start "EmailSheetAfterDeleting"
     ran = (Len(CB_TestExcel.TestFolder) = 0)
     If ran Then Set CB_Excel.FakeExcel = Application
@@ -211,6 +231,11 @@ Private Sub EmailSheets()
     Set out = CB_Flow.WriteEmailSheetFor(s, xl, 1001, New Collection, folder, False, New TMMap, Nothing)
     CB_T.Eq Left$(Deleted(s, "Amici", 10003), 7), "Deleted"
     CB_T.Eq Left$(Deleted(s, "People", 10002), 7), "Deleted"
+    Set batch = TM_Excel.ReadWorkbook(xl, out.GetText("Path"), errText)
+    text = CB_Generate.Doubts(s, 1001, batch, "", Nothing)
+    CB_T.Has text, "No longer in the book, but still on this sheet: "
+    CB_T.Has text, "gil@press.example"
+    CB_T.Has text, "cy@example.org (CC)"
     Set out = CB_Flow.WriteEmailSheetFor(s, xl, 1001, New Collection, folder, False, New TMMap, Nothing)
     CB_T.Has out.GetText("Text"), "removed"
     CB_T.Has out.GetText("Text"), "(3 emails to build)"
@@ -223,7 +248,7 @@ Private Sub EmailSheets()
     Set batch = TM_Excel.ReadWorkbook(xl, out.GetText("Path"), errText)
     CB_T.Eq errText & CB_Generate.Doubts(s, 1001, batch, "", Nothing), ""
     CB_T.Eq Left$(Deleted(s, "People", 10003), 7), "Deleted"
-    CB_T.EqNote CB_Generate.Doubts(s, 1001, batch, "", Nothing), "Deleted from the book since this sheet was made: dee@example.edu. New makes a sheet without them." & vbLf, "before drafts are built from it"
+    CB_T.EqNote CB_Generate.Doubts(s, 1001, batch, "", Nothing), "No longer in the book, but still on this sheet: dee@example.edu. New makes a sheet without them." & vbLf, "before drafts are built from it"
     CB_Excel.CloseHidden xl
     If ran Then Set CB_Excel.FakeExcel = Nothing
 End Sub

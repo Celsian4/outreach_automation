@@ -78,7 +78,7 @@ signature when the code changes.
 ## 5. Run the self-test
 
 1. Click **TemplateMerge**. The window opens; its title bar shows the version, for example
-   `TemplateMerge (version 2026-12-29.3)`. (A title of just `TemplateMerge` means code from before
+   `TemplateMerge (version 2026-12-29.4)`. (A title of just `TemplateMerge` means code from before
    2026-12-23; the viewer came with 2026-12-28 and the navy-and-white look with 2026-12-29.)
 2. Click **Self-test**. When it asks for `cases.txt`, pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.

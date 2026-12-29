@@ -520,7 +520,7 @@ End Function
 ' template and files are what was chosen in the window since the sheet was made ("" and Nothing
 ' when nothing was).
 Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch As TMBatch, ByVal template As String, ByVal files As Collection) As String
-    Dim off As Collection, ids As Collection, i As Long, sent As Collection, drafted As Collection, rank As Long, l As TMMap, out As String, gone As Collection, id As Long
+    Dim off As Collection, ids As Collection, i As Long, sent As Collection, drafted As Collection, rank As Long, l As TMMap, out As String, gone As Collection
     If Len(template) > 0 And LCase$(template) <> LCase$(batch.Settings.Template) Then
         out = "This sheet uses the template " & TM_Util.PathName(batch.Settings.Template) & ", not " & TM_Util.PathName(template) & ", which you chose after it was made. New makes a sheet with your choice." & vbLf
     End If
@@ -542,18 +542,66 @@ Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch 
             drafted.Add store.Find("Amici", ids.Item(i)).GetText("AmicusName")
         End If
     Next i
-    Set gone = New Collection
-    For i = 1 To batch.Rows.Count
-        id = CB_Schema.ReadId("People", batch.Rows.Item(i).Values.GetText("personid"))
-        If id > 0 Then
-            If store.Find("People", id) Is Nothing Then gone.Add batch.Rows.Item(i).Values.GetText("to")
-        End If
-    Next i
-    If gone.Count > 0 Then out = out & "Deleted from the book since this sheet was made: " & FirstFew(gone) & ". New makes a sheet without them." & vbLf
+    Set gone = GoneFrom(store, caseId, batch)
+    If gone.Count > 0 Then out = out & "No longer in the book, but still on this sheet: " & FirstFew(gone) & ". New makes a sheet without them." & vbLf
     If off.Count > 0 Then out = out & "Not on the case's list: " & FirstFew(off) & "." & vbLf
     If drafted.Count > 0 Then out = out & "They have a draft already, so this makes another: " & FirstFew(drafted) & "." & vbLf
     If sent.Count > 0 Then out = out & "Contacted already: " & FirstFew(sent) & "." & vbLf
     Doubts = out
+End Function
+
+' The addresses on an email sheet that the book had when a sheet was made for the case, and hasn't
+' now. An address someone typed under CC isn't one of them.
+Private Function GoneFrom(ByVal store As Object, ByVal caseId As Long, ByVal batch As TMBatch) As Collection
+    Dim out As Collection, given As TMMap, has As TMMap, said As TMMap, all As Collection, i As Long, j As Long, id As Long, ccs As Collection, key As String, name As String
+    Set out = New Collection
+    Set given = CcsGiven(store, caseId)
+    Set has = New TMMap
+    Set said = New TMMap
+    Set all = store.Rows("People")
+    For i = 1 To all.Count
+        If all.Item(i).GetText("Status") <> "Merged" Then has.Add LCase$(all.Item(i).GetText("Email")), True
+    Next i
+    For i = 1 To batch.Rows.Count
+        id = CB_Schema.ReadId("People", batch.Rows.Item(i).Values.GetText("personid"))
+        If id > 0 Then
+            If store.Find("People", id) Is Nothing Then out.Add batch.Rows.Item(i).Values.GetText("to")
+        End If
+        Set ccs = CB_Text.EmailsIn(batch.Rows.Item(i).Values.GetText("cc"))
+        For j = 1 To ccs.Count
+            name = ccs.Item(j)
+            key = LCase$(name)
+            If given.Exists(key) And Not has.Exists(key) And Not said.Exists(key) Then
+                said.Add key, True
+                out.Add name & " (CC)"
+            End If
+        Next j
+    Next i
+    Set GoneFrom = out
+End Function
+
+' Every address that an email sheet made for the case had under CC.
+Private Function CcsGiven(ByVal store As Object, ByVal caseId As Long) As TMMap
+    Dim out As TMMap, sheets As Collection, rows As Collection, cells As TMMap, ccs As Collection, i As Long, j As Long, k As Long, n As Long
+    Set out = New TMMap
+    Set sheets = store.RowsWith("Sheets", "CaseID", caseId)
+    For i = 1 To sheets.Count
+        If sheets.Item(i).GetText("Kind") = "email" Then
+            Set rows = CB_Sheets.RowsOf(store, sheets.Item(i).Item("SheetID"))
+            For j = 1 To rows.Count
+                Set cells = rows.Item(j).Item("Cells")
+                For k = 1 To cells.Count
+                    If TM_Util.NormaliseName(cells.KeyAt(k)) = "cc" Then
+                        Set ccs = CB_Text.EmailsIn(cells.GetText(cells.KeyAt(k)))
+                        For n = 1 To ccs.Count
+                            out.Add LCase$(ccs.Item(n)), True
+                        Next n
+                    End If
+                Next k
+            Next j
+        End If
+    Next i
+    Set CcsGiven = out
 End Function
 
 Private Function FirstFew(ByVal names As Collection) As String
