@@ -76,7 +76,7 @@ Failed:
     Save = "ERROR " & Err.Description
 End Function
 
-Private Sub Put(ByVal g As CBGrid, ByVal r As Long, ByVal heading As String, ByVal text As String)
+Private Sub PutCell(ByVal g As CBGrid, ByVal r As Long, ByVal heading As String, ByVal text As String)
     g.SetCell r, g.ColumnOf(heading), text
 End Sub
 
@@ -116,8 +116,8 @@ Private Sub Lists()
     CB_T.Truth s.Dump() = before, "nothing written"
 
     CB_T.Start "SavedAndRead"
-    Put g, 2, "Use 1", ""
-    Put g, 2, "Use 2", "x"
+    PutCell g, 2, "Use 1", ""
+    PutCell g, 2, "Use 2", "x"
     CB_T.Has Save(s, g), "Saved the list of C1001 Doe v. Sample: 4 amici."
     CB_T.Eq Left$(Saved(s), 11), "10001:10002"
     Set g = Grid(s, True)
@@ -126,26 +126,26 @@ Private Sub Lists()
     CB_T.Has Save(s, g), "Saved"
     CB_T.EqNote Len(s.Dump()) - Len(before) < 200, True, "saving it unchanged adds only the log line"
     CB_T.Start "Order"
-    Put g, 2, "Use 2", "x"
+    PutCell g, 2, "Use 2", "x"
     CB_T.Has Save(s, g), "Saved"
     CB_T.Eq Left$(Saved(s), 17), "10001:10002,10001"
     CB_T.Start "NobodyPicked"
     Set g = Grid(s, True)
-    Put g, 5, "Use 1", "no"
+    PutCell g, 5, "Use 1", "no"
     CB_T.Has Save(s, g), "1 with nobody picked"
     CB_T.Eq Right$(Saved(s), 6), "10004:"
     Set g = Grid(s, True)
     CB_T.Eq g.Under(5, "On list") & g.Under(5, "Use 1") & g.Under(5, "Flags"), "xnobody picked"
 
     CB_T.Start "TakenOff"
-    Put g, 4, "On list", ""
+    PutCell g, 4, "On list", ""
     CB_T.Has Save(s, g), "1 taken off"
     CB_T.Eq Listing(s, 10003).GetText("OnList") & "|" & Listing(s, 10003).GetText("Outcome") & "|" & Listing(s, 10003).GetText("Notes"), "no|Listed|Taken off this list on 2026-12-23"
     CB_T.EqNote InStr(Saved(s), "10003:"), 0, "off the list"
     Set g = Grid(s, True)
     CB_T.Eq g.Under(4, "Amicus ID") & g.Under(4, "On list") & "/" & g.Under(4, "Flags"), "A10003/taken off this list on 2026-12-23"
     CB_T.EqNote Grid(s, False).RowCount(), 4, "without rules, only the saved list"
-    Put g, 4, "On list", "x"
+    PutCell g, 4, "On list", "x"
     CB_T.Has Save(s, g), "Saved"
     CB_T.Has Saved(s), "10003:10004"
     CB_T.Start "NeverSaved"
@@ -153,22 +153,22 @@ Private Sub Lists()
     CB_Apply.AddTags s, id, CB_Apply.TagIdsFor(s, "Press")
     Set g = Grid(s, True)
     CB_T.Eq g.Under(6, "Amicus ID") & g.Under(6, "On list") & g.Under(6, "Progress"), "A10005x"
-    Put g, 6, "On list", "no"
+    PutCell g, 6, "On list", "no"
     CB_T.Has Save(s, g), "1 taken off"
     CB_T.EqNote Grid(s, True).Under(6, "On list"), "", "a row cleared before it was ever saved stays off"
 
     CB_T.Start "Edits"
     Set g = Grid(s, True)
-    Put g, 2, "Category", "Friends"
-    Put g, 2, "Extra contacts", "Separate"
+    PutCell g, 2, "Category", "Friends"
+    PutCell g, 2, "Extra contacts", "Separate"
     CB_T.Has Save(s, g), "Saved"
     CB_T.Eq Listing(s, 10001).GetText("Category") & Listing(s, 10001).GetText("ExtraContacts"), "Friendsseparate"
     CB_T.Eq Grid(s, True).Under(2, "Extra contacts") & Grid(s, True).Under(2, "Category"), "separateFriends"
     CB_T.Eq CB_Lists.SavedList(s, 1001).Item(1).GetText("Mode") & CB_Lists.SavedList(s, 1001).Item(2).GetText("Mode"), "separatecc"
-    Put g, 3, "On list", "maybe"
+    PutCell g, 3, "On list", "maybe"
     CB_T.Has Save(s, g), "List row 3: On list must be x or blank"
-    Put g, 3, "On list", "x"
-    Put g, 3, "Progress", "Askd"
+    PutCell g, 3, "On list", "x"
+    PutCell g, 3, "Progress", "Askd"
     CB_T.Has Save(s, g), "List row 3: there is no outcome ""Askd"""
 
     CB_T.Start "ProgressOnlyRises"
@@ -179,7 +179,7 @@ Private Sub Lists()
     CB_T.Eq Listing(s, 10001).GetText("Outcome") & Listing(s, 10002).GetText("Outcome") & Listing(s, 10002).GetText("PersonIDs"), "SignedDrafted10003"
     CB_T.EqNote CB_Reports.TrackRecord(s, 10002).Item("Contacted"), 0, "a draft isn't contact"
     Set g = Grid(s, True)
-    Put g, 2, "Progress", "declined"
+    PutCell g, 2, "Progress", "declined"
     CB_T.Has Save(s, g), "Saved"
     CB_T.Eq Listing(s, 10001).GetText("Outcome"), "Declined"
 
@@ -223,7 +223,7 @@ Private Sub Imports()
     CB_T.EqNote Saved(s), "10001:10001,10003 10002:10004", "the sheet's contacts, in its order; not the address in the notes"
     CB_T.Eq Listing(s, 10001).GetText("OnList"), "yes"
     Set g = Grid(s, False)
-    Put g, 2, "Use 1", ""
+    PutCell g, 2, "Use 1", ""
     CB_T.Has Save(s, g), "Saved"
     text = Import(s, CB_TestSheets.Sample("Organization"))
     CB_T.EqNote Saved(s), "10001:10003 10002:10004", "another import doesn't pick Ann again"

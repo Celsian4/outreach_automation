@@ -39,7 +39,7 @@ End Function
 
 ' Opens the Generate emails window beside the others. Returns what went wrong, or "".
 Public Function GenerateWindow() As String
-    CloseGenerate
+    If Not CloseGenerate() Then Exit Function      ' it is working, and still open
     On Error GoTo Failed
     Set mGenerate = New CBGenerate
     mGenerate.Show 0             ' vbModeless: the email sheet can be edited meanwhile
@@ -49,18 +49,21 @@ Failed:
     GenerateWindow = "The Generate emails window couldn't open: " & Err.Description
 End Function
 
-Public Sub CloseGenerate()
+' (Functions, so that they aren't offered as macros.) False when it is working and stays open.
+Public Function CloseGenerate() As Boolean
     On Error Resume Next
-    If GenerateOpen Then Unload mGenerate
-    GenerateOpen = False
+    If GenerateOpen Then Unload mGenerate      ' which clears GenerateOpen unless it refuses
+    If GenerateOpen Then Exit Function
     Set mGenerate = Nothing
-End Sub
+    CloseGenerate = True
+End Function
 
 ' After a button in the Contact Book window: the case may be another one now.
-Public Sub CaseShown()
+Public Function CaseShown() As Boolean
     On Error Resume Next
     If GenerateOpen Then mGenerate.ShowCase
-End Sub
+    CaseShown = GenerateOpen
+End Function
 
 ' TemplateMerge's viewer on a folder of drafts.
 Public Sub ViewEmails(ByVal folder As String)

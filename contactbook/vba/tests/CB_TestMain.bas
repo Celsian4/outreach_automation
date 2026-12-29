@@ -323,6 +323,12 @@ Private Sub DraftSteps(ByVal folder As String, ByVal files As String)
     CB_T.EqNote CB_Main.Opened, CB_Main.DraftsFolder(), "the new folder"
     CB_T.Truth TM_Util.FileExists(TM_Util.PathJoin(CB_Main.DraftsFolder(), "viewer-data.txt")), "for View emails"
 
+    CB_T.Start "DraftedAndAgain"
+    CB_T.Eq Press("Generate drafts", "no"), "Cancelled."
+    CB_T.Has mAnswers.Asked, "They have a draft already, so this makes another: Example Rights League; "
+    Same "everyone done", "New email sheet", "yes|no"
+    CB_T.Has mAnswers.Asked, "Everyone on the list already has a draft or was contacted."
+
     CB_T.Start "SentAndAgain"
     CB_T.Has Press("Mark as sent", "yes"), "4 marked Contacted"
     CB_T.Eq Press("Generate drafts", "no"), "Cancelled."

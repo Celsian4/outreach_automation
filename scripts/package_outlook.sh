@@ -11,7 +11,7 @@ mkdir -p "$d/modules" "$d/forms" "$d/self-test"
 for from in templatemerge/vba templatemerge/vba/tests contactbook/vba contactbook/vba/tests; do
   cp "$from"/*.bas "$from"/*.cls "$d/modules"
 done
-cp templatemerge/vba/TMForm.txt templatemerge/vba/TMViewForm.txt contactbook/vba/CBHome.txt contactbook/vba/CBForm.txt "$d/forms"
+cp templatemerge/vba/TMForm.txt templatemerge/vba/TMViewForm.txt contactbook/vba/CBHome.txt contactbook/vba/CBForm.txt contactbook/vba/CBGenerate.txt "$d/forms"
 cp templatemerge/vba/tests/cases.txt templatemerge/vba/tests/workbook-fixture.xlsx "$d/self-test"
 cp contactbook/docs/install.md "$d/contactbook-install.md"
 cp contactbook/docs/smoke-test.md "$d/contactbook-first-run.md"

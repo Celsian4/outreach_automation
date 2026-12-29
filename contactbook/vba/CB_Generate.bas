@@ -520,7 +520,7 @@ End Function
 ' template and files are what was chosen in the window since the sheet was made ("" and Nothing
 ' when nothing was).
 Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch As TMBatch, ByVal template As String, ByVal files As Collection) As String
-    Dim off As Collection, ids As Collection, i As Long, sent As Collection, l As TMMap, out As String
+    Dim off As Collection, ids As Collection, i As Long, sent As Collection, drafted As Collection, rank As Long, l As TMMap, out As String
     If Len(template) > 0 And LCase$(template) <> LCase$(batch.Settings.Template) Then
         out = "This sheet uses the template " & TM_Util.PathName(batch.Settings.Template) & ", not " & TM_Util.PathName(template) & ", which you chose after it was made. New makes a sheet with your choice." & vbLf
     End If
@@ -531,12 +531,19 @@ Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch 
     End If
     Set off = New Collection
     Set sent = New Collection
+    Set drafted = New Collection
     Set ids = AmiciOn(store, caseId, batch, Nothing, off)
     For i = 1 To ids.Count
         Set l = CB_Apply.FindListing(store, caseId, ids.Item(i), "Listed by us")
-        If CB_Merge.OutcomeRank(l.GetText("Outcome")) >= CB_Merge.OutcomeRank("Contacted") Then sent.Add store.Find("Amici", ids.Item(i)).GetText("AmicusName")
+        rank = CB_Merge.OutcomeRank(l.GetText("Outcome"))
+        If rank >= CB_Merge.OutcomeRank("Contacted") Then
+            sent.Add store.Find("Amici", ids.Item(i)).GetText("AmicusName")
+        ElseIf rank >= CB_Merge.OutcomeRank("Drafted") Then
+            drafted.Add store.Find("Amici", ids.Item(i)).GetText("AmicusName")
+        End If
     Next i
     If off.Count > 0 Then out = out & "Not on the case's list: " & FirstFew(off) & "." & vbLf
+    If drafted.Count > 0 Then out = out & "They have a draft already, so this makes another: " & FirstFew(drafted) & "." & vbLf
     If sent.Count > 0 Then out = out & "Contacted already: " & FirstFew(sent) & "." & vbLf
     Doubts = out
 End Function

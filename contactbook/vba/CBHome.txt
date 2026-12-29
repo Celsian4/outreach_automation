@@ -176,11 +176,12 @@ Private Sub Begin(ByVal button As String)
 End Sub
 
 Private Sub Finish(ByVal button As String, ByVal answer As String, ByVal problem As Boolean)
+    Dim shown As Boolean
     lblStatus.Caption = button & IIf(problem, " couldn't be done:", ":")
     txtResult.Text = Replace(answer, vbLf, vbCrLf)
     ShowWhatIsOpen
     SetRunning False
-    CB_Start.CaseShown
+    shown = CB_Start.CaseShown()
 End Sub
 
 Private Sub RunButton(ByVal button As String)
@@ -312,8 +313,9 @@ Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
     ' The Generate emails window may be saving drafts.
     If mRunning Or CB_Main.IsBusy() Then
         Cancel = True
+    ElseIf Not CB_Start.CloseGenerate() Then
+        Cancel = True
     Else
-        CB_Start.CloseGenerate
         CB_Main.Leave
     End If
 End Sub

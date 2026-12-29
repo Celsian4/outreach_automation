@@ -1,6 +1,6 @@
 TemplateMerge, email viewer and Contact Book: one clean install
 ================================================================
-TemplateMerge 2026-12-29 and Contact Book 2026-12-29.2, for classic Outlook.
+TemplateMerge 2026-12-29.3 and Contact Book 2026-12-29.3, for classic Outlook.
 
 You start with an empty Project1 and add everything once, so nothing old is left
 behind and you don't have to remove modules one by one. The old project is kept as
@@ -9,7 +9,8 @@ a file, so you can go back. Your contact book, workbooks and emails are not touc
 
 A. BEFORE YOU START
 1. If the Contact Book has an import waiting ("Import under review" isn't "none"),
-   finish it: check the Review sheet and press Apply import.
+   finish it: check the Review sheet and press Apply import (Apply review in newer
+   versions).
 2. Close the Contact Book window. Copy your .accdb file, and the "... sheets.xlsx"
    beside it, to a safe place.
 3. Right-click this ZIP, choose Properties, tick Unblock if it is there, press OK,
@@ -30,13 +31,14 @@ rename VbaProject-old.OTM back to VbaProject.OTM, and start Outlook.
 
 
 C. PUT THE CODE IN
-1. Make four forms. For each: Insert > UserForm, press F4, set (Name), press F7,
+1. Make five forms. For each: Insert > UserForm, press F4, set (Name), press F7,
    delete everything in the code pane, and paste the whole of the matching file from
    the "forms" folder (open it in Notepad, Ctrl+A, Ctrl+C).
        TMForm       from TMForm.txt
        TMViewForm   from TMViewForm.txt
        CBHome       from CBHome.txt
        CBForm       from CBForm.txt
+       CBGenerate   from CBGenerate.txt
    Leave the forms themselves empty: the code adds the buttons.
 2. Open the "modules" folder, select all the files (Ctrl+A) and drag them onto
    Project1. You should then have @BAS@ modules and @CLS@ class modules.
@@ -51,27 +53,37 @@ C. PUT THE CODE IN
 
 
 D. SELF-TESTS
-1. TemplateMerge: the title says version 2026-12-29. Press Self-test. If it asks for
-   cases.txt, pick the one in the "self-test" folder. You want "Passed 892 of 892;
+1. TemplateMerge: the title says version 2026-12-29.3. Press Self-test. If it asks for
+   cases.txt, pick the one in the "self-test" folder. You want "Passed 893 of 893;
    failed 0" and, further down, "Office checks: passed 2; failed 0".
-2. Contact Book: the title says version 2026-12-29.2. Press Self-test. It takes a few
+2. Contact Book: the title says version 2026-12-29.3. Press Self-test. It takes a few
    minutes and Outlook doesn't respond while it runs. You want "failed 0" on the Tests
-   line and "Access file: same as expected". Copy the text and send it to me.
+   line and "same as expected" on both the Access file line and the Upgrade line. Copy the text and send it to me.
 
 
 E. THE NEW LOOK (it hasn't been seen in real Outlook yet)
-1. Take a screenshot of each window: TemplateMerge, View emails, Contact Book, and
-   Find or edit.
+1. Take a screenshot of each window: TemplateMerge, View emails, Contact Book, Find or
+   edit, and Generate emails.
 2. In TemplateMerge press Tab a few times. You should see which button it is on, and
    it should skip the pale ones.
 3. Open View emails and, before clicking anything, press the right arrow key. It
    should show the next email.
 If buttons show a raised or cut-off edge: open TM_Look, change True to False on the
 line that starts "Private Const FLAT_BUTTONS", then repeat C3 to C6. This changes all
-four windows, and the colors stay.
+five windows, and the colors stay.
 
 
 F. YOUR CONTACT BOOK
-Press New or open book if it isn't already shown, and choose your .accdb as usual.
-What is new: Use these columns, Merge two people, Apply people merge, and Find or edit
-searches as you type. contactbook-install.md explains the buttons.
+Press New or open book if it isn't already shown, and choose your .accdb as usual. The
+first time, the book is brought up to date for this version: a copy is made beside it
+first, and the window tells you its name. Everything in the book stays.
+
+What is new:
+- Each case keeps its list: Build list, Show list, Save list, and Add to this case in
+  Find or edit.
+- Attorney sheet writes the sheet with sub-headers. Bring back a sheet reads their edits,
+  and Apply review saves the ones you agree with (it was called Apply import).
+- Generate emails replaces Export: choose the template, make the email sheet, check it,
+  and save the drafts. Nothing is sent. Press Mark as sent once you have sent them.
+contactbook-first-run.md tries all of it with made-up names in a separate book; do that
+before you use it for a real case. contactbook-install.md explains the buttons.

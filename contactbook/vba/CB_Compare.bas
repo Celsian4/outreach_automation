@@ -397,7 +397,7 @@ Private Function SummaryOf(ByVal rows As Collection, ByVal grid As CBGrid, ByVal
     For i = 1 To back.Count
         If back.Item(i).GetText("Kind") <> "category" Then onRows.Add back.Item(i).GetText("SheetRow"), True
     Next i
-    For i = 1 To grid.RowCount()
+    For i = 1 To grid.RowCount() + 200         ' also below the last row
         If Len(grid.Comment(i)) > 0 And Not onRows.Exists(CStr(i)) Then s = s & " Comment on row " & i & ": " & grid.Comment(i) & "."
     Next i
     SummaryOf = s

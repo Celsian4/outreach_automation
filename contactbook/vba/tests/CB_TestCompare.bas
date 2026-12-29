@@ -64,7 +64,7 @@ Private Function Ordered(ByVal g As CBGrid, ByVal order As String) As CBGrid
     Set Ordered = out
 End Function
 
-Public Sub Put(ByVal g As CBGrid, ByVal r As Long, ByVal heading As String, ByVal text As String)
+Public Sub PutCell(ByVal g As CBGrid, ByVal r As Long, ByVal heading As String, ByVal text As String)
     g.SetCell r, g.ColumnOf(heading), text
 End Sub
 
@@ -87,7 +87,7 @@ End Function
 Private Function EditedRow(ByVal s As CBFakeStore, ByVal r As Long, ByVal heading As String, ByVal text As String) As String
     Dim g As CBGrid, found As String
     Set g = Recorded(s)
-    Put g, r, heading, text
+    PutCell g, r, heading, text
     found = Told(CompareWith(s, g, ""))
     EditedRow = found
     CB_T.EqNote Told(CompareWith(s, NoIdColumns(g), "")), found, "the same without the hidden IDs"
@@ -130,8 +130,8 @@ Private Sub Table()
     s.Update "Listings", 1, CB_Schema.RowOf("Picked", "10001")
     Set g = Recorded(s)
     CB_T.Eq Told(CompareWith(s, g, "")), ""
-    Put g, 5, "Use", ""
-    Put g, 6, "Use", "x"
+    PutCell g, 5, "Use", ""
+    PutCell g, 6, "Use", "x"
     CB_T.Eq Told(CompareWith(s, g, "")), "Drop|Example Rights League|Ann Poe won't be used on this case|" & vbLf & "Use|Example Rights League|Cy Dunn will be used on this case|"
 
     CB_T.Start "StruckRows"
@@ -154,7 +154,7 @@ Private Sub Table()
     CB_T.Eq EditedRow(Book(), 7, "Organization", "Test Policy Centre"), "Update|Test Policy Centre|Organization: Test Policy Center to Test Policy Centre|"
     Set s = Book()
     Set g = Recorded(s)
-    Put g, 5, "Role", "General Counsel"
+    PutCell g, 5, "Role", "General Counsel"
     Set row = CompareWith(s, g, "").Item("Rows").Item(1)
     CB_T.EqNote row.GetText("Contact") & row.GetText("Email") & row.GetText("AmicusID") & row.GetText("PersonID"), "Ann Poeann@example.orgA10001P10001", "the rest of the row is the book's"
     CB_T.Start "Cleared"
@@ -167,8 +167,8 @@ Private Sub TableTwo()
     CB_T.Start "SwapContact"
     Set s = Book()
     Set g = Recorded(s)
-    Put g, 5, "Contact", "Bo Roe"
-    Put g, 5, "Email", "bo@example.org"
+    PutCell g, 5, "Contact", "Bo Roe"
+    PutCell g, 5, "Email", "bo@example.org"
     CB_T.Eq Told(CompareWith(s, g, "")), "Swap|Example Rights League|Bo Roe instead of Ann Poe|"
     CB_T.EqNote EditedRow(Book(), 5, "Contact", "Bo Roe"), "Swap|Example Rights League|Bo Roe instead of Ann Poe|", "a shared address"
 
@@ -183,7 +183,7 @@ Private Sub TableTwo()
     CB_T.Start "NoteAndComment"
     Set s = Book()
     Set g = Recorded(s)
-    Put g, 7, "Notes", "Ask Bo first"
+    PutCell g, 7, "Notes", "Ask Bo first"
     g.SetComment 7, "Email: JD: is this right?"
     Set out = CompareWith(s, g, "")
     CB_T.Eq Told(out), "Note|Test Policy Center||"
@@ -195,19 +195,19 @@ Private Sub TableTwo()
     CB_T.Start "StatusYes"
     Set s = Book()
     Set g = Recorded(s)
-    Put g, 7, "Status", "Yes"
+    PutCell g, 7, "Status", "Yes"
     Set row = CompareWith(s, g, "").Item("Rows").Item(1)
     CB_T.Eq row.GetText("Action") & "|" & row.GetText("Outcome") & "|" & row.GetText("Notes"), "Note||Status as written: Yes"
-    Put g, 7, "Status", "no"
+    PutCell g, 7, "Status", "no"
     CB_T.Eq Told(CompareWith(s, g, "")), "Decide|Test Policy Center||Status says ""no"": type Take off or Keep"
-    Put g, 7, "Status", "Signed"
+    PutCell g, 7, "Status", "Signed"
     Set row = CompareWith(s, g, "").Item("Rows").Item(1)
     CB_T.Eq row.GetText("Action") & "|" & row.GetText("Outcome") & "|" & row.GetText("Differences"), "Update|Signed|Status: Signed"
     SetOutcome s, 4, "Contacted"
-    Put g, 7, "Status", "Yes"
+    PutCell g, 7, "Status", "Yes"
     Set row = CompareWith(s, g, "").Item("Rows").Item(1)
     CB_T.Eq row.GetText("Action") & "|" & row.GetText("Outcome"), "Update|Signed"
-    Put g, 7, "Status", "no"
+    PutCell g, 7, "Status", "no"
     CB_T.Eq CompareWith(s, g, "").Item("Rows").Item(1).GetText("Outcome"), "Declined"
 End Sub
 
@@ -263,22 +263,22 @@ Private Sub Whole()
 
     CB_T.Start "CopiedRow"
     Set x = Ordered(g, "1 2 3 4 5 5 6 7 8 9")
-    Put x, 6, "Organization", "Bright Line Forum"
-    Put x, 6, "Contact", "Hal Orr"
-    Put x, 6, "Email", "hal@bright.example"
+    PutCell x, 6, "Organization", "Bright Line Forum"
+    PutCell x, 6, "Contact", "Hal Orr"
+    PutCell x, 6, "Email", "hal@bright.example"
     Set out = CompareWith(s, x, "")
     CB_T.Eq Told(out), "Category|Advocacy organizations||" & vbLf & "New|Bright Line Forum||"
     CB_T.Eq out.Item("Categories").Count & out.Item("Categories").Item(1).GetText("Tags"), "1Advocacy organization"
     CB_T.EqNote Told(CompareWith(s, Ordered(g, "1 2 3 4 5 5 6 7 8 9"), "")), "", "pasted twice"
     CB_T.Start "AddedStatus"
-    Put x, 6, "Status", "Yes"
+    PutCell x, 6, "Status", "Yes"
     CB_T.Eq CompareWith(s, x, "").Item("Rows").Item(2).GetText("Outcome") & CompareWith(s, x, "").Item("Rows").Item(2).GetText("Notes"), "Status as written: Yes"
     x.SetStruck 6, "all"
     CB_T.EqNote Told(CompareWith(s, x, "")), "", "added and struck through again"
     CB_T.Start "SecondContact"
     Set x = Ordered(g, "1 2 3 4 5 6 7 7 8 9")
-    Put x, 8, "Contact", "Lu Park"
-    Put x, 8, "Email", "lu@policy.example"
+    PutCell x, 8, "Contact", "Lu Park"
+    PutCell x, 8, "Email", "lu@policy.example"
     CB_T.Eq Told(CompareWith(s, x, "")), "Category|Advocacy organizations||" & vbLf & "Match A10004|Test Policy Center|New contact|same name; already on this list; this adds the contact"
 
 End Sub
@@ -294,14 +294,14 @@ Private Sub WholeTwo()
     CB_T.Start "SecondAttorney"
     s.Update "People", 10001, CB_Schema.RowOf("Email", "ann@new.example", "PreviousEmails", "ann@example.org")
     CB_T.Eq Told(CompareWith(s, g, "")), ""
-    Put g, 5, "Email", "ann@third.example"
+    PutCell g, 5, "Email", "ann@third.example"
     CB_T.Has Told(CompareWith(s, g, "")), "Decide|Example Rights League||Email went out as ann@example.org, the book now has ann@new.example, this sheet says ann@third.example"
 
     CB_T.Start "TypedOverWithKnown"
     Set s = Book()
     id = s.Insert("Amici", CB_Schema.RowOf("AmicusName", "Bright Line Forum", "Kind", "Organization", "Status", "Active"))
     Set g = Recorded(s)
-    Put g, 7, "Organization", "Bright Line Forum"
+    PutCell g, 7, "Organization", "Bright Line Forum"
     text = Told(CompareWith(s, g, ""))
     CB_T.Has text, "Match A10005|Bright Line Forum|"
     CB_T.Has text, "Take off|Test Policy Center|"
@@ -311,7 +311,7 @@ Private Sub WholeTwo()
     Set g = Recorded(s)
     s.Update "Listings", 4, CB_Schema.RowOf("OnList", "no")
     CB_T.Eq Told(CompareWith(s, g, "")), ""
-    Put g, 7, "Role", "President"
+    PutCell g, 7, "Role", "President"
     CB_T.Eq Told(CompareWith(s, g, "")), "Update|Test Policy Center|Role: Director to President|it is off this case's list now, and stays off"
 
     CB_T.Start "NoRecord"
@@ -340,12 +340,12 @@ Private Sub Emails()
     Set g = CB_Generate.EmailGrid(s, CB_Lists.SavedList(s, 1001), 1001, Nothing)
     id = CB_Sheets.Record(s, 1001, "email", "C:\out\merge.xlsx", CB_Sheets.RowsToRecord(g))
     CB_T.Eq Told(CompareEmail(s, g)), ""
-    Put g, 2, "To", "ann@new.example"
+    PutCell g, 2, "To", "ann@new.example"
     CB_T.Eq Told(CompareEmail(s, g)), "Update|Example Rights League|Email: ann@example.org to ann@new.example|"
-    Put g, 2, "To", "ann@example.org"
-    Put g, 2, "CC", "new@example.org"
+    PutCell g, 2, "To", "ann@example.org"
+    PutCell g, 2, "CC", "new@example.org"
     CB_T.EqNote Told(CompareEmail(s, g)), "Swap|Example Rights League|new@example.org instead of Cy Dunn|", "another CC address"
-    Put g, 2, "CC", ""
+    PutCell g, 2, "CC", ""
     CB_T.EqNote Told(CompareEmail(s, g)), "Drop|Example Rights League|Cy Dunn won't be used on this case|", "no CC"
     Set x = New CBGrid
     x.Init 4

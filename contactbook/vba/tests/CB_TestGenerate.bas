@@ -101,7 +101,7 @@ Private Function Edits(ByVal s As CBFakeStore, ByVal old As CBGrid, ByVal wrote 
     Edits = Told(CB_Generate.EmailEdits(old, CB_Sheets.RowsToRecord(wrote), Sheet(s, fields)))
 End Function
 
-Private Sub Put(ByVal g As CBGrid, ByVal r As Long, ByVal heading As String, ByVal text As String)
+Private Sub PutCell(ByVal g As CBGrid, ByVal r As Long, ByVal heading As String, ByVal text As String)
     g.SetCell r, g.ColumnOf(heading), text
 End Sub
 
@@ -122,8 +122,8 @@ Private Sub Tailored()
     Set s = Book()
     Set wrote = Sheet(s, f)
     Set old = CopyOf(wrote)
-    Put old, 2, "First name", "Annie"
-    Put old, 2, "Why them", "Because of Smith"
+    PutCell old, 2, "First name", "Annie"
+    PutCell old, 2, "Why them", "Because of Smith"
     CB_T.Eq Edits(s, old, wrote, f), ""
     s.Update "People", 10001, CB_Schema.RowOf("Email", "ann@new.example")
     CB_T.Eq Edits(s, old, wrote, f), "set 2 To=ann@new.example"
@@ -152,7 +152,7 @@ Private Sub Tailored()
     CB_T.EqNote Edits(s, old, wrote, f), "set 4 Last name=Harte|set 7 First name=Hal|set 7 Last name=Orr|set 7 Amicus ID=A10005|set 7 Person ID=P10006|delete 5|delete 3", "typed in before it was on the list: filled in, not doubled"
     old.AddRow Split(RowText(old, 5), "|")
     CB_T.Has Edits(s, old, wrote, f), "|delete 8|delete 5|delete 3"
-    Put old, 8, "Organization", "Another Center"
+    PutCell old, 8, "Organization", "Another Center"
     CB_T.Truth InStr(Edits(s, old, wrote, f), "delete 8") = 0, "a copied row typed over as another organization stays"
 
     CB_T.Start "DeletedByHand"
@@ -178,7 +178,7 @@ Private Sub Tailored()
     Set s = Book()
     Set wrote = Sheet(s, f)
     Set old = CopyOf(wrote)
-    Put old, 1, "First name", "FirstName"
+    PutCell old, 1, "First name", "FirstName"
     CB_T.Eq Edits(s, old, wrote, "First name;Docket;[Press]"), "column Docket|column Press|set 2 Docket=26-1234|set 3 Docket=26-1234|set 4 Docket=26-1234|set 5 Docket=26-1234"
 
     CB_T.Start "SeparateLater"

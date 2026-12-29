@@ -196,8 +196,8 @@ Private Sub AddComments(ByVal ws As Object, ByVal g As CBGrid, ByVal top As Long
         seen.Add one.Parent.Row & "," & one.Parent.Column, True
     Next i
     n = ws.Comments.Count
-    For i = 1 To g.RowCount()
-        For j = 1 To g.ColCount() + 5       ' a note can sit just right of the table
+    For i = 1 To g.RowCount() + 20              ' a note can sit just below or right of the table
+        For j = 1 To g.ColCount() + 5
             If n = 0 Then Exit Sub
             Set cell = ws.Cells(i, j)
             Set one = cell.Comment
@@ -274,6 +274,12 @@ Public Sub PutGrid(ByVal ws As Object, ByVal g As CBGrid)
     Next r
     Set target = ws.Range(ws.Cells(1, 1), ws.Cells(g.RowCount(), g.ColCount()))
     target.NumberFormat = "@"
+    For r = 1 To g.RowCount()
+        For c = 1 To g.ColCount()
+            ' Some versions of Excel show ##### for more than 255 characters formatted as text.
+            If Len(g.Text(r, c)) > 255 And InStr("=+-@", Left$(g.Text(r, c), 1)) = 0 Then ws.Cells(r, c).NumberFormat = "General"
+        Next c
+    Next r
     target.Value = v
     ws.Range(ws.Cells(1, 1), ws.Cells(1, g.ColCount())).Font.Bold = True
     For r = 2 To g.RowCount()
@@ -437,25 +443,31 @@ End Sub
 ' A copy of an email sheet with CB_Generate.EmailEdits done to its Recipients tab; everything else
 ' on it stays. settings are changed as given; attachments replaces the list unless it is Nothing.
 Public Sub CopyEmailSheet(ByVal xl As Object, ByVal fromPath As String, ByVal toPath As String, ByVal edits As Collection, ByVal settings As TMMap, ByVal attachments As Collection)
-    Dim wb As Object, ws As Object, i As Long, j As Long, e As TMMap, cells As TMMap, bottom As Long, failure As String
+    Dim wb As Object, ws As Object, i As Long, j As Long, e As TMMap, cells As TMMap, bottom As Long, failure As String, places As TMMap, lastColumn As Long
     If TM_Util.FileExists(toPath) Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", TM_Util.PathName(toPath) & " already exists. Choose another name."
     Set wb = OpenToRead(xl, fromPath)
     On Error GoTo Failed
     Set ws = wb.Worksheets("Recipients")
+    Set places = HeadingPlaces(ws)
+    lastColumn = LastUsed(ws, False)
     For i = 1 To edits.Count
         Set e = edits.Item(i)
         Select Case e.GetText("Op")
         Case "column"
-            PutText ws, 1, LastUsed(ws, False) + 1, e.GetText("Heading")
+            lastColumn = lastColumn + 1
+            PutText ws, 1, lastColumn, e.GetText("Heading")
+            places.Add TM_Util.NormaliseName(e.GetText("Heading")), lastColumn
         Case "set"
-            PutText ws, e.Item("Row"), HeadingAt(ws, e.GetText("Heading")), e.GetText("Text")
+            PutText ws, e.Item("Row"), PlaceOf(places, e.GetText("Heading")), e.GetText("Text")
         Case "delete"
             ws.Rows(e.Item("Row")).Delete
+            bottom = 0
         Case "add"
-            bottom = LastUsed(ws, True) + 1
+            If bottom = 0 Then bottom = LastUsed(ws, True)     ' once, since it reads the whole sheet
+            bottom = bottom + 1
             Set cells = e.Item("Cells")
             For j = 1 To cells.Count
-                PutText ws, bottom, HeadingAt(ws, cells.KeyAt(j)), cells.GetText(cells.KeyAt(j))
+                PutText ws, bottom, PlaceOf(places, cells.KeyAt(j)), cells.GetText(cells.KeyAt(j))
             Next j
         End Select
     Next i
@@ -477,32 +489,48 @@ Private Sub PutText(ByVal ws As Object, ByVal r As Long, ByVal c As Long, ByVal 
     ws.Cells(r, c).Value = text
 End Sub
 
-' The last row (or column) with anything in it; deleted rows still count in UsedRange.
+' The last row (or column) with anything in it; deleted rows still count in UsedRange. Read in one
+' go: asking Excel for each cell takes minutes on a long sheet.
 Private Function LastUsed(ByVal ws As Object, ByVal byRow As Boolean) As Long
-    Dim used As Object, r As Long, c As Long, rows As Long, cols As Long
+    Dim used As Object, r As Long, c As Long, v As Variant, top As Long, first As Long
     Set used = ws.UsedRange
-    rows = used.Row + used.Rows.Count - 1
-    cols = used.Column + used.Columns.Count - 1
-    For r = 1 To rows
-        For c = 1 To cols
-            If Len(ws.Cells(r, c).Formula) > 0 Then
+    top = used.Row
+    first = used.Column
+    If used.Rows.Count = 1 And used.Columns.Count = 1 Then
+        If Len(used.Formula) > 0 Then LastUsed = IIf(byRow, top, first)
+        Exit Function
+    End If
+    v = used.Formula
+    For r = LBound(v, 1) To UBound(v, 1)
+        For c = LBound(v, 2) To UBound(v, 2)
+            If Len(v(r, c)) > 0 Then
                 If byRow Then
-                    LastUsed = r
-                ElseIf c > LastUsed Then
-                    LastUsed = c
+                    LastUsed = top + r - LBound(v, 1)
+                ElseIf first + c - LBound(v, 2) > LastUsed Then
+                    LastUsed = first + c - LBound(v, 2)
                 End If
             End If
         Next c
     Next r
 End Function
 
-Private Function HeadingAt(ByVal ws As Object, ByVal heading As String) As Long
-    Dim c As Long, last As Long
+' The column of each heading in row 1, the first where one is there twice.
+Private Function HeadingPlaces(ByVal ws As Object) As TMMap
+    Dim out As TMMap, c As Long, last As Long, key As String
+    Set out = New TMMap
     last = LastUsed(ws, False)
     For c = 1 To last
-        If HeadingAt = 0 And TM_Util.NormaliseName(CStr(ws.Cells(1, c).Text)) = TM_Util.NormaliseName(heading) Then HeadingAt = c
+        key = TM_Util.NormaliseName(CStr(ws.Cells(1, c).Text))
+        If Not out.Exists(key) Then out.Add key, c
     Next c
-    If HeadingAt = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "the Recipients tab has no " & heading & " column"
+    Set HeadingPlaces = out
+End Function
+
+Private Function PlaceOf(ByVal places As TMMap, ByVal heading As String) As Long
+    Dim key As String
+    key = TM_Util.NormaliseName(heading)
+    If Not places.Exists(key) Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "the Recipients tab has no " & heading & " column"
+    PlaceOf = places.Item(key)
 End Function
 
 Private Sub PutSettings(ByVal ws As Object, ByVal settings As TMMap)
@@ -524,7 +552,7 @@ End Sub
 
 Private Sub PutFiles(ByVal ws As Object, ByVal files As Collection)
     Dim c As Long, r As Long, last As Long
-    c = HeadingAt(ws, "File")
+    c = PlaceOf(HeadingPlaces(ws), "File")
     last = LastUsed(ws, True)
     For r = 2 To last
         ws.Cells(r, c).ClearContents

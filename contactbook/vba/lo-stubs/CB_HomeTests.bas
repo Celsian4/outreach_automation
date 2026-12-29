@@ -146,6 +146,11 @@ Private Sub Presses()
     CB_T.Truth mHome.Ctl("btnSelfTest").Enabled, "on again"
 
     CB_T.Start "Closing"
+    CB_Start.Refuses = True
+    cancelIt = 0
+    mHome.UserForm_QueryClose cancelIt, 0
+    CB_T.EqNote cancelIt <> 0, True, "stays while the other window works"
+    CB_Start.Refuses = False
     cancelIt = 0
     mHome.UserForm_QueryClose cancelIt, 0
     CB_T.Eq cancelIt, 0

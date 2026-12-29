@@ -54,13 +54,13 @@ Private Sub Several()
     ' One sheet with most kinds of change at once.
     Set s = CB_TestAttorney.TwoPicked()
     Set g = CB_TestCompare.Recorded(s)
-    CB_TestCompare.Put g, 5, "Contact", "Bo Roe"
-    CB_TestCompare.Put g, 5, "Email", "bo@example.org"
-    CB_TestCompare.Put g, 3, "Email", "dee@new.example"
-    CB_TestCompare.Put g, 3, "Contact", "Dee Lane-Fox"
-    CB_TestCompare.Put g, 9, "Organization", "Sample Press Club"
-    CB_TestCompare.Put g, 9, "Notes", "Ask Gil first"
-    CB_TestCompare.Put g, 9, "Filing", "Filed in Smith v. Example (2019)"
+    CB_TestCompare.PutCell g, 5, "Contact", "Bo Roe"
+    CB_TestCompare.PutCell g, 5, "Email", "bo@example.org"
+    CB_TestCompare.PutCell g, 3, "Email", "dee@new.example"
+    CB_TestCompare.PutCell g, 3, "Contact", "Dee Lane-Fox"
+    CB_TestCompare.PutCell g, 9, "Organization", "Sample Press Club"
+    CB_TestCompare.PutCell g, 9, "Notes", "Ask Gil first"
+    CB_TestCompare.PutCell g, 9, "Filing", "Filed in Smith v. Example (2019)"
     Set g = CB_TestCompare.Without(g, "7")
     g.AddRow Array("Bright Line Forum", "Hal Orr", "", "hal@bright.example", "", "", "Knows Ann")
     before = s.Dump()
@@ -104,7 +104,7 @@ Private Sub Choices()
     CB_T.Start "ConflictSettled"
     s.Update "People", 10001, CB_Schema.RowOf("Email", "ann@new.example")
     Set g = CB_TestCompare.Recorded(CB_TestAttorney.TwoPicked())
-    CB_TestCompare.Put g, 5, "Email", "ann@third.example"
+    CB_TestCompare.PutCell g, 5, "Email", "ann@third.example"
     CB_T.Eq Applied(s, g, "Decide=Keep") & Cell(s, "People", 10001, "Email"), "Nothing was changed.ann@new.example"
     CB_T.Eq Applied(s, g, "Decide=Update") & Cell(s, "People", 10001, "Email"), "Updated 1.ann@third.example"
 

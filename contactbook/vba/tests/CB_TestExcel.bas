@@ -89,6 +89,7 @@ Private Sub Returned(ByVal xl As Object, ByVal folder As String, ByVal path As S
     ws.Range(ws.Cells(3, 1), ws.Cells(3, 7)).Font.Strikethrough = True
     ws.Cells(5, 4).Font.Strikethrough = True
     ws.Cells(6, 4).AddComment "hello"
+    ws.Cells(12, 2).AddComment "below"
     wb.SaveAs edited, 51
     wb.Close False
     Set back = CB_Excel.ReadReturned(xl, edited, CB_TestSheets.SeededStore())
@@ -99,7 +100,21 @@ Private Sub Returned(ByVal xl As Object, ByVal folder As String, ByVal path As S
     CB_T.Has g.Comment(6), "Email: "
     CB_T.Has g.Comment(6), "hello"
     CB_T.Eq g.Comment(5), ""
+    CB_T.Has g.Comment(12), "below"
     CB_T.Eq g.Text(6, 2), "Cy Dunn"
+    CB_T.Start "LongCells"
+    Set g = New CBGrid
+    g.Init 2
+    g.AddRow Array("Filing", "Notes")
+    g.AddRow Array(String$(300, "x"), "=" & String$(300, "y"))
+    Set grids = New Collection
+    grids.Add g
+    CB_Excel.WriteNewWorkbook xl, TM_Util.PathJoin(folder, "long.xlsx"), Array("Long"), grids
+    Set wb = xl.Workbooks.Open(TM_Util.PathJoin(folder, "long.xlsx"), 0, True)
+    CB_T.Eq wb.Worksheets(1).Cells(2, 1).NumberFormat & wb.Worksheets(1).Cells(2, 2).NumberFormat & wb.Worksheets(1).Cells(1, 1).NumberFormat, "General@@"
+    CB_T.Eq Len(wb.Worksheets(1).Cells(2, 1).Value) & Left$(wb.Worksheets(1).Cells(2, 2).Value, 2), "300=y"
+    wb.Close False
+
     CB_T.Start "WhichTab"
     Set back = CB_Excel.ReadReturned(xl, TM_Util.PathJoin(folder, "merge.xlsx"), CB_TestSheets.SeededStore())
     CB_T.Eq back.GetText("Kind") & back.Item("Grid").Text(2, 1), "emailann@example.org"

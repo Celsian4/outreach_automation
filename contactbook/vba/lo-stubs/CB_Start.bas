@@ -6,6 +6,7 @@ Option Explicit
 Public Answer As String          ' what FindWindow says
 Public Opened As Long
 Public GenerateOpen As Boolean
+Public Refuses As Boolean        ' the Generate emails window is working
 Public Did As String             ' which windows were opened, closed or told of the case
 
 ' Tries, while the Contact Book window is busy, what a person could: another button, closing.
@@ -21,14 +22,17 @@ Public Function GenerateWindow() As String
     GenerateWindow = Answer
 End Function
 
-Public Sub CloseGenerate()
+Public Function CloseGenerate() As Boolean
+    If Refuses Then Exit Function
     Did = Did & "closed "
     GenerateOpen = False
-End Sub
+    CloseGenerate = True
+End Function
 
-Public Sub CaseShown()
+Public Function CaseShown() As Boolean
     If GenerateOpen Then Did = Did & "case "
-End Sub
+    CaseShown = GenerateOpen
+End Function
 
 Public Sub ViewEmails(ByVal folder As String)
     Did = Did & "view " & folder & " "

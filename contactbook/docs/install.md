@@ -6,16 +6,16 @@ for the sheets you review (`Contact Book sheets.xlsx`, made beside the database)
 isn't needed, no Excel macro runs, everything stays on the PC, and it never sends email. Allow about
 15 minutes.
 
-**TemplateMerge has to be there first, in version 2026-12-29 or later**, because the Contact Book uses
-some of its modules. The title bar of the TemplateMerge window shows the version. If yours is older,
-[download this one](https://github.com/Celsian4/outreach_automation/archive/refs/heads/feature/window-look.zip)
-and follow [its update steps](https://github.com/Celsian4/outreach_automation/blob/feature/window-look/templatemerge/docs/vba-install.md#updating-to-a-new-version).
-If you do both in one sitting, sign once, at the end.
+**TemplateMerge has to be there first, in version 2026-12-29.3 or later**, because the Contact Book
+uses some of its modules. The title bar of the TemplateMerge window shows the version. The simplest way
+is the zip with both tools (`Outlook-tools`), whose `README.txt` has the steps for a clean install. The
+steps below are for adding the Contact Book alone.
 
 ## 1. Get the files
 
 Save `ContactBook.zip` to the PC, right-click it, choose **Properties**, tick **Unblock** if it's
-there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
+there, and unzip it. You get `CBHome.txt`, `CBForm.txt`,
+`CBGenerate.txt` and a `modules` folder.
 
 (From GitHub instead: **Code > Download ZIP** on the branch, then use `contactbook\vba` and
 `contactbook\vba\tests`. Leave out `contactbook\vba\lo-stubs`.)
@@ -25,25 +25,26 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
 1. In Outlook press **Alt+F11** and click `Project1 (VbaProject.OTM)` in the Project pane. If
    `CB_PcCheck` is still there from the PC check, right-click it, choose **Remove CB_PcCheck...** and
    answer **No** to exporting.
-2. **The two windows.** Choose **Insert > UserForm**. Press **F4** and change **(Name)** from
+2. **The three windows.** Choose **Insert > UserForm**. Press **F4** and change **(Name)** from
    `UserForm1` to `CBHome`. Press **F7**, select everything in the code pane, delete it, and paste
    the whole of `CBHome.txt` (open it in Notepad, **Ctrl+A**, **Ctrl+C**). Do the same again for a
-   second form named `CBForm`, with `CBForm.txt`. Leave both empty in the designer.
+   second form named `CBForm`, with `CBForm.txt`, and a third named `CBGenerate`, with
+   `CBGenerate.txt`. Leave all three empty in the designer.
 3. **The modules.** Drag every file in the `modules` folder onto `Project1` in the Project pane. If
    dragging doesn't work, use **File > Import File...** once per file. There should then be
-   11 class modules and 38 modules whose names start with `CB`.
+   11 class modules and 48 modules whose names start with `CB`.
 4. Choose **Debug > Compile Project1**. No message means no errors. *User-defined type not defined*
    means a piece is missing or misnamed; the word after `As` on the highlighted line says which:
 
    | Word | Fix |
    | --- | --- |
-   | `CBHome` or `CBForm` | Click that form, press **F4**, and set **(Name)** to exactly that |
+   | `CBHome`, `CBForm` or `CBGenerate` | Click that form, press **F4**, and set **(Name)** to exactly that |
    | `TMMap` or `TMSb` | TemplateMerge's modules aren't in this project. Install it first |
    | Another `CB...` name | Drag in the file with that name |
    | `MSForms....` | A window's code was pasted into a module. Paste it into a form made with **Insert > UserForm** |
 
    *Variable not defined* at `TM_Look`, or *Method or data member not found* on a line with `TM_Excel.`
-   or `TM_Win.`, means TemplateMerge is older than 2026-12-29. *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
+   or `TM_Win.`, means TemplateMerge is older than 2026-12-29.3. *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
    twice: remove the copy. For any other message, send a screenshot of the highlighted line.
 5. Press **Ctrl+S**, then sign the project as you did for TemplateMerge: **Tools > Digital
    Signature... > Choose...**, pick the certificate, **OK**, **Ctrl+S**. Restart Outlook.
@@ -54,7 +55,7 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
 
 Click **Contact Book**, then **Self-test**. It takes a few minutes, works only in a new folder in Temp,
 and starts Excel out of sight. Outlook doesn't respond while it runs. The results open in Notepad: you
-want `failed 0` on the Tests line and `Access file: same as expected`. Copy all of it and send it back.
+want `failed 0` on the Tests line and `same as expected` on both the Access file and the Upgrade line. Copy all of it and send it back.
 
 ## 4. Start using it
 
@@ -80,18 +81,27 @@ them again and does nothing else, so you can check them before you press it a se
 | Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people |
 | Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets |
 | Use these columns | Reads that past sheet again with the columns as you set them on the **Columns** sheet |
-| Apply import | Backs up the book, then saves what the Review sheet says |
+| Apply review | Backs up the book, then saves what the Review sheet says, for an import and for a sheet that came back |
 | Show sheets | Brings the sheets forward in Excel |
 | Find duplicates | Lists pairs that look alike. Type the ID to keep, or *Not the same* |
 | Apply merges | Backs up the book, then merges those pairs |
 | Merge two people | Asks for two P IDs and shows both people side by side on the **Merge people** sheet |
 | Apply people merge | Backs up the book, then makes them one person with what is under **Keep** |
 | List rules | The case's rules for who to approach |
-| Build list | Applies the rules and writes the **List** sheet, where you pick contacts with an x |
-| Export | Writes a TemplateMerge workbook and a case sheet, and marks those amici Contacted |
+| Build list | Applies the rules and writes the **List** sheet, where you pick contacts with an x. Nothing is saved yet |
+| Show list | The case's saved list on the List sheet |
+| Save list | Saves the List sheet to the case: who is on it, the contacts picked, notes and progress |
+| Attorney sheet | A new workbook of the case's list with sub-headers, for the attorneys |
+| Bring back a sheet | Reads an attorney sheet or email sheet that was edited, and puts what changed on the **Review** sheet |
+| Generate emails | Opens the window that makes the email sheet and the drafts (below) |
+| Mark as sent | After you have sent the drafts: marks those amici Contacted |
 | Cases, tags, settings | Opens the small tables as sheets you can edit |
 | Save those sheets | Saves the edits |
 | Book check | Lists problems: no current contact, mistyped email, contact not confirmed in two years |
+
+**A list belongs to its case** and stays with it. In **Find or edit**, **Add to this case** puts one amicus
+on it. To take someone off, clear On list beside them and press **Save list**. Building a list again
+keeps the contacts you picked and leaves off the ones you took off.
 
 **When a sheet has headings of its own**, such as *Address* for the email or *Group/Individual* for the
 organization, use the Columns sheet. It has a row for each column of the past sheet, with its heading,
@@ -131,6 +141,66 @@ refused and nothing changes; make it again with its button.
 **When a case has no brief date**, the import can't tell whether its contact details are newer
 than the book's, so Take changes starts at `no` for contacts already confirmed.
 
+## Attorney sheets
+
+**Attorney sheet** writes a new Excel file: headings in row 1, a sub-header row for each category, and
+seven columns: Organization, Contact, Role, Email, Status, Filing and Notes. Filing lists every past
+case the book knows. The IDs are in hidden columns, so they can sort, delete and edit freely.
+
+When it comes back, press **Bring back a sheet**. The book compares it with the copy that went out, and
+only what changed goes on the Review sheet. It reads deleted rows, edits, rows and words struck through,
+comments, moved rows and added rows. Check the Action column, then press **Apply review**:
+
+| Action | Meaning |
+| --- | --- |
+| Update | Save the corrected detail |
+| Swap | Another contact takes this one's place for the case |
+| Drop | Don't use this contact for the case |
+| Take off | Take the whole amicus off the case's list |
+| New | Add this amicus to the book and the list |
+| Note | Keep what they wrote as a note with the case |
+| Keep | Leave the book as it is |
+| Decide | Your choice is needed first |
+
+"Yes" or "OK" in Status before you have contacted somebody is kept as a note, not as signed on. Words such
+as *no*, *remove* or *cut* there mean Take off; the list of words is `review_off_words` in Settings.
+Their file is never changed. Edits marked by hand on paper, in a PDF or in Word can't be read: make them
+in the Excel file first. Two attorneys' copies can be brought back one after the other.
+
+An email sheet you edited comes back the same way, and a workbook of your own with a Recipients sheet
+does too. After applying, the book offers to write the other kind of sheet.
+
+The columns and their order, the tag group used for the sub-headers, what Notes shows, and whether every
+contact or only the picked ones appear are the `attorney_...` rows in Settings.
+
+## Generating emails
+
+**Generate emails** opens a second window that stays open while you work in Excel. Nothing is ever sent:
+the drafts are files in a folder.
+
+1. **Template**: **Browse** to the `.oft` or `.msg`. **Attachments**: **Add** files that go with every
+   email. Both are remembered for the case.
+2. **Email sheet**: **New** makes a workbook with a row for each email and a column for each `{Field}` and
+   `[Section]` in the template. The book fills in what it knows, such as `{Case}`, `{Court}`, `{Docket}`
+   and `{Brief due}`, and names the columns left for you. **Show** opens it in Excel. Save it there.
+   **Choose** uses another workbook instead.
+3. **Check** lists problems and makes nothing.
+4. **Generate** saves the drafts in a new dated folder under `Output`, beside the email sheet, and marks
+   those amici Drafted. **Stop** ends it after the draft it is on; what was made is kept.
+5. **View emails** and **Open folder** show the last drafts.
+6. **Mark as sent**, once they have gone out.
+
+**The next sheet is a copy of your last one**, with only what changed in the book changed, so your wording,
+formats and settings stay. Rows of amici no longer on the list go, new ones are added, and it asks
+whether to leave out those who already have a draft or were contacted. The template and attachments also
+stay as they are on that sheet, unless you chose others in the window since.
+
+**Generate asks first** when the sheet has somebody who isn't on the case's list any more or who was
+contacted already, or when you chose another template or attachments after the sheet was made.
+
+An amicus counts as Contacted when you press **Mark as sent**. To count it as soon as its draft is made,
+set `counts_as_contacted` to `generated` in Settings.
+
 ## Backups
 
 Before every import and merge the book is copied beside itself as
@@ -139,7 +209,12 @@ Delete old copies whenever you like.
 
 ## Updating to a new version
 
-The data is untouched by an update. In the editor, right-click each module and class whose name starts
-with `CB` and choose **Remove**, answering **No** to exporting. Keep the two forms, and paste the new
-`CBHome.txt` and `CBForm.txt` over their code. Drag in the new `modules`, compile, save and sign. The
+An update keeps your data. The first time this version opens a book from an older one, it makes a copy
+beside it, adds the new tables and columns, and tells you the copy's name. The older version can't open
+the book after that, but it can open the copy.
+
+In the editor, right-click each module and class whose name starts
+with `CB` and choose **Remove**, answering **No** to exporting. Keep the forms, and paste the new
+`CBHome.txt`, `CBForm.txt` and `CBGenerate.txt` over their code (make the form `CBGenerate` if you don't
+have it yet). Drag in the new `modules`, compile, save and sign. The
 window's title bar shows the version.

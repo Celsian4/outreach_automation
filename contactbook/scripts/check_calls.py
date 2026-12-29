@@ -3,6 +3,7 @@ or too few pass; Outlook refuses to compile it.
 
 Usage: python3 scripts/check_calls.py FILE...   (exit 1 and one line per wrong call)
 Calls to standard modules and to a file's own procedures are checked, not calls on objects.
+It also refuses names that are words of the language (Put, Get, Input...), which LibreOffice allows.
 """
 from __future__ import annotations
 
@@ -11,6 +12,28 @@ import sys
 from pathlib import Path
 
 DEF = re.compile(r"^\s*(?:(Public|Private|Friend)\s+)?(?:Static\s+)?(Sub|Function|Property (?:Get|Let|Set))\s+(\w+)\s*(?:\((.*)\))?", re.I)
+
+# Words VBA keeps for itself: no procedure, parameter or variable can have one as its name.
+RESERVED = set("""abs addressof and any array as attribute boolean byref byte byval call case cbool cbyte ccur cdate
+cdbl cdec cint circle clng clnglng clngptr close const csng cstr currency cvar cverr date debug declare dim do
+doevents double each else elseif empty end endif enum eqv erase event exit false fix for friend function get
+global gosub goto if imp implements in input inputb int integer is lbound len lenb let like lock long longlong
+longptr loop lset me mod new next not nothing null on open option optional or paramarray preserve print private
+pset public put raiseevent redim rem resume return rset scale seek select set sgn shared single spc static stop
+string sub tab then to true type typeof ubound unlock until variant wend while with withevents write xor""".split())
+
+
+def names_made(code: str) -> list[str]:
+    """The names a line declares."""
+    d = DEF.match(code)
+    if d:
+        params = [re.sub(r"^\s*(?:(?:Optional|ByVal|ByRef|ParamArray)\s+)*", "", p, flags=re.I) for p in split_top(d.group(4) or "")]
+        return [d.group(3)] + [re.match(r"\w*", p).group(0) for p in params]
+    m = re.match(r"\s*(?:Dim|Static|ReDim(?:\s+Preserve)?|(?:Public|Private)(?:\s+Const|\s+WithEvents)?|Const)\s+(.*)", code, re.I)
+    if not m or re.match(r"(Declare|Enum|Type|Event)\b", m.group(1), re.I):
+        return []
+    return [re.match(r"\s*(\w*)", p).group(1) for p in split_top(m.group(1))]
+
 
 def logical_lines(text: str):
     """(line number, code) with strings emptied, comments cut and continued lines joined."""
@@ -70,6 +93,12 @@ def main() -> int:
             most = 999 if any(re.match(r"\s*ParamArray\b", p, re.I) for p in params) else len(params)
             defs[m.group(3)] = (least, most)
     bad = checked = 0
+    for module, code_lines in lines.items():
+        for n, code in code_lines:
+            for made in names_made(code):
+                if made.lower() in RESERVED:
+                    print(f"{paths[module]}:{n}: {made} is a word of the language, so nothing can be named that")
+                    bad += 1
     call = re.compile(r"(?:\b(\w+)\s*\.\s*)?\b(\w+)\b")
     for module, code_lines in lines.items():
         own = modules[module]

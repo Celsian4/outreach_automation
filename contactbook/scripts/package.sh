@@ -8,7 +8,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/ContactBook/modules"
 cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls "$work/ContactBook/modules"
-cp vba/CBHome.txt vba/CBForm.txt docs/install.md docs/smoke-test.md "$work/ContactBook"
+cp vba/CBHome.txt vba/CBForm.txt vba/CBGenerate.txt docs/install.md docs/smoke-test.md "$work/ContactBook"
 find "$work" -type f \( -name '*.bas' -o -name '*.cls' -o -name '*.txt' \) -exec sed -i 's/\r*$/\r/' {} +
 python3 - "$work" "$out" <<'P'
 import sys, zipfile
