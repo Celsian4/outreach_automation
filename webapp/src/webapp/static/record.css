@@ -251,6 +251,7 @@ mark { background: var(--mark); color: inherit; }
 .pane-pages { display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
 .pane-tools a { display: inline-flex; align-items: center; min-height: 44px; }
 .pane-note { margin: 0; padding: 10px 16px; background: #fff8e1; border-bottom: 1px solid var(--line); font-size: 14px; }
+.pane-note.fetching { background: #f4f6f9; color: var(--muted); }
 .pane-wait { margin: 0; padding: 40px 24px; color: var(--muted); background: #f4f6f9; }
 .sheet { position: relative; background: #e9e6df; }
 .sheet img { display: block; width: 100%; height: auto; min-height: 120px; }

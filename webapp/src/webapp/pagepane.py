@@ -8,6 +8,10 @@ is the picture. What a passage gets depends on what its stored link names:
 - a scanned passage with an Internet Archive page link (the Globe): the page image, no highlight;
 - anything else (the Statutes, whose text is not a scan; a link to another host): the text.
 
+A page that has to be downloaded first can take a while, so the pane asks twice: `quick=1`
+answers at once with the text (and `pending`, who the page is being asked of) unless the page is
+already kept, and the second request waits for the download, at most the Settings' wait.
+
 The only requests that leave the machine are for those two kinds of public page link, exactly
 as stored in the index, with no key and none of the searcher's words. PDFs and images are kept
 in `<site data folder>/page-cache`, never in the index folder. Whatever goes wrong on the way to
@@ -66,7 +70,9 @@ class PagePane:
         self.cache = PdfCache(Path(data_dir) / "page-cache", **made)
 
     def _cache(self) -> PdfCache:
-        self.cache.limit = int(self.search.settings()["search_page_cache_mb"]) * 1024 * 1024
+        settings = self.search.settings()
+        self.cache.limit = int(settings["search_page_cache_mb"]) * 1024 * 1024
+        self.cache.wait = int(settings["search_page_wait_s"])
         return self.cache
 
     def passage(self, passage_id: str) -> Passage:
@@ -87,13 +93,16 @@ class PagePane:
             raise HTTPException(404)
         return found
 
-    def answer(self, passage: Passage, q: str, page: str) -> dict:
+    def answer(self, passage: Passage, q: str, page: str, quick: bool = False) -> dict:
+        """What the pane shows. `quick`: don't download anything; when the page isn't kept yet,
+        answer the text with `pending` naming who the page will be asked of (the pane shows the
+        text, then asks again without `quick`)."""
         words = query_words(q[:MAX_QUERY])
         spans = search_mod.highlights([passage.text], words)[0] if words else []
         link = passage.pdf_url if passage.pdf_url.startswith("https://") else None
         out = {"kind": "text", "citation": passage.citation, "pdf_url": link, "text": str(marked(passage.text, spans)),
                "page": None, "pages": None, "image": None, "bands": [], "marks": [], "note": None,
-               "starts_before": False, "continues": False, "scanned": bool(passage.scanned)}
+               "starts_before": False, "continues": False, "scanned": bool(passage.scanned), "pending": None}
         where = _link(passage)
         if where is None:
             return out
@@ -101,6 +110,8 @@ class PagePane:
         shown = where.page if wanted is None else wanted
         picture = f"/record/page.png?p={quote(passage.passage_id, safe='')}&page={shown}"
         if where.kind == "leaf":
+            if quick and not self._cache().leaf_kept(where.ident, shown):
+                return {**out, "pending": FROM["leaf"]}
             try:
                 self._cache().leaf_image(where.ident, shown)
             except Exception as exc:  # no network, not a picture, no room to keep it: the text
@@ -109,6 +120,8 @@ class PagePane:
             return {**out, "kind": "image", "page": shown, "image": picture, "note": NO_HIGHLIGHT}
         if not can_render():
             return out
+        if quick and not self._cache().kept(where.url):
+            return {**out, "pending": FROM["pdf"]}
         try:
             pdf = self._cache().get(where.url)
         except Exception as exc:
@@ -159,8 +172,8 @@ def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetc
     pane = PagePane(search, data_dir, download, fetch)
 
     @app.get("/record/pane")
-    def record_pane(request: Request, p: str = "", q: str = "", page: str = ""):
-        return JSONResponse(pane.answer(pane.passage(p), q, page))
+    def record_pane(request: Request, p: str = "", q: str = "", page: str = "", quick: str = ""):
+        return JSONResponse(pane.answer(pane.passage(p), q, page, quick == "1"))
 
     @app.get("/record/page.png")
     def record_page(request: Request, p: str = "", page: str = ""):

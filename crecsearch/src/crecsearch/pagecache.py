@@ -11,6 +11,7 @@ import io
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -80,39 +81,57 @@ def can_render() -> bool:
     return True
 
 
-def _fetch(url: str) -> bytes:
+def _get(url: str, wait: float | None) -> bytes:
+    """What is at `url`. With `wait` (seconds), the whole download gets no longer than that, and a
+    server that sends nothing for 20 seconds (or doesn't answer within 10) is given up on sooner;
+    without it, each step of the download may take two minutes, as the page inspector always allowed."""
     import httpx
 
     from crecsearch.govinfo import tls_verify
 
-    r = httpx.get(url, timeout=120.0, follow_redirects=True, verify=tls_verify())
-    r.raise_for_status()
-    return r.content
+    if wait is None:
+        r = httpx.get(url, timeout=120.0, follow_redirects=True, verify=tls_verify())
+        r.raise_for_status()
+        return r.content
+    until = time.monotonic() + wait
+    timeout = httpx.Timeout(min(wait, 10.0), read=min(wait, 20.0))
+    with httpx.stream("GET", url, timeout=timeout, follow_redirects=True, verify=tls_verify()) as r:
+        r.raise_for_status()
+        parts = []
+        for part in r.iter_bytes():
+            parts.append(part)
+            if time.monotonic() > until:
+                raise TimeoutError(f"{url} took longer than {wait:g} seconds")
+        return b"".join(parts)
 
 
-def _download(url: str) -> bytes:
-    import httpx
+def _fetch(url: str, wait: float | None = None) -> bytes:
+    return _get(url, wait)
 
-    from crecsearch.govinfo import tls_verify
 
-    r = httpx.get(url, timeout=120.0, follow_redirects=True, verify=tls_verify())
-    r.raise_for_status()
-    if not r.content.startswith(b"%PDF"):
+def _download(url: str, wait: float | None = None) -> bytes:
+    data = _get(url, wait)
+    if not data.startswith(b"%PDF"):
         raise ValueError(f"not a PDF at {url}")
-    return r.content
+    return data
 
 
 class PdfCache:
     def __init__(self, folder: Path, *, limit_mb: int = DEFAULT_CACHE_MB,
-                 download: Callable[[str], bytes] = _download,
-                 fetch: Callable[[str], bytes] = _fetch, local: Path | None = None):
-        """`local`: a folder of PDFs named by unit (inspect --pdfs), for imported units."""
+                 download: Callable[[str], bytes] | None = None,
+                 fetch: Callable[[str], bytes] | None = None, local: Path | None = None,
+                 wait: float | None = None):
+        """`local`: a folder of PDFs named by unit (inspect --pdfs), for imported units.
+        `wait`: the longest its own downloads may take, in seconds (None: see `_get`); it can be
+        changed at any time."""
         self.folder = Path(folder)
         self.local = Path(local) if local else None
         self.limit = limit_mb * 1024 * 1024
-        self.download = download
-        self.fetch = fetch
+        self.wait = wait
+        self.download = download or (lambda url: _download(url, self.wait))
+        self.fetch = fetch or (lambda url: _fetch(url, self.wait))
         self._lock = threading.Lock()
+        self._turns: dict[Path, list] = {}   # for each file being downloaded: [its lock, how many want it]
 
     def path(self, url: str) -> Path:
         host = urlparse(url).hostname or ""
@@ -121,42 +140,64 @@ class PdfCache:
         name = hashlib.sha256(url.encode()).hexdigest()[:24] + ".pdf"
         return self.folder / name
 
-    def get(self, url: str) -> bytes:
-        """The PDF at `url`, from the cache or downloaded (then kept)."""
-        path = self.path(url)
-        with self._lock:
-            if path.is_file():
-                os.utime(path)
-                return path.read_bytes()
-        data = self.download(url)
-        with self._lock:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, path)
-            self._trim(keep=path)
-        return data
-
-    def leaf_image(self, ident: str, leaf: int) -> bytes:
-        """An Internet Archive item's leaf `leaf` (from 0) as JPEG, cached like the PDFs."""
+    def _leaf(self, ident: str, leaf: int) -> tuple[str, Path]:
+        """An Internet Archive leaf's address and where its picture is kept."""
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", ident or "") or leaf < 0:
             raise ValueError(f"not an archive.org item and leaf: {ident!r} {leaf}")
         url = f"https://archive.org/download/{ident}/page/n{leaf}.jpg"
-        path = self.folder / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".jpg")
+        return url, self.folder / (hashlib.sha256(url.encode()).hexdigest()[:24] + ".jpg")
+
+    def kept(self, url: str) -> bool:
+        """Whether the PDF at `url` is in the cache (so `get` will not download)."""
+        return self.path(url).is_file()
+
+    def leaf_kept(self, ident: str, leaf: int) -> bool:
+        return self._leaf(ident, leaf)[1].is_file()
+
+    def _kept_or(self, path: Path, make: Callable[[], bytes]) -> bytes:
+        """The file at `path`; when it isn't there, what `make` downloads, which is then kept.
+        Askers of one file take turns, so the first downloads and the rest read what it kept."""
         with self._lock:
             if path.is_file():
                 os.utime(path)
                 return path.read_bytes()
-        data = self.fetch(url)
-        if not data.startswith(b"\xff\xd8"):
-            raise ValueError(f"not a JPEG at {url}")
-        with self._lock:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, path)
-            self._trim(keep=path)
-        return data
+            turn = self._turns.setdefault(path, [threading.Lock(), 0])
+            turn[1] += 1
+        try:
+            with turn[0]:
+                with self._lock:
+                    if path.is_file():
+                        os.utime(path)
+                        return path.read_bytes()
+                data = make()
+                with self._lock:
+                    self.folder.mkdir(parents=True, exist_ok=True)
+                    tmp = path.with_suffix(".tmp")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, path)
+                    self._trim(keep=path)
+                return data
+        finally:
+            with self._lock:
+                turn[1] -= 1
+                if not turn[1]:
+                    self._turns.pop(path, None)
+
+    def get(self, url: str) -> bytes:
+        """The PDF at `url`, from the cache or downloaded (then kept)."""
+        return self._kept_or(self.path(url), lambda: self.download(url))
+
+    def leaf_image(self, ident: str, leaf: int) -> bytes:
+        """An Internet Archive item's leaf `leaf` (from 0) as JPEG, cached like the PDFs."""
+        url, path = self._leaf(ident, leaf)
+
+        def fetch() -> bytes:
+            data = self.fetch(url)
+            if not data.startswith(b"\xff\xd8"):
+                raise ValueError(f"not a JPEG at {url}")
+            return data
+
+        return self._kept_or(path, fetch)
 
     def _trim(self, keep: Path) -> None:
         files = sorted([*self.folder.glob("*.pdf"), *self.folder.glob("*.jpg")],

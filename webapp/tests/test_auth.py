@@ -41,7 +41,8 @@ def test_settings_defaults_and_override(conn):
                            "search_default_sources": "", "search_hide_index_pages": "1",
                            "search_private_laws": "0", "search_history_keep": "200",
                            "search_kept_lists": "20", "search_page_cache_mb": "2000",
-                           "search_passages": "1", "search_excerpt_chars": "300"}
+                           "search_passages": "1", "search_excerpt_chars": "300",
+                           "search_page_wait_s": "120"}
     assert db.get_setting(conn, "session_hours") == "12"
     db.set_setting(conn, "session_hours", "8")
     assert db.get_setting(conn, "session_hours") == "8"

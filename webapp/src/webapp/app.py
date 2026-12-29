@@ -80,12 +80,14 @@ SETTING_MAX = {
     "search_page_cache_mb": 100000,
     "search_passages": 3,
     "search_excerpt_chars": 2000,
+    "search_page_wait_s": 600,
 }
 # Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, no year limit,
 # no past searches kept).
 SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
                "search_year_from": 0, "search_year_to": 0, "search_slow_ms": 100,
-               "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50}
+               "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
+               "search_page_wait_s": 5}
 SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
 SETTING_TEXT = ("helo_name", "search_default_sources")  # everything else is a whole number
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -137,6 +139,7 @@ SETTING_LABELS = {
     "search_history_keep": "Record search: past searches remembered for each person",
     "search_kept_lists": "Record search: ranked lists kept in memory",
     "search_page_cache_mb": "Record search: space for page images (MB)",
+    "search_page_wait_s": "Record search: longest wait for a page image to download (seconds)",
     "search_passages": "Record search: passages shown for each result",
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",

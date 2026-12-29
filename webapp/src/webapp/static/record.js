@@ -516,13 +516,19 @@
       words.appendChild(quote);
       body.appendChild(words);
 
-      note.hidden = !answer.note;
+      if (answer.pending) {                                        // the text now, the page when it has come
+        note.textContent = "Fetching this page from " + answer.pending + "\u2026 Here is the passage's text meanwhile.";
+        note.className += " fetching";
+      }
+      note.hidden = !(answer.note || answer.pending);
+      var inside = pane.contains(document.activeElement);          // the keyboard was in the pane: keep it there
       pane.textContent = "";
       upper.appendChild(top());
       upper.appendChild(tools);
       pane.appendChild(upper);
       pane.appendChild(note);
       pane.appendChild(body);
+      if (inside && !pane.contains(document.activeElement)) pane.focus({preventScroll: true});
       if (answer.bands.length) {
         pane.appendChild(el("p", "pane-foot", "Yellow marks the passage. Orange marks your words. " +
                                                "Click another result to change the page."));
@@ -530,19 +536,35 @@
       look(view);
     }
 
-    function load(page) {
-      var mine = ++asked;
-      plain(state.from ? "Fetching this page from " + state.from + "\u2026" : "Opening the text\u2026");
+    function ask(page, quick) {
       var address = "/record/pane?p=" + encodeURIComponent(state.passage) +
                     "&q=" + encodeURIComponent(pane.getAttribute("data-q") || "") +
-                    (page === null ? "" : "&page=" + page);
-      window.fetch(address, {credentials: "same-origin"})
-        .then(function (response) {
-          if (!response.ok) throw new Error("status " + response.status);
-          return response.json();
-        })
-        .then(function (answer) { if (mine === asked && state) show(answer); })
-        .catch(function () { if (mine === asked && state) plain("This passage couldn't be opened. Try again."); });
+                    (page === null ? "" : "&page=" + page) + (quick ? "&quick=1" : "");
+      return window.fetch(address, {credentials: "same-origin"}).then(function (response) {
+        if (!response.ok) throw new Error("status " + response.status);
+        return response.json();
+      });
+    }
+
+    // Asked twice: first for what the site has at once (the text, or the page when it is already
+    // kept), then, when a page has to be downloaded, for the page itself.
+    function load(page) {
+      var mine = ++asked;
+      function current() { return mine === asked && state; }
+      plain(state.from ? "Fetching this page from " + state.from + "\u2026" : "Opening the text\u2026");
+      ask(page, true).then(function (answer) {
+        if (!current()) return;
+        show(answer);
+        if (!answer.pending) return;
+        ask(page, false)
+          .then(function (whole) { if (current()) show(whole); })
+          .catch(function () {
+            if (!current()) return;
+            answer.pending = null;
+            answer.note = NO_IMAGE;
+            show(answer);
+          });
+      }).catch(function () { if (current()) plain("This passage couldn't be opened. Try again."); });
     }
 
     document.addEventListener("click", function (event) {

@@ -41,6 +41,7 @@ DEFAULTS = {
     "search_page_cache_mb": "2000",
     "search_passages": "1",
     "search_excerpt_chars": "300",
+    "search_page_wait_s": "120",
 }
 
 _SCHEMA = """

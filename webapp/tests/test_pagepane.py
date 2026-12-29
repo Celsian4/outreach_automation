@@ -13,7 +13,7 @@ needs_renderer = pytest.mark.skipif(not can_render(), reason="needs pypdfium2 an
 UNPLACED = "Couldn't place this passage on the page."
 NO_IMAGE = "The page image couldn't be loaded, so here is the text."
 KEYS = {"kind", "citation", "pdf_url", "text", "page", "pages", "image", "bands", "marks", "note",
-        "starts_before", "continues", "scanned"}
+        "starts_before", "continues", "scanned", "pending"}
 
 
 @pytest.fixture
@@ -263,3 +263,66 @@ def test_a_stored_link_is_called_what_it_is(pane):
     html = pane.client.get("/record/results", params={"q": "wool tariff duty"}).text
     assert f'<a href="{PANE_LEAF}" rel="noopener noreferrer">Open the page</a>' in html     # the Internet Archive's page
     assert 'href="http://' not in whole and 'href=""' not in whole                           # only https links are offered
+
+
+# ---- asked quickly: the text at once, the picture after --------------------------------------
+
+def test_asked_quickly_the_text_comes_at_once_and_names_who_is_being_asked(pane, downloads, monkeypatch):
+    monkeypatch.setattr(pagepane, "can_render", lambda: True)
+    j = pane("rec-passage", q="wool", quick="1")
+    assert set(j) == KEYS and j["kind"] == "text" and j["pending"] == "GovInfo" and j["note"] is None
+    assert "<mark>wool</mark>" in j["text"] and j["citation"] == "3 Cong. Rec. 5 (1875)" and j["image"] is None
+    assert pane("globe-passage", quick="1")["pending"] == "the Internet Archive"
+    assert downloads == []                                         # nothing has been asked of either yet
+    for passage in ("stat-passage", "bad-host", "bad-none"):       # no picture is coming: the text is the answer
+        j = pane(passage, quick="1")
+        assert j["kind"] == "text" and j["pending"] is None, passage
+    assert downloads == []
+
+
+def test_asked_quickly_without_a_renderer_nothing_is_pending(pane, downloads, monkeypatch):
+    monkeypatch.setattr(pagepane, "can_render", lambda: False)
+    j = pane("rec-passage", quick="1")
+    assert j["kind"] == "text" and j["pending"] is None and downloads == []
+    assert pane("globe-passage", quick="1")["pending"] == "the Internet Archive"     # a picture needs no renderer
+
+
+@needs_renderer
+def test_asked_quickly_a_page_already_kept_is_the_whole_answer(pane, downloads):
+    whole = pane("rec-passage", q="wool")
+    assert whole["kind"] == "scan" and whole["pending"] is None and downloads == [PANE_PDF]
+    assert pane("rec-passage", q="wool", quick="1") == whole
+    assert pane("rec-other", quick="1")["kind"] == "scan"          # another passage of the same PDF
+    assert pane("rec-passage", quick="1", page="0")["page"] == 0   # and another page of it
+    assert downloads == [PANE_PDF]
+    assert pane("globe-passage", quick="1", page="9")["pending"] == "the Internet Archive"   # a leaf not kept
+    image = pane("globe-passage")
+    assert image["kind"] == "image" and image["pending"] is None and len(downloads) == 2
+    assert pane("globe-passage", quick="1") == image and len(downloads) == 2
+
+
+def test_the_wait_setting_reaches_the_page_downloads(pane, data_dir, monkeypatch):
+    monkeypatch.setattr(pagepane, "can_render", lambda: True)
+    pane("rec-passage", quick="1")
+    assert pane.app.state.pane.cache.wait == 120                   # the default, in seconds
+    conn = db.connect(db.db_path(data_dir))
+    db.set_setting(conn, "search_page_wait_s", "15")
+    conn.close()
+    pane("rec-passage", quick="1")
+    assert pane.app.state.pane.cache.wait == 15
+
+
+def test_page_downloads_of_the_site_itself_keep_to_the_wait(data_dir, clock, record_home, monkeypatch):
+    # with no stand-ins given, the pane's cache makes its own downloads, which keep to its wait
+    import crecsearch.pagecache as pc
+
+    seen = []
+    monkeypatch.setattr(pc, "_get", lambda url, wait: seen.append((url, wait)) or b"%PDF-1.4 x")
+    monkeypatch.setattr(pagepane, "can_render", lambda: True)
+    ask = _pane(data_dir, clock, record_home, None, None)
+    conn = db.connect(db.db_path(data_dir))
+    db.set_setting(conn, "search_page_wait_s", "15")
+    conn.close()
+    ask("globe-passage", quick="1")                                # reads the setting; downloads nothing
+    assert seen == []
+    assert ask.app.state.pane.cache.download(PANE_PDF) == b"%PDF-1.4 x" and seen == [(PANE_PDF, 15)]

@@ -729,7 +729,7 @@ SEARCH_PAGE_DEFAULTS = {
     "search_year_from": "0", "search_year_to": "0", "search_keep": "500", "search_default_sources": "",
     "search_hide_index_pages": "1", "search_private_laws": "0", "search_history_keep": "200",
     "search_kept_lists": "20", "search_page_cache_mb": "2000", "search_passages": "1",
-    "search_excerpt_chars": "300"}
+    "search_excerpt_chars": "300", "search_page_wait_s": "120"}
 
 
 def _setting(data_dir, name):
@@ -790,6 +790,7 @@ def test_default_sources_setting_is_a_tidy_list_of_names(signed_in, data_dir):
     ("search_passages", ["0", "4"], ["1", "3"]), ("search_keep", ["0", "5001"], ["1", "5000"]),
     ("search_history_keep", ["5001", "-1"], ["0", "5000"]), ("search_kept_lists", ["0", "201"], ["1", "200"]),
     ("search_page_cache_mb", ["49", "100001"], ["50", "100000"]),
+    ("search_page_wait_s", ["4", "601"], ["5", "600"]),
     ("search_excerpt_chars", ["49", "2001"], ["50", "2000"]),
     ("search_year_from", ["2101", "x"], ["0", "1789", "2100"]), ("search_year_to", ["2101", ""], ["0", "2100"])])
 def test_search_page_settings_have_bounds(signed_in, data_dir, name, bad, ok):

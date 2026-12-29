@@ -1,8 +1,13 @@
 """Reading a passage's stored link: which PDF page, or which Internet Archive leaf, it names."""
 from __future__ import annotations
 
+import threading
+import time
+
+import httpx
 import pytest
 
+from crecsearch import pagecache
 from crecsearch.pagecache import PageLink, PdfCache, can_render, page_link  # noqa: F401 (the moved names)
 
 PDF = "https://www.govinfo.gov/content/pkg/P/pdf/G.pdf"
@@ -125,3 +130,126 @@ def test_only_one_thread_is_ever_inside_pdfium(tmp_path, monkeypatch):
         t.join(30)
     assert not errors and inside["opened"] == 36 and inside["closed"] == 36
     assert inside["most"] == 1
+
+
+# ---- downloads: kept to a wait, and one at a time for each file ---------------------------------
+
+@pytest.fixture
+def slow_site(monkeypatch):
+    """A web server on this machine. /quick sends a small PDF at once; /trickle sends a PDF's first
+    bytes and then one byte every 20 ms; /silent sends the headers and nothing more. The slow two
+    hang up after 3 seconds, so a download with no wait ends too."""
+    import http.server
+
+    stop = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            if self.path == "/quick":
+                self.send_header("Content-Length", str(len(SMALL)))
+                self.end_headers()
+                self.wfile.write(SMALL)
+                return
+            self.end_headers()
+            try:
+                if self.path == "/trickle":
+                    self.wfile.write(b"%PDF-1.4")
+                self.wfile.flush()
+                until = time.monotonic() + 3
+                while time.monotonic() < until and not stop.wait(0.02):
+                    if self.path == "/trickle":
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+            except OSError:
+                pass                                   # the asker hung up
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "127.0.0.1")
+    yield f"http://127.0.0.1:{server.server_port}"
+    stop.set()
+    server.shutdown()
+    server.server_close()
+
+
+SMALL = b"%PDF-1.4 small"
+GAVE_UP = (TimeoutError, httpx.TimeoutException)
+
+
+@pytest.mark.parametrize("path", ["/trickle", "/silent"])
+@pytest.mark.parametrize("ask", [pagecache._download, pagecache._fetch])
+def test_a_download_gives_up_when_its_wait_is_over(slow_site, path, ask):
+    started = time.monotonic()
+    with pytest.raises(GAVE_UP):
+        ask(slow_site + path, 0.3)
+    assert time.monotonic() - started < 2
+
+
+def test_a_download_within_its_wait_arrives_whole(slow_site):
+    assert pagecache._download(slow_site + "/quick", 5) == SMALL
+    assert pagecache._fetch(slow_site + "/quick", 5) == SMALL
+    assert pagecache._download(slow_site + "/quick") == SMALL      # and with no wait named, as before
+
+
+def test_a_cache_with_a_wait_keeps_its_downloads_to_it(tmp_path, slow_site):
+    cache = PdfCache(tmp_path, wait=0.3)
+    for ask in (cache.download, cache.fetch):
+        started = time.monotonic()
+        with pytest.raises(GAVE_UP):
+            ask(slow_site + "/trickle")
+        assert time.monotonic() - started < 2
+    cache.wait = 5                                                 # the website changes it with its setting
+    assert cache.download(slow_site + "/quick") == SMALL
+    assert PdfCache(tmp_path).wait is None
+
+
+def test_askers_of_one_file_share_one_download(tmp_path):
+    started, release, calls = threading.Event(), threading.Event(), []
+
+    def download(url):
+        calls.append(url)
+        if url.endswith("G.pdf"):
+            started.set()
+            assert release.wait(10)
+        return b"%PDF-1.4 " + url[-5:].encode()
+
+    cache = PdfCache(tmp_path, download=download, fetch=lambda url: calls.append(url) or b"\xff\xd8 leaf")
+    slow, other = "https://www.govinfo.gov/content/pkg/P/pdf/G.pdf", "https://www.govinfo.gov/content/pkg/P/pdf/H.pdf"
+    got = []
+    askers = [threading.Thread(target=lambda: got.append(cache.get(slow))) for _ in range(3)]
+    askers[0].start()
+    assert started.wait(5)
+    for asker in askers[1:]:
+        asker.start()
+    assert cache.get(other) == b"%PDF-1.4 H.pdf"                   # another file is not held up
+    assert cache.leaf_image("item_1", 7) == b"\xff\xd8 leaf"
+    time.sleep(0.2)                                                # the other two are waiting by now
+    release.set()
+    for asker in askers:
+        asker.join(10)
+    assert got == [b"%PDF-1.4 G.pdf"] * 3 and calls.count(slow) == 1
+    assert cache.kept(slow) and cache.kept(other) and not cache.kept(slow.replace("G.pdf", "none.pdf"))
+    assert cache.leaf_kept("item_1", 7) and not cache.leaf_kept("item_1", 8)
+
+
+def test_a_failed_download_is_tried_again_by_the_next_asker(tmp_path):
+    calls = []
+
+    def download(url):
+        calls.append(url)
+        if len(calls) == 1:
+            raise OSError("no route to host")
+        return b"%PDF-1.4 second"
+
+    cache = PdfCache(tmp_path, download=download)
+    url = "https://www.govinfo.gov/content/pkg/P/pdf/G.pdf"
+    with pytest.raises(OSError):
+        cache.get(url)
+    assert not cache.kept(url) and cache.get(url) == b"%PDF-1.4 second" and cache.kept(url)
