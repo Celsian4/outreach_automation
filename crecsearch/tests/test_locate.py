@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from crecsearch.locate import MIN_RUN, MIN_SHARE, MIN_WORDS, Box, Placement, Word, page_count, page_words, place
+from crecsearch.locate import (EDGE, MIN_RUN, MIN_SHARE, MIN_WORDS, WHOLE_SHARE, Box, Placement, Word, page_count,
+                               page_words, place)
 from crecsearch.pagecache import can_render
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -38,6 +39,7 @@ def box_of(words: list[Word], text: str) -> Box:
 
 def test_constants():
     assert (MIN_SHARE, MIN_WORDS, MIN_RUN) == (0.6, 8, 3)
+    assert (WHOLE_SHARE, EDGE) == (0.5, 12)
 
 
 def test_places_a_passage_and_marks_the_searchers_words():
@@ -163,3 +165,93 @@ def test_real_page_words_and_placement():
     assert place(passage, [], page_words(pdf, 0)[:300]) is None  # the top of the page alone: not there
     with pytest.raises(IndexError):
         page_words(pdf, 1)
+
+
+# ---- a part of a passage is believed only where a page break explains the rest ----------------
+
+FILL = [[f"fill{line}x{n}" for n in range(9)] for line in range(8)]   # lines of words found nowhere else
+
+
+def test_a_stock_phrase_of_a_long_passage_is_not_a_placement():
+    # nine words of a hundred-word passage turn up in the middle of some other page
+    words = layout(FILL[:3] + [LINE3] + FILL[3:6])
+    other = [f"other{i}" for i in range(90)]
+    assert place(" ".join(other[:50] + LINE3 + other[50:]), [], words) is None
+    assert place(" ".join(LINE3 + other), [], words) is None          # nor at the passage's start
+    assert place(" ".join(other + LINE3), [], words) is None          # nor at its end
+
+
+def test_the_end_of_a_passage_at_the_top_of_the_page_is_placed():
+    # the passage began on the page before: its last lines open this page, under the running head
+    words = layout([HEAD, LINE3, LINE4] + FILL[:4])
+    earlier = [f"earlier{i}" for i in range(80)]
+    got = place(" ".join(earlier + LINE3 + LINE4), [], words)
+    assert got is not None and len(got.bands) == 2 and got.starts_before and not got.continues
+    assert place(" ".join(earlier + LINE3 + LINE4), [], layout(FILL[:3] + [LINE3, LINE4] + FILL[3:6])) is None
+
+
+def test_the_start_of_a_passage_at_the_foot_of_the_page_is_placed():
+    words = layout([HEAD] + FILL[:4] + [LINE1, LINE2])
+    later = [f"later{i}" for i in range(80)]
+    got = place(" ".join(LINE1 + LINE2 + later), [], words)
+    assert got is not None and len(got.bands) == 2 and got.continues and not got.starts_before
+    assert place(" ".join(LINE1 + LINE2 + later), [], layout(FILL[:3] + [LINE1, LINE2] + FILL[3:6])) is None
+
+
+def test_a_part_cut_off_at_both_ends_must_fill_the_page():
+    # more of the passage before and after: only a page that is all passage can be it
+    before, after = [f"before{i}" for i in range(40)], [f"after{i}" for i in range(40)]
+    text = " ".join(before + LINE1 + LINE2 + after)
+    assert place(text, [], layout([HEAD, LINE1, LINE2])) is not None
+    assert place(text, [], layout([HEAD, LINE1, LINE2] + FILL[:3])) is None      # the page goes on to something else
+
+
+def test_a_passage_with_a_misread_opening_is_placed_where_it_is():
+    # most of the passage is here, in the middle of the page; its first ten words were read differently
+    words = layout(FILL[:3] + [LINE1, LINE2, LINE3, LINE4] + FILL[3:6])
+    garbled = [f"garbled{i}" for i in range(10)]
+    got = place(" ".join(garbled + LINE2 + LINE3 + LINE4), [], words)
+    assert got is not None and len(got.bands) == 3
+    assert not got.starts_before and not got.continues   # nothing says it came from another page
+
+
+def _section() -> list[list[str]]:
+    """The 1873 section's text as the index's source has it, a list of words for each page."""
+    text = (FIXTURES / "CRECB-1873" / "GPO-CRECB-1873-pt1-v1-2-1.pdf.txt").read_text()
+    return [page.split() for page in text.split("\f")]
+
+
+HERE = 2   # the fixture PDF page is this page of the section
+
+
+@pytest.mark.skipif(not can_render(), reason="needs pypdfium2")
+def test_real_page_passages_printed_on_other_pages_get_no_highlight():
+    words = page_words((FIXTURES / "CRECB-1873" / "GPO-CRECB-1873-pt1-v1-2-1.page3.pdf").read_bytes(), 0)
+    tried, placed = 0, []
+    for n, page in enumerate(_section()):
+        if abs(n - HERE) < 2:
+            continue                                  # the pages on either side share a sentence with this one
+        for size in (300, 150, 60):
+            for at in range(0, max(1, len(page) - size + 1), size):
+                tried += 1
+                if place(" ".join(page[at:at + size]), [], words) is not None:
+                    placed.append((n, size, at))
+    assert tried > 400 and placed == []
+
+
+@pytest.mark.skipif(not can_render(), reason="needs pypdfium2")
+def test_real_page_passages_on_the_page_and_over_its_edges_are_placed():
+    words = page_words((FIXTURES / "CRECB-1873" / "GPO-CRECB-1873-pt1-v1-2-1.page3.pdf").read_bytes(), 0)
+    section = _section()
+    here = section[HERE][len(HEAD):]                  # without the running head, as the index stores a page
+    for size in (300, 150, 60):
+        for at in range(0, len(here) - size + 1, size):
+            got = place(" ".join(here[at:at + size]), [], words)
+            assert got is not None and not got.starts_before and not got.continues, (size, at)
+    for away in (20, 100, 250):                       # words of a 300-word passage that are on the neighbouring page
+        got = place(" ".join(section[HERE - 1][-away:] + here[:300 - away]), [], words)
+        assert got is not None and got.starts_before and not got.continues, away
+        assert min(b.y0 for b in got.bands) < 0.12 and all(b.x1 < 0.52 for b in got.bands)     # top of the left column
+        got = place(" ".join(here[-(300 - away):] + section[HERE + 1][len(HEAD):len(HEAD) + away]), [], words)
+        assert got is not None and got.continues and not got.starts_before, away
+        assert max(b.y1 for b in got.bands) > 0.9 and all(b.x0 > 0.48 for b in got.bands)      # foot of the right column

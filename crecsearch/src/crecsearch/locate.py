@@ -7,7 +7,9 @@ fractions of the page, measured from its top-left corner.
 
 The passage in the index and the words in the PDF come from two different readings of the same
 scan, so they never agree letter for letter. A passage is placed only when enough of it is found
-in runs of words that agree; when unsure, `place` answers None and no highlight is drawn.
+in runs of words that agree: half of the whole passage, or a part of it that opens or closes the
+page (the rest being on the page before or after). When unsure, `place` answers None and no
+highlight is drawn: a stock phrase found on some other page is not a placement.
 """
 from __future__ import annotations
 
@@ -18,11 +20,14 @@ from typing import Sequence
 
 from crecsearch.pagecache import PDFIUM, RendererMissing, can_render
 
-__all__ = ["MIN_RUN", "MIN_SHARE", "MIN_WORDS", "Box", "Placement", "Word", "page_count", "page_words", "place"]
+__all__ = ["EDGE", "MIN_RUN", "MIN_SHARE", "MIN_WORDS", "WHOLE_SHARE", "Box", "Placement", "Word", "page_count",
+           "page_words", "place"]
 
 MIN_SHARE = 0.6   # of the passage's words inside the placed stretch that must be found on the page
 MIN_WORDS = 8     # a shorter placed stretch is not trusted (a shorter passage must be found whole)
 MIN_RUN = 3       # words in a row that must agree before a match counts
+WHOLE_SHARE = 0.5 # of the whole passage found: enough to believe the placement wherever it is on the page
+EDGE = 12         # page words from the page's first or last word that still count as its top or foot
 
 _FILL = 5          # at most this many words between two matched runs are lit with them
 _BAND_GAP = 0.04   # of the page's width: a wider jump along a line starts a new box (the gutter)
@@ -253,6 +258,16 @@ def place(text: str, spans: Sequence[tuple[int, int]], words: Sequence[Word]) ->
     placed = sum(size for _, _, size in kept)
     if end - start < min(MIN_WORDS, len(passage)) or placed / (end - start) < MIN_SHARE:
         return None
+    # A part of the passage is believed only where a page break explains the rest: what comes
+    # before the part must be on the page before (so the part opens this page), what comes after
+    # it on the next (so the part closes this page). A stock phrase that turns up in the middle
+    # of some other page is neither. With half of the whole passage found, it is here regardless
+    # (the rest was read differently by the two readings of the scan).
+    at_top = min(b for _, b, _ in kept) <= EDGE
+    at_foot = len(page) - max(b + size for _, b, size in kept) <= EDGE
+    cut_before, cut_after = start >= MIN_WORDS, len(passage) - end >= MIN_WORDS
+    if placed / len(passage) < WHOLE_SHARE and ((cut_before and not at_top) or (cut_after and not at_foot)):
+        return None
 
     lit: set[int] = set()
     on_page: dict[int, int] = {}      # passage token -> page token
@@ -275,6 +290,6 @@ def place(text: str, spans: Sequence[tuple[int, int]], words: Sequence[Word]) ->
     return Placement(
         bands=_bands(words, sorted(lit)),
         marks=tuple(Box(w.x0, w.y0, w.x1, w.y1) for w in (words[i] for i in sorted(marked))),
-        starts_before=start >= MIN_WORDS,
-        continues=len(passage) - end >= MIN_WORDS,
+        starts_before=cut_before and at_top,
+        continues=cut_after and at_foot,
     )
