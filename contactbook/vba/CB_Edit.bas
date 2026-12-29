@@ -439,8 +439,30 @@ Private Sub Tidy(ByVal store As Object, ByVal table As String, ByVal row As TMMa
             row.Add "SettingValue", LCase$(OneOf(row.GetText("SettingValue"), "cc|separate", "extra_contacts"))
         Case "email_check_level"
             row.Add "SettingValue", LCase$(OneOf(row.GetText("SettingValue"), "warn|block|off", "email_check_level"))
+        Case "attorney_columns"
+            TidyColumns row
+        Case "attorney_group"
+            If store.RowsWith("Tags", "TagGroup", row.GetText("SettingValue")).Count = 0 Then Fail "the book has no tags in the group """ & row.GetText("SettingValue") & """, so attorney_group can't be that."
+        Case "attorney_notes"
+            row.Add "SettingValue", LCase$(OneOf(row.GetText("SettingValue"), "blank|book", "attorney_notes"))
+        Case "attorney_contacts"
+            row.Add "SettingValue", LCase$(OneOf(row.GetText("SettingValue"), "picked|all", "attorney_contacts"))
+        Case "counts_as_contacted"
+            row.Add "SettingValue", LCase$(OneOf(row.GetText("SettingValue"), "sent|generated", "counts_as_contacted"))
         End Select
     End Select
+End Sub
+
+Private Sub TidyColumns(ByVal row As TMMap)
+    Dim names As Collection, i As Long, name As String, out As String
+    Set names = CB_Import.Parts(row.GetText("SettingValue"))
+    For i = 1 To names.Count
+        name = OneOf(names.Item(i), CB_Sheets.COLUMNS, "attorney_columns has """ & names.Item(i) & """, but each column")
+        If InStr(";" & out & ";", ";" & name & ";") > 0 Then Fail "attorney_columns has " & name & " twice."
+        out = out & IIf(Len(out) > 0, ";", "") & name
+    Next i
+    If InStr(";" & out & ";", ";Organization;") = 0 Or InStr(";" & out & ";", ";Email;") = 0 Then Fail "attorney_columns must keep Organization and Email, which the book needs to read the sheet back."
+    row.Add "SettingValue", out
 End Sub
 
 ' Accepts any date Excel or a person writes and keeps it as yyyy-mm-dd.

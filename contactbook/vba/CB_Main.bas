@@ -442,18 +442,16 @@ Failed:
 End Function
 
 Private Function ExportList() As String
-    Dim group As String, folder As String, caseId As Long, saved As String
+    Dim folder As String, caseId As Long, saved As String
     ExportList = CANCELLED
     CB_Main.Book
     caseId = CurrentCase()
     If caseId = 0 Then Exit Function
     If UnsavedList(caseId) Is Nothing Then CB_Flow.NeedList Book(), caseId
-    group = CB_Ask.Ask("Group the case sheet by which tag group? (Type, Interest area, or one of your own)", "Type")
-    If Len(group) = 0 Then Exit Function
-    folder = CB_Ask.PickFolder(Hidden(), "Where to save the two new files")
+    folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
     If Len(folder) = 0 Then Exit Function
     saved = SaveShownList(caseId)
-    ExportList = saved & CB_Flow.ExportList(Book(), Hidden(), caseId, folder, group)
+    ExportList = saved & CB_Flow.ExportList(Book(), Hidden(), caseId, folder)
 End Function
 
 Private Function MarkAsSent() As String

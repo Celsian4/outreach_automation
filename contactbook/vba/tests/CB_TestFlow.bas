@@ -169,7 +169,7 @@ Public Sub Run()
     If Len(CB_TestExcel.TestFolder) = 0 And Len(folder) > 0 Then
         CB_T.Start "ExportLeavesProgress"
         CB_TestSaved.SetAll s, "Listed"
-        text = CB_Flow.ExportList(s, Application, 1001, folder, "Type")
+        text = CB_Flow.ExportList(s, Application, 1001, folder)
         CB_T.Has text, "(2 emails to build)"
         CB_T.Has text, "Doe v. Sample 20"
         CB_T.Eq CB_Lists.SavedList(s, 1001).Item(1).GetText("Outcome") & CB_Lists.SavedList(s, 1001).Item(2).GetText("Outcome"), "ListedListed"

@@ -9,7 +9,6 @@ Public Const TAGGED As String = "in cases tagged "
 Public Const NOBODY As String = "none"          ' Picked, when the person chose no contact
 Private Const OFF_NOTE As String = "Taken off this list on "
 Private Const FIXED_COLUMNS As Long = 9
-Private Const NO_GROUP As String = "Uncategorized"
 
 Private mAvoid As TMMap       ' addresses of amici marked Do not contact, while a list is built
 
@@ -777,7 +776,7 @@ Public Function ListMark(ByVal store As Object, ByVal caseId As Long) As String
     ListMark = CStr(h)
 End Function
 
-' ---------------------------------------------------------------- the two exports
+' ---------------------------------------------------------------- the emails to build
 
 ' One row per email for templatemerge's Recipients sheet.
 Public Function RecipientsGrid(ByVal picks As Collection) As CBGrid
@@ -814,75 +813,4 @@ Private Sub AddRecipient(ByVal g As CBGrid, ByVal a As TMMap, ByVal p As TMMap, 
     If a.GetText("Kind") = "Individual" And Len(p.GetText("Affiliation")) > 0 Then org = p.GetText("Affiliation")
     g.AddRow Array(p.GetText("Email"), cc, p.GetText("FirstName"), p.GetText("LastName"), p.GetText("Title"), p.GetText("Prefix"), org, _
                    CB_Schema.ShowId("Amici", a.Item("AmicusID")), CB_Schema.ShowId("People", p.Item("PersonID")))
-End Sub
-
-' The case sheet in the usual layout: headings, then category rows with their amici under them.
-' The categories are the tags of one group (Type unless told otherwise).
-Public Function CaseSheetGrid(ByVal store As Object, ByVal picks As Collection, ByVal caseId As Long, ByVal tagGroup As String) As CBGrid
-    Dim g As CBGrid, tags As Collection, i As Long, t As Long, links As TMMap, mine As Collection, placed As TMMap, wrote As Boolean, key As String, j As Long, isIn As Boolean
-    Set g = New CBGrid
-    g.Init 10
-    g.AddRow Array("Organization", "Contact", "Role", "Email", "Phone", "Status", "Filing", "Notes", "Amicus ID", "Person ID")
-    Set tags = store.RowsWith("Tags", "TagGroup", tagGroup)
-    If tags.Count = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Lists", "The book has no tags in the group """ & tagGroup & """."
-    Set links = Grouped(store, "AmicusTags", "AmicusID")
-    Set placed = New TMMap
-    For t = 1 To tags.Count + 1
-        wrote = False
-        For i = 1 To picks.Count
-            key = picks.Item(i).Item("Amicus").GetText("AmicusID")
-            If Not placed.Exists(key) Then
-                isIn = (t > tags.Count)
-                If Not isIn Then
-                    Set mine = GroupOf(links, key)
-                    For j = 1 To mine.Count
-                        If mine.Item(j).GetText("TagID") = tags.Item(t).GetText("TagID") Then isIn = True
-                    Next j
-                End If
-                If isIn Then
-                    If Not wrote Then
-                        If t > tags.Count Then
-                            g.AddRow Array(NO_GROUP)
-                        Else
-                            g.AddRow Array(LabelFor(store, tags.Item(t)))
-                        End If
-                        g.SetFormat g.RowCount(), "bold"
-                        wrote = True
-                    End If
-                    placed.Add key, True
-                    AddCaseRows store, g, picks.Item(i), caseId
-                End If
-            End If
-        Next i
-    Next t
-    Set CaseSheetGrid = g
-End Function
-
-' The label the Category map already turns into just this tag, so the sheet reads back the same.
-Private Function LabelFor(ByVal store As Object, ByVal tag As TMMap) As String
-    Dim found As Collection
-    Set found = store.RowsWith("CategoryMap", "TagIDs", tag.GetText("TagID"))
-    LabelFor = tag.GetText("TagName")
-    If found.Count > 0 Then LabelFor = found.Item(1).GetText("Label")
-End Function
-
-Private Sub AddCaseRows(ByVal store As Object, ByVal g As CBGrid, ByVal pick As TMMap, ByVal caseId As Long)
-    Dim a As TMMap, people As Collection, j As Long, p As TMMap, l As TMMap, status As String, filing As String
-    Set a = pick.Item("Amicus")
-    Set l = CB_Apply.FindListing(store, caseId, a.Item("AmicusID"), "Listed by us")
-    status = "Listed"
-    If Not l Is Nothing Then
-        status = l.GetText("Outcome")
-        filing = l.GetText("FilingText")
-    End If
-    Set people = pick.Item("People")
-    If people.Count = 0 Then
-        g.AddRow Array(a.GetText("AmicusName"), "", "", "", "", status, filing, "", CB_Schema.ShowId("Amici", a.Item("AmicusID")), "")
-    End If
-    For j = 1 To people.Count
-        Set p = people.Item(j)
-        g.AddRow Array(a.GetText("AmicusName"), CB_Text.FullName(p), p.GetText("Title"), p.GetText("Email"), p.GetText("Phone"), _
-                       status, filing, "", CB_Schema.ShowId("Amici", a.Item("AmicusID")), CB_Schema.ShowId("People", p.Item("PersonID")))
-        filing = ""
-    Next j
 End Sub

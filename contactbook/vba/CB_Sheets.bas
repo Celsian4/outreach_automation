@@ -3,6 +3,10 @@ Attribute VB_Name = "CB_Sheets"
 ' copy that comes back can be compared with what went out.
 Option Explicit
 
+Public Const COLUMNS As String = "Organization|Contact|Role|Email|Phone|Website|Status|Filing|Notes"
+Public Const NO_GROUP As String = "Uncategorized"
+Private Const USE_HEADING As String = "Use"
+
 ' Remembers a file that was written. kind is "attorney" or "email". Each of rows has AmicusID,
 ' PersonIDs, Category and Cells (heading -> text). Returns the sheet's ID.
 Public Function Record(ByVal store As Object, ByVal caseId As Long, ByVal kind As String, ByVal path As String, ByVal rows As Collection) As Long
@@ -26,9 +30,10 @@ Failed:
     Err.Raise CB_Schema.CB_ERROR, "CB_Sheets", failure
 End Function
 
-' The rows of a sheet the book made, with its own Amicus ID and Person ID columns, for Record.
+' The rows of a sheet the book made, with its own Amicus ID and Person ID columns, for Record. A row
+' without an amicus is a sub-header.
 Public Function RowsToRecord(ByVal g As CBGrid) As Collection
-    Dim out As Collection, r As Long, c As Long, row As TMMap, cells As TMMap, person As Long
+    Dim out As Collection, r As Long, c As Long, row As TMMap, cells As TMMap, person As Long, category As String
     Set out = New Collection
     For r = 2 To g.RowCount()
         If CB_Schema.ReadId("Amici", g.Under(r, "Amicus ID")) > 0 Then
@@ -37,13 +42,30 @@ Public Function RowsToRecord(ByVal g As CBGrid) As Collection
                 If Len(g.Text(1, c)) > 0 Then cells.Add g.Text(1, c), g.Text(r, c)
             Next c
             person = CB_Schema.ReadId("People", g.Under(r, "Person ID"))
-            Set row = CB_Schema.RowOf("AmicusID", CB_Schema.ReadId("Amici", g.Under(r, "Amicus ID")), "PersonIDs", IIf(person > 0, CStr(person), ""), "Category", "")
+            Set row = CB_Schema.RowOf("AmicusID", CB_Schema.ReadId("Amici", g.Under(r, "Amicus ID")), "PersonIDs", IIf(person > 0, CStr(person), ""), "Category", category)
             row.Add "Cells", cells
             out.Add row
+        Else
+            category = g.Text(r, 1)
         End If
     Next r
     Set RowsToRecord = out
 End Function
+
+' The hidden heading that says which record a file belongs to.
+Public Function SheetMark(ByVal sheetId As Long) As String
+    SheetMark = "Sheet S" & sheetId
+End Function
+
+' Takes the record of a file that couldn't be written away again.
+Public Sub Forget(ByVal store As Object, ByVal sheetId As Long)
+    Dim all As Collection, i As Long
+    Set all = store.RowsWith("SheetRows", "SheetID", sheetId)
+    For i = 1 To all.Count
+        store.Remove "SheetRows", all.Item(i).Item("RowID")
+    Next i
+    store.Remove "Sheets", sheetId
+End Sub
 
 ' The newest sheet of that kind written for the case, or Nothing.
 Public Function Latest(ByVal store As Object, ByVal caseId As Long, ByVal kind As String) As TMMap
@@ -137,3 +159,209 @@ Private Function Unpacked(ByVal text As String) As TMMap
     Next i
     Set Unpacked = out
 End Function
+
+' ---------------------------------------------------------------- the attorney sheet
+
+' The cases the amicus filed or signed on in, in the wording of a Filing cell: newest first, those
+' without a year last. Never the case the sheet is for.
+Public Function FilingText(ByVal store As Object, ByVal amicusId As Long, ByVal caseId As Long) As String
+    Dim all As Collection, i As Long, l As TMMap, c As TMMap, names As Collection, years As Collection, seen As TMMap, at As Long, yearText As String
+    Set names = New Collection
+    Set years = New Collection
+    Set seen = New TMMap
+    Set all = store.RowsWith("Listings", "AmicusID", amicusId)
+    For i = 1 To all.Count
+        Set l = all.Item(i)
+        If l.Item("CaseID") <> caseId And Not seen.Exists(l.GetText("CaseID")) And (l.GetText("Role") = "Filed amicus brief" Or l.GetText("Outcome") = "Signed") Then
+            seen.Add l.GetText("CaseID"), True
+            Set c = store.Find("Cases", l.Item("CaseID"))
+            yearText = Left$(c.GetText("Decided"), 4)
+            at = 1
+            Do While at <= years.Count
+                If years.Item(at) < yearText Then Exit Do
+                at = at + 1
+            Loop
+            If at > years.Count Then
+                years.Add yearText
+                names.Add CB_Cases.ShowCase(c)
+            Else
+                years.Add yearText, , at
+                names.Add CB_Cases.ShowCase(c), , at
+            End If
+        End If
+    Next i
+    For i = 1 To names.Count
+        FilingText = FilingText & IIf(i = 1, "Filed in ", "; ") & names.Item(i)
+    Next i
+End Function
+
+' The label the Category map already turns into just this tag, so the sheet reads back the same.
+Private Function LabelFor(ByVal store As Object, ByVal tag As TMMap) As String
+    Dim found As Collection
+    Set found = store.RowsWith("CategoryMap", "TagIDs", tag.GetText("TagID"))
+    LabelFor = tag.GetText("TagName")
+    If found.Count > 0 Then LabelFor = found.Item(1).GetText("Label")
+End Function
+
+' Label (plain words) -> place of its first tag within the group, and 0 for labels to ignore.
+Private Function LabelPlaces(ByVal store As Object, ByVal tags As Collection) As TMMap
+    Dim out As TMMap, all As Collection, i As Long, t As Long, ids As String
+    Set out = New TMMap
+    For t = 1 To tags.Count
+        out.Add CB_Text.PlainWords(tags.Item(t).GetText("TagName")), t
+    Next t
+    Set all = store.Rows("CategoryMap")
+    For i = 1 To all.Count
+        ids = ";" & all.Item(i).GetText("TagIDs") & ";"
+        If CB_Schema.IsYes(all.Item(i).GetText("IgnoreLabel")) Then
+            out.Add CB_Text.PlainWords(all.Item(i).GetText("Label")), 0
+        Else
+            For t = tags.Count To 1 Step -1
+                If InStr(ids, ";" & tags.Item(t).GetText("TagID") & ";") > 0 Then out.Add CB_Text.PlainWords(all.Item(i).GetText("Label")), t
+            Next t
+        End If
+    Next i
+    Set LabelPlaces = out
+End Function
+
+' The entries under their sub-headers, each a map of Title, Place and Entries, in order: the tag
+' group's own, then others as they first appear, then Uncategorized.
+Private Function InGroups(ByVal store As Object, ByVal entries As Collection) As Collection
+    Dim out As Collection, tags As Collection, places As TMMap, links As TMMap, found As TMMap, i As Long, j As Long, t As Long, title As String, place As Long, e As TMMap, g As TMMap, key As String, mine As Collection, at As Long, members As Collection
+    Set tags = store.RowsWith("Tags", "TagGroup", CB_Schema.Setting(store, "attorney_group"))
+    Set places = LabelPlaces(store, tags)
+    Set links = CB_Lists.Grouped(store, "AmicusTags", "AmicusID")
+    Set out = New Collection
+    Set found = New TMMap
+    For i = 1 To entries.Count
+        Set e = entries.Item(i)
+        title = e.GetText("Category")
+        key = CB_Text.PlainWords(title)
+        place = tags.Count + 1
+        If places.Exists(key) Then place = places.Item(key)
+        If Len(key) = 0 Or place = 0 Then
+            title = NO_GROUP
+            place = tags.Count + 2
+            If links.Exists(e.Item("Amicus").GetText("AmicusID")) Then
+                Set mine = links.Item(e.Item("Amicus").GetText("AmicusID"))
+                For t = tags.Count To 1 Step -1
+                    For j = 1 To mine.Count
+                        If mine.Item(j).GetText("TagID") = tags.Item(t).GetText("TagID") Then
+                            title = LabelFor(store, tags.Item(t))
+                            place = t
+                        End If
+                    Next j
+                Next t
+            End If
+            key = CB_Text.PlainWords(title)
+        End If
+        If Not found.Exists(key) Then
+            Set g = CB_Schema.RowOf("Title", title, "Place", place)
+            Set members = New Collection
+            g.Add "Entries", members
+            found.Add key, g
+            at = 1
+            Do While at <= out.Count
+                If out.Item(at).Item("Place") > place Then Exit Do
+                at = at + 1
+            Loop
+            If at > out.Count Then
+                out.Add g
+            Else
+                out.Add g, , at
+            End If
+        End If
+        Set members = found.Item(key).Item("Entries")
+        members.Add e
+    Next i
+    Set InGroups = out
+End Function
+
+' The headings of the attorney sheet from the settings, then the two IDs the book reads it back by.
+Private Function AttorneyHeadings(ByVal store As Object) As Collection
+    Dim out As Collection, names As Collection, i As Long, marked As Boolean
+    Set out = New Collection
+    Set names = CB_Import.Parts(CB_Schema.Setting(store, "attorney_columns"))
+    For i = 1 To names.Count
+        out.Add names.Item(i)
+        If LCase$(names.Item(i)) = "contact" And ShowsAll(store) Then
+            out.Add USE_HEADING
+            marked = True
+        End If
+    Next i
+    If ShowsAll(store) And Not marked Then out.Add USE_HEADING
+    out.Add "Amicus ID"
+    out.Add "Person ID"
+    Set AttorneyHeadings = out
+End Function
+
+Private Function ShowsAll(ByVal store As Object) As Boolean
+    ShowsAll = (LCase$(CB_Schema.Setting(store, "attorney_contacts")) = "all")
+End Function
+
+' The list for attorneys: headings, then sub-headers with their amici beneath, a row per contact.
+Public Function AttorneyGrid(ByVal store As Object, ByVal entries As Collection, ByVal caseId As Long) As CBGrid
+    Dim g As CBGrid, heads As Collection, cells() As String, i As Long, j As Long, groups As Collection, members As Collection
+    Set heads = AttorneyHeadings(store)
+    Set g = New CBGrid
+    g.Init heads.Count
+    ReDim cells(0 To heads.Count - 1)
+    For i = 1 To heads.Count
+        cells(i - 1) = heads.Item(i)
+    Next i
+    g.AddRow cells
+    Set groups = InGroups(store, entries)
+    For i = 1 To groups.Count
+        g.AddRow Array(groups.Item(i).GetText("Title"))
+        g.SetFormat g.RowCount(), "bold"
+        Set members = groups.Item(i).Item("Entries")
+        For j = 1 To members.Count
+            AddAmicus store, g, heads, members.Item(j), caseId
+        Next j
+    Next i
+    Set AttorneyGrid = g
+End Function
+
+Private Sub AddAmicus(ByVal store As Object, ByVal g As CBGrid, ByVal heads As Collection, ByVal e As TMMap, ByVal caseId As Long)
+    Dim values As TMMap, a As TMMap, people As Collection, picked As Collection, i As Long, all As Collection, picks As TMMap, p As TMMap
+    Set a = e.Item("Amicus")
+    Set picked = e.Item("People")
+    Set people = New Collection
+    Set picks = New TMMap
+    For i = 1 To picked.Count
+        people.Add picked.Item(i)
+        picks.Add picked.Item(i).GetText("PersonID"), True
+    Next i
+    If ShowsAll(store) Then
+        Set all = store.RowsWith("People", "AmicusID", a.Item("AmicusID"))
+        For i = 1 To all.Count
+            If all.Item(i).GetText("Status") = "Current" And Not picks.Exists(all.Item(i).GetText("PersonID")) Then people.Add all.Item(i)
+        Next i
+    End If
+    Set values = CB_Schema.RowOf("organization", a.GetText("AmicusName"), "website", a.GetText("Website"), "amicus id", CB_Schema.ShowId("Amici", a.Item("AmicusID")))
+    values.Add "filing", FilingText(store, a.Item("AmicusID"), caseId)
+    If e.GetText("Outcome") <> "Listed" And e.GetText("Outcome") <> "Drafted" Then values.Add "status", e.GetText("Outcome")
+    If LCase$(CB_Schema.Setting(store, "attorney_notes")) = "book" Then values.Add "notes", a.GetText("Notes")
+    If people.Count = 0 Then AddLine g, heads, values
+    For i = 1 To people.Count
+        Set p = people.Item(i)
+        values.Add "contact", CB_Text.FullName(p)
+        values.Add "role", p.GetText("Title")
+        values.Add "email", p.GetText("Email")
+        values.Add "phone", p.GetText("Phone")
+        values.Add "person id", CB_Schema.ShowId("People", p.Item("PersonID"))
+        values.Add "use", IIf(picks.Exists(p.GetText("PersonID")), "x", "")
+        AddLine g, heads, values
+        values.Add "filing", ""
+        values.Add "notes", ""
+    Next i
+End Sub
+
+Private Sub AddLine(ByVal g As CBGrid, ByVal heads As Collection, ByVal values As TMMap)
+    Dim cells() As String, i As Long
+    ReDim cells(0 To heads.Count - 1)
+    For i = 1 To heads.Count
+        cells(i - 1) = values.GetText(LCase$(heads.Item(i)))
+    Next i
+    g.AddRow cells
+End Sub

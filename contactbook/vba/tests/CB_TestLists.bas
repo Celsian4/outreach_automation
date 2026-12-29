@@ -73,7 +73,7 @@ Failed:
 End Function
 
 Public Sub Run()
-    Dim s As CBFakeStore, g As CBGrid, out As CBGrid, p As Long, chosen As Collection, i As Long, rows As Collection
+    Dim s As CBFakeStore, g As CBGrid, out As CBGrid, p As Long, chosen As Collection
     CB_T.Start "Rules"
     Set s = ListBook()
     CB_T.Eq Ids(s, "Include tag=First Amendment"), "16"
@@ -153,29 +153,4 @@ Public Sub Run()
     s.Update "Amici", 10006, CB_Schema.RowOf("Status", "Do not contact")
     CB_T.Eq Picks(s, g), "List row 4: Widget Corp is now marked Do not contact. Clear its On list cell, or press Show list."
     s.Update "Amici", 10006, CB_Schema.RowOf("Status", "Active")
-
-    CB_T.Start "CaseSheetRoundTrip"
-    Set s = ListBook()
-    p = Person(s, 10001, "Bo", "bo@example.org", "Current", "no")
-    p = s.Insert("Amici", CB_Schema.RowOf("AmicusName", "Untagged Union", "Kind", "Organization", "Status", "Active"))    ' 10007
-    Set g = CB_Lists.ListGrid(CB_Lists.BuildList(s, Rules("Include tag=First Amendment; Press; Academic|Include amicus=A10007"), 1001))
-    g.SetCell 2, 12, "x"
-    Set out = CB_Lists.CaseSheetGrid(s, Listed(s, g), 1001, "Type")
-    CB_T.Eq out.Text(2, 1), "Academics"
-    CB_T.Eq out.Text(3, 9), "A10002"
-    Set rows = CB_TestPropose.Proposal(s, out).Item("Rows")
-    CB_T.Eq rows.Count, 10
-    For i = 1 To rows.Count
-        If rows.Item(i).GetText("Kind") = "category" Then
-            CB_T.Eq rows.Item(i).GetText("Action"), "Category"
-        ElseIf rows.Item(i).GetText("Contact") = "Bo Roe" Then
-            CB_T.Has rows.Item(i).GetText("Action"), "With row "
-        Else
-            CB_T.Eq rows.Item(i).GetText("Action"), "Match " & rows.Item(i).GetText("AmicusID")
-        End If
-        CB_T.Eq rows.Item(i).GetText("Differences"), ""
-    Next i
-    p = s.Rows("AmicusTags").Count
-    CB_T.Has CB_Apply.Apply(s, CB_TestApply.Reviewed(s, out), 1001, "case.xlsx"), "Added 0 amici and 0 people; matched 5; 5 newly listed"
-    CB_T.EqNote s.Rows("AmicusTags").Count, p, "no tags gained"
 End Sub

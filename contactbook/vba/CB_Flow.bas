@@ -347,22 +347,39 @@ Public Function SaveListSheet(ByVal store As Object, ByVal listSheet As CBGrid, 
     SaveListSheet = CB_Lists.SaveList(store, CB_Lists.ReadList(store, listSheet), caseId)
 End Function
 
-' Writes the merge workbook and the case sheet from the saved list into folder. Nobody's progress
-' changes: the emails haven't gone out yet.
-Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal caseId As Long, ByVal folder As String, ByVal tagGroup As String) As String
-    Dim entries As Collection, recipients As CBGrid, caseGrid As CBGrid, grids As Collection, stem As String, mergePath As String, casePath As String, i As Long, nobody As Long, failure As String, problems As String, id As Long
+' A name for a new file about the case: "Doe v. Sample 2026-12-29 101500".
+Private Function FileStem(ByVal store As Object, ByVal caseId As Long) As String
+    FileStem = SafeName(store.Find("Cases", caseId).GetText("ShortName")) & " " & CB_Schema.IsoDate(Now) & " " & Format$(Now, "hhnnss")
+End Function
+
+' Writes the attorney sheet of the case's saved list into folder, remembers what it held, and
+' returns its path.
+Public Function WriteAttorney(ByVal store As Object, ByVal xl As Object, ByVal caseId As Long, ByVal folder As String) As String
+    Dim g As CBGrid, id As Long, failure As String, path As String
+    NeedList store, caseId
+    Set g = CB_Sheets.AttorneyGrid(store, CB_Lists.SavedList(store, caseId), caseId)
+    path = TM_Util.PathJoin(folder, FileStem(store, caseId) & " attorney sheet.xlsx")
+    id = CB_Sheets.Record(store, caseId, "attorney", path, CB_Sheets.RowsToRecord(g))
+    On Error GoTo Failed
+    CB_Excel.WriteAttorneySheet xl, path, g, CB_Cases.ShowCase(store.Find("Cases", caseId)) & ", " & CB_Schema.Today(), CB_Sheets.SheetMark(id)
+    WriteAttorney = path
+    Exit Function
+Failed:
+    failure = Err.Description
+    CB_Sheets.Forget store, id
+    Fail failure
+End Function
+
+' Writes the merge workbook from the saved list into folder. Nobody's progress changes: the emails
+' haven't gone out yet.
+Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal caseId As Long, ByVal folder As String) As String
+    Dim entries As Collection, recipients As CBGrid, mergePath As String, i As Long, nobody As Long, failure As String, problems As String, id As Long
     NeedList store, caseId
     Set entries = CB_Lists.SavedList(store, caseId)
     Set recipients = CB_Lists.RecipientsGrid(entries)
     If recipients.RowCount() < 2 Then Fail "Nobody is picked on the list of " & CaseText(store, caseId) & ". Type x beside at least one contact on the List sheet."
-    Set caseGrid = CB_Lists.CaseSheetGrid(store, entries, caseId, tagGroup)
-    stem = SafeName(store.Find("Cases", caseId).GetText("ShortName")) & " " & CB_Schema.IsoDate(Now) & " " & Format$(Now, "hhnnss")
-    mergePath = TM_Util.PathJoin(folder, stem & " merge.xlsx")
-    casePath = TM_Util.PathJoin(folder, stem & " amici.xlsx")
+    mergePath = TM_Util.PathJoin(folder, FileStem(store, caseId) & " merge.xlsx")
     CB_Excel.WriteMergeWorkbook xl, mergePath, recipients
-    Set grids = New Collection
-    grids.Add caseGrid
-    CB_Excel.WriteNewWorkbook xl, casePath, Array("Amici"), grids
     On Error GoTo NotRecorded
     id = CB_Sheets.Record(store, caseId, "email", mergePath, CB_Sheets.RowsToRecord(recipients))
     On Error GoTo 0
@@ -370,13 +387,13 @@ Public Function ExportList(ByVal store As Object, ByVal xl As Object, ByVal case
         If entries.Item(i).Item("People").Count = 0 Then nobody = nobody + 1
         If Len(entries.Item(i).GetText("Problems")) > 0 Then problems = problems & vbLf & entries.Item(i).Item("Amicus").GetText("AmicusName") & ": " & entries.Item(i).GetText("Problems") & "."
     Next i
-    ExportList = "Saved in " & folder & ":" & vbLf & TM_Util.PathName(mergePath) & " (" & (recipients.RowCount() - 1) & " emails to build)" & vbLf & TM_Util.PathName(casePath)
-    If nobody > 0 Then ExportList = ExportList & vbLf & nobody & " with nobody picked are only on the case sheet."
+    ExportList = "Saved in " & folder & ":" & vbLf & TM_Util.PathName(mergePath) & " (" & (recipients.RowCount() - 1) & " emails to build)"
+    If nobody > 0 Then ExportList = ExportList & vbLf & nobody & " with nobody picked aren't on it."
     ExportList = ExportList & problems & vbLf & "When the emails have gone out, press Mark as sent."
     Exit Function
 NotRecorded:
     failure = Err.Description
-    Fail "The two files were saved in " & folder & ", but: " & failure
+    Fail "The file was saved in " & folder & ", but: " & failure
 End Function
 
 Private Function SafeName(ByVal name As String) As String

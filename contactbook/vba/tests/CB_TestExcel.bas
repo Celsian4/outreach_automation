@@ -49,5 +49,31 @@ Public Sub Run()
     recipients.AddRow Array("ann@example.org", "bo@example.org; cy@example.org", "Ann", "Poe", "Counsel", "Ms.", "Example Rights League", "A10001", "P10001")
     CB_Excel.WriteMergeWorkbook xl, TM_Util.PathJoin(path, "merge.xlsx"), recipients
     CB_T.Eq CB_Excel.ReadGrid(xl, TM_Util.PathJoin(path, "merge.xlsx"), "Recipients").Text(2, 7), "Example Rights League"
+    AttorneyFile xl, path
     If Len(TestFolder) > 0 Then CB_Excel.CloseHidden xl
+End Sub
+
+Private Sub AttorneyFile(ByVal xl As Object, ByVal folder As String)
+    Dim g As CBGrid, path As String, back As CBGrid, r As Long, c As Long, wb As Object, ws As Object
+    CB_T.Start "AttorneyFile"
+    Set g = CB_TestAttorney.Attorney(CB_TestAttorney.TwoPicked())
+    path = TM_Util.PathJoin(folder, "attorney.xlsx")
+    CB_Excel.WriteAttorneySheet xl, path, g, "Doe & Roe v. Sample, 2026-12-23", "Sheet S12"
+    Set back = CB_Excel.ReadGrid(xl, path, "Amici")
+    CB_T.Eq back.RowCount() & "," & back.ColCount(), g.RowCount() & "," & (g.ColCount() + 1)
+    For r = 1 To g.RowCount()
+        For c = 1 To g.ColCount()
+            If back.Text(r, c) <> g.Text(r, c) Then CB_T.Eq back.Text(r, c), g.Text(r, c)
+        Next c
+    Next r
+    CB_T.Eq back.Text(1, 10), "Sheet S12"
+    Set wb = xl.Workbooks.Open(path, 0, True)
+    Set ws = wb.Worksheets(1)
+    CB_T.Truth ws.Columns(8).Hidden And ws.Columns(9).Hidden And ws.Columns(10).Hidden And Not ws.Columns(7).Hidden, "the IDs are hidden, Notes isn't"
+    CB_T.Truth ws.Cells(2, 1).Interior.Color <> ws.Cells(3, 1).Interior.Color, "a sub-header is shaded"
+    CB_T.Truth ws.Cells(3, 6).WrapText, "long cells wrap"
+    CB_T.Eq ws.PageSetup.Orientation, 2
+    CB_T.Eq ws.PageSetup.FitToPagesWide, 1
+    CB_T.Has ws.PageSetup.CenterHeader, "Doe && Roe v. Sample, 2026-12-23"
+    wb.Close False
 End Sub

@@ -201,12 +201,11 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Listed")
 
     CB_T.Start "Export"
-    Same "no grouping", "Export", ""
-    Same "no folder", "Export", "Type|"
-    CB_T.Has Press("Export", "Type|" & files), "(2 emails to build)"
+    Same "no folder", "Export", ""
+    CB_T.Has Press("Export", files), "(2 emails to build)"
     text = Press("Show list", "")
     CB_TestScreens.TypeIn "List", 3, 1, ""
-    text = Press("Export", "Type|" & files)
+    text = Press("Export", files)
     CB_T.Has text, "Saved the list of C1001 Doe v. Sample: 1 amicus; 1 taken off."
     CB_T.EqNote InStr(text, "(1 emails to build)") > 0 Or InStr(text, "(1 email to build)") > 0, True, "what was typed counts"
     CB_T.Has CB_Main.AddToCase(10002), "Added A10002"

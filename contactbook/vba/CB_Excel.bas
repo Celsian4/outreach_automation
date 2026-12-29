@@ -152,6 +152,11 @@ End Function
 
 ' Writes a new .xlsx with one sheet per grid; refuses a path that exists.
 Public Sub WriteNewWorkbook(ByVal xl As Object, ByVal path As String, ByVal names As Variant, ByVal grids As Collection)
+    WriteBook xl, path, names, grids, "", ""
+End Sub
+
+' With a sheetMark, the one grid is dressed as an attorney sheet.
+Private Sub WriteBook(ByVal xl As Object, ByVal path As String, ByVal names As Variant, ByVal grids As Collection, ByVal caseTitle As String, ByVal sheetMark As String)
     Dim wb As Object, ws As Object, i As Long, failure As String
     If TM_Util.FileExists(path) Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", TM_Util.PathName(path) & " already exists. Choose another name."
     On Error GoTo Failed
@@ -167,6 +172,10 @@ Public Sub WriteNewWorkbook(ByVal xl As Object, ByVal path As String, ByVal name
         ws.Name = names(LBound(names) + i - 1)
         PutGrid ws, grids.Item(i)
     Next i
+    If Len(sheetMark) > 0 Then
+        DressSheet wb.Worksheets(1), grids.Item(1), sheetMark
+        SetUpPages wb, caseTitle
+    End If
     wb.SaveAs path, 51                 ' .xlsx
     wb.Close False
     Exit Sub
@@ -176,6 +185,77 @@ Failed:
     If Not wb Is Nothing Then wb.Close False
     On Error GoTo 0
     Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Couldn't write " & TM_Util.PathName(path) & ": " & failure
+End Sub
+
+' The attorney sheet: grid's last two columns are the IDs, which are hidden, with sheetMark in a
+' hidden heading after them. caseTitle goes at the top of each printed page.
+Public Sub WriteAttorneySheet(ByVal xl As Object, ByVal path As String, ByVal g As CBGrid, ByVal caseTitle As String, ByVal sheetMark As String)
+    Dim grids As Collection
+    Set grids = New Collection
+    grids.Add g
+    WriteBook xl, path, Array("Amici"), grids, caseTitle, sheetMark
+End Sub
+
+Private Sub DressSheet(ByVal ws As Object, ByVal g As CBGrid, ByVal sheetMark As String)
+    Dim r As Long, c As Long, shown As Long, all As Object
+    shown = g.ColCount() - 2
+    ws.Cells(1, shown + 3).NumberFormat = "@"
+    ws.Cells(1, shown + 3).Value = sheetMark
+    For c = 1 To shown
+        ws.Columns(c).ColumnWidth = AttorneyWidth(g.Text(1, c))
+    Next c
+    Set all = ws.Range(ws.Cells(1, 1), ws.Cells(g.RowCount(), shown))
+    all.WrapText = True
+    all.VerticalAlignment = -4160      ' xlTop
+    all.Borders.LineStyle = 1          ' xlContinuous
+    all.Borders.Color = RGB(191, 191, 191)
+    ws.Range(ws.Cells(1, 1), ws.Cells(1, shown)).Interior.Color = RGB(31, 56, 100)
+    ws.Range(ws.Cells(1, 1), ws.Cells(1, shown)).Font.Color = RGB(255, 255, 255)
+    For r = 2 To g.RowCount()
+        If g.FormatKey(r) = "bold" Then
+            ws.Range(ws.Cells(r, 1), ws.Cells(r, shown)).Interior.Color = RGB(221, 230, 242)
+            ws.Cells(r, 1).WrapText = False            ' a long one runs on over the empty cells beside it
+        End If
+    Next r
+    all.Rows.AutoFit
+    For c = shown + 1 To shown + 3
+        ws.Columns(c).Hidden = True
+    Next c
+End Sub
+
+Private Function AttorneyWidth(ByVal heading As String) As Double
+    Select Case LCase$(heading)
+    Case "organization", "email"
+        AttorneyWidth = 30
+    Case "filing"
+        AttorneyWidth = 44
+    Case "notes"
+        AttorneyWidth = 34
+    Case "use"
+        AttorneyWidth = 6
+    Case "status"
+        AttorneyWidth = 14
+    Case Else
+        AttorneyWidth = 20
+    End Select
+End Function
+
+' Landscape, one page wide, headings on each page and kept in view on the screen. A PC without a
+' printer refuses some of these; the sheet is fine without them.
+Private Sub SetUpPages(ByVal wb As Object, ByVal caseTitle As String)
+    Dim ps As Object
+    On Error Resume Next
+    Set ps = wb.Worksheets(1).PageSetup
+    ps.Orientation = 2                 ' xlLandscape
+    ps.Zoom = False
+    ps.FitToPagesWide = 1
+    ps.FitToPagesTall = False
+    ps.PrintTitleRows = "$1:$1"
+    ps.CenterHeader = Replace(caseTitle, "&", "&&")
+    ps.CenterFooter = "Page &P of &N"
+    wb.Windows(1).SplitColumn = 0
+    wb.Windows(1).SplitRow = 1
+    wb.Windows(1).FreezePanes = True
 End Sub
 
 ' The merge workbook: templatemerge's Settings and Attachments sheets as its own starter has
