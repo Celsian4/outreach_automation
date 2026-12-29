@@ -444,28 +444,33 @@ End Function
 
 ' Builds the drafts of an email sheet into a new dated folder, then raises the amici they are for to
 ' Drafted, or to Contacted when the settings count that as contacted. Report, Marked (how many were
-' raised), Unknown (emails for nobody on the case's list) and Failure (why the marking wasn't saved).
+' raised) and Outcome (to what), Unknown (emails for nobody on the case's list) and Failure (why the marking wasn't saved).
 Public Function Build(ByVal store As Object, ByVal caseId As Long, ByVal path As String, ByVal ol As Object, ByVal xl As Object, ByVal nowStamp As Date, ByVal progress As Object) As TMMap
-    Dim out As TMMap, report As TMReport, ids As Collection, unknown As Long, outcome As String
+    Dim out As TMMap, report As TMReport, ids As Collection, off As Collection, outcome As String, built As TMMap, i As Long
+    outcome = IIf(LCase$(CB_Schema.Setting(store, "counts_as_contacted")) = "generated", "Contacted", "Drafted")
     Set report = TM_Main.BuildWorkbook(path, ol, xl, nowStamp, progress)
-    Set out = CB_Schema.RowOf("Marked", 0, "Unknown", 0, "Failure", "")
+    Set out = CB_Schema.RowOf("Marked", 0, "Unknown", 0, "Failure", "", "Outcome", outcome)
     out.Add "Report", report
     Set Build = out
     If report.Built.Count = 0 Then Exit Function
     On Error GoTo Failed
-    outcome = IIf(LCase$(CB_Schema.Setting(store, "counts_as_contacted")) = "generated", "Contacted", "Drafted")
-    Set ids = AmiciBuilt(store, caseId, report, unknown)
-    out.Add "Unknown", unknown
+    Set built = New TMMap
+    For i = 1 To report.BuiltRows.Count
+        built.Add CStr(report.BuiltRows.Item(i)), True
+    Next i
+    Set off = New Collection
+    Set ids = AmiciOn(store, caseId, report.Batch, built, off)
+    out.Add "Unknown", off.Count
     If ids.Count > 0 Then out.Add "Marked", CB_Lists.SetProgress(store, caseId, ids, outcome)
     Exit Function
 Failed:
     out.Add "Failure", Err.Description
 End Function
 
-' The amici on the case's list whose emails were built, each once. unknown gets the number of
-' emails that are for nobody on it.
-Private Function AmiciBuilt(ByVal store As Object, ByVal caseId As Long, ByVal report As TMReport, ByRef unknown As Long) As Collection
-    Dim out As Collection, seen As TMMap, onList As TMMap, mails As TMMap, entries As Collection, i As Long, j As Long, built As TMMap, row As TMRow, id As Long, people As Collection, found As Collection
+' The amici on the case's list that these rows of an email sheet are for, each once. only holds the
+' row numbers that count, Nothing for all. off gets who the other rows are for.
+Private Function AmiciOn(ByVal store As Object, ByVal caseId As Long, ByVal batch As TMBatch, ByVal only As TMMap, ByVal off As Collection) As Collection
+    Dim out As Collection, seen As TMMap, onList As TMMap, mails As TMMap, entries As Collection, i As Long, j As Long, row As TMRow, id As Long, people As Collection, counts As Boolean, who As String
     Set out = New Collection
     Set seen = New TMMap
     Set onList = New TMMap
@@ -479,29 +484,67 @@ Private Function AmiciBuilt(ByVal store As Object, ByVal caseId As Long, ByVal r
             If people.Item(j).GetText("Status") <> "Merged" Then mails.Add LCase$(people.Item(j).GetText("Email")), id
         Next j
     Next i
-    Set built = New TMMap
-    For i = 1 To report.BuiltRows.Count
-        built.Add CStr(report.BuiltRows.Item(i)), True
-    Next i
-    For i = 1 To report.Batch.Rows.Count
-        Set row = report.Batch.Rows.Item(i)
-        If built.Exists(CStr(row.Number)) Then
-            id = CB_Schema.ReadId("Amici", row.Values.GetText("amicusid"))
-            If id > 0 Then
-                If store.Find("Amici", id) Is Nothing Then id = 0 Else id = CB_Merge.Survivor(store, id)
-            Else
-                Set found = CB_Text.EmailsIn(row.Values.GetText("to"))
-                If found.Count > 0 Then
-                    If mails.Exists(LCase$(found.Item(1))) Then id = mails.Item(LCase$(found.Item(1)))
-                End If
-            End If
+    For i = 1 To batch.Rows.Count
+        Set row = batch.Rows.Item(i)
+        counts = True
+        If Not only Is Nothing Then counts = only.Exists(CStr(row.Number))
+        If counts Then
+            id = AmicusOf(store, row, mails)
             If Not onList.Exists(CStr(id)) Then
-                unknown = unknown + 1
+                who = row.Values.GetText("organization")
+                If Len(who) = 0 Then who = row.Values.GetText("to")
+                off.Add who
             ElseIf Not seen.Exists(CStr(id)) Then
                 seen.Add CStr(id), True
                 out.Add id
             End If
         End If
     Next i
-    Set AmiciBuilt = out
+    Set AmiciOn = out
+End Function
+
+' By its ID; in a row typed by hand, by the address. 0 when the book can't tell.
+Private Function AmicusOf(ByVal store As Object, ByVal row As TMRow, ByVal mails As TMMap) As Long
+    Dim id As Long, found As Collection
+    id = CB_Schema.ReadId("Amici", row.Values.GetText("amicusid"))
+    If id > 0 Then
+        If Not store.Find("Amici", id) Is Nothing Then AmicusOf = CB_Merge.Survivor(store, id)
+        Exit Function
+    End If
+    Set found = CB_Text.EmailsIn(row.Values.GetText("to"))
+    If found.Count = 0 Then Exit Function
+    If mails.Exists(LCase$(found.Item(1))) Then AmicusOf = mails.Item(LCase$(found.Item(1)))
+End Function
+
+' What the person should know before drafts are built from this sheet, a line each, or "".
+' template and files are what was chosen in the window since the sheet was made ("" and Nothing
+' when nothing was).
+Public Function Doubts(ByVal store As Object, ByVal caseId As Long, ByVal batch As TMBatch, ByVal template As String, ByVal files As Collection) As String
+    Dim off As Collection, ids As Collection, i As Long, sent As Collection, l As TMMap, out As String
+    If Len(template) > 0 And LCase$(template) <> LCase$(batch.Settings.Template) Then
+        out = "This sheet uses the template " & TM_Util.PathName(batch.Settings.Template) & ", not " & TM_Util.PathName(template) & ", which you chose after it was made. New makes a sheet with your choice." & vbLf
+    End If
+    If Not files Is Nothing Then
+        If LCase$(TM_Util.JoinList(files, vbLf)) <> LCase$(TM_Util.JoinList(batch.Attachments, vbLf)) Then
+            out = out & "You changed the attachments after this sheet was made, and it still has the old ones. New makes a sheet with your choice." & vbLf
+        End If
+    End If
+    Set off = New Collection
+    Set sent = New Collection
+    Set ids = AmiciOn(store, caseId, batch, Nothing, off)
+    For i = 1 To ids.Count
+        Set l = CB_Apply.FindListing(store, caseId, ids.Item(i), "Listed by us")
+        If CB_Merge.OutcomeRank(l.GetText("Outcome")) >= CB_Merge.OutcomeRank("Contacted") Then sent.Add store.Find("Amici", ids.Item(i)).GetText("AmicusName")
+    Next i
+    If off.Count > 0 Then out = out & "Not on the case's list: " & FirstFew(off) & "." & vbLf
+    If sent.Count > 0 Then out = out & "Contacted already: " & FirstFew(sent) & "." & vbLf
+    Doubts = out
+End Function
+
+Private Function FirstFew(ByVal names As Collection) As String
+    Dim i As Long
+    For i = 1 To names.Count
+        If i <= 10 Then FirstFew = FirstFew & IIf(i > 1, "; ", "") & names.Item(i)
+    Next i
+    If names.Count > 10 Then FirstFew = FirstFew & "; and " & (names.Count - 10) & " more"
 End Function

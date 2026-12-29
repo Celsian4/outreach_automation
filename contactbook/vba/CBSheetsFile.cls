@@ -135,6 +135,26 @@ Private Function InRunningExcel() As Boolean
     If InRunningExcel Then Set mExcel = xl
 End Function
 
+' Somebody has this file open in Excel with changes that aren't saved.
+Public Function HasUnsaved(ByVal path As String) As Boolean
+    Dim xl As Object, number As Long, found As Boolean
+    Forget
+    mPath = path
+    On Error Resume Next
+    Set xl = GetObject(, "Excel.Application")
+    On Error GoTo 0
+    If Not xl Is Nothing Then found = FindIn(xl, number)
+    If Not found And CB_Excel.IsBusy(number) Then Fail CB_Excel.Explain(number, "")
+    If Not found Then
+        If InUse(path) Then
+            FindByFile
+            found = True
+        End If
+    End If
+    If found Then HasUnsaved = Not mBook.Saved
+    Forget
+End Function
+
 ' Something has the file open for writing. (Programs that only read it, such as a virus scan or a
 ' backup, don't count.)
 Private Function InUse(ByVal path As String) As Boolean

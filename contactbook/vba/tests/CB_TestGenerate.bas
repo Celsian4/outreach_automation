@@ -127,7 +127,8 @@ Private Sub Tailored()
     CB_T.Eq Edits(s, old, wrote, f), ""
     s.Update "People", 10001, CB_Schema.RowOf("Email", "ann@new.example")
     CB_T.Eq Edits(s, old, wrote, f), "set 2 To=ann@new.example"
-    id = s.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Bo", "LastName", "Roe", "Email", "bo@example.org", "Status", "Current"))
+    id = s.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Bo", "LastName", "Roe", "Email", "bo@example.org"))
+    s.Update "People", id, CB_Schema.RowOf("Status", "Current")
     s.Update "Listings", 1, CB_Schema.RowOf("Picked", CStr(id))
     CB_T.EqNote Edits(s, old, wrote, f), "set 2 To=bo@example.org|set 2 First name=Bo|set 2 Last name=Roe|set 2 Person ID=P10006", "another contact"
 
@@ -138,7 +139,8 @@ Private Sub Tailored()
     CB_Lists.TakeOff s, 1001, 10002, ""
     CB_Lists.TakeOff s, 1001, 10004, ""
     id = s.Insert("Amici", CB_Schema.RowOf("AmicusName", "Bright Line Forum", "Kind", "Organization", "Status", "Active"))
-    id = s.Insert("People", CB_Schema.RowOf("AmicusID", id, "FirstName", "Hal", "LastName", "Orr", "Email", "hal@bright.example", "Status", "Current", "IsPrimary", "yes"))
+    id = s.Insert("People", CB_Schema.RowOf("AmicusID", id, "FirstName", "Hal", "LastName", "Orr", "Email", "hal@bright.example"))
+    s.Update "People", id, CB_Schema.RowOf("Status", "Current", "IsPrimary", "yes")
     CB_Lists.PutListing s, 1001, 10005, CB_Schema.RowOf("OnList", "yes")
     s.Update "People", 10004, CB_Schema.RowOf("LastName", "Harte")
     CB_T.Eq Edits(s, old, wrote, f), "set 4 Last name=Harte|delete 5|delete 3|add hal@bright.example"

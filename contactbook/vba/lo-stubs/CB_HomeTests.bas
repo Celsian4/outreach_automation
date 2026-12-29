@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_HomeTests"
 ' Never import this file into Outlook.
 Option Explicit
 
-Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyReview|btnShowSheets|btnDuplicates|btnMerges|btnTwoPeople|btnApplyPeople|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnExport|btnMarkSent|btnAttorney|btnBringBack|btnTables|btnSaveTables"
+Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyReview|btnShowSheets|btnDuplicates|btnMerges|btnTwoPeople|btnApplyPeople|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnGenerate|btnMarkSent|btnAttorney|btnBringBack|btnTables|btnSaveTables"
 
 Private mHome As CBHome
 Private mAnswers As CBFakeAnswers
@@ -75,7 +75,7 @@ Private Sub Look()
     Next i
     Set b = mHome.Ctl("btnList").Parent
     CB_T.EqNote b.Left & " " & b.Top & " " & b.Width & " " & b.Height, "184 202 164 24", "Build list is where it was"
-    CB_T.Eq Hex$(mHome.Ctl("btnList").BackColor) & " " & Hex$(mHome.Ctl("btnExport").BackColor), "4F3116 FFFFFF"
+    CB_T.Eq Hex$(mHome.Ctl("btnList").BackColor) & " " & Hex$(mHome.Ctl("btnGenerate").BackColor), "4F3116 FFFFFF"
     CB_T.Eq Hex$(mHome.Host.BackColor) & " " & Hex$(mHome.Ctl("lblBand").BackColor) & " " & mHome.Ctl("lblBand").Height, "FFFFFF 4F3116 84"
     CB_T.EqNote Hex$(mHome.Ctl("lblBook").ForeColor) & " " & Hex$(mHome.Ctl("lblBook").BackColor), "FFFFFF 4F3116", "readable on the band"
     CB_T.Eq mHome.Ctl("lblStatus").Font.Name & " " & mHome.Ctl("txtResult").Font.Name, "Georgia Segoe UI"
@@ -124,8 +124,21 @@ Private Sub Presses()
     mSeen = ""
     CB_Start.Answer = ""
     Click "btnFind", ""
-    CB_T.Eq mSeen, "Export off, still open, still open"
+    CB_T.Eq mSeen, "Generate off, still open, still open"
     CB_T.Eq Said(), ""
+
+    CB_T.Start "GenerateWindow"
+    CB_Start.Did = ""
+    CB_Start.Answer = "No such window."
+    Click "btnGenerate", ""
+    CB_T.EqNote CB_Start.Did & Said(), "generate case No such window.", "opened, and what went wrong is said"
+    CB_T.Eq mHome.Ctl("lblStatus").Caption, "Generate emails couldn't be done:"
+    CB_Start.Answer = ""
+    Click "btnGenerate", ""
+    CB_T.Has Said(), "is for C1001 Doe v. Sample."
+    CB_Start.Did = ""
+    Click "btnChooseCase", "Doe v. Sample"
+    CB_T.EqNote CB_Start.Did, "case ", "the other window is told"
 
     CB_T.Start "SelfTestStops"
     Click "btnSelfTest", ""
@@ -137,6 +150,7 @@ Private Sub Presses()
     mHome.UserForm_QueryClose cancelIt, 0
     CB_T.Eq cancelIt, 0
     CB_T.Eq mStore.Path(), ""
+    CB_T.Has CB_Start.Did, "closed"
     CB_T.Truth CB_Screens.SheetsFile Is Nothing, "lets go of Excel"
     mHome.btnClose_Click
     CB_T.Truth mHome.Host.Unloaded, "Close closes it"
@@ -145,7 +159,7 @@ End Sub
 ' Called by the stand-in for the search window while Find or edit runs.
 Public Sub TryWhileBusy()
     Dim cancelIt As Integer
-    mSeen = "Export " & IIf(mHome.Ctl("btnExport").Enabled, "on", "off") & IIf(mHome.Ctl("btnExport").Parent.Enabled, " but not its frame", "")
+    mSeen = "Generate " & IIf(mHome.Ctl("btnGenerate").Enabled, "on", "off") & IIf(mHome.Ctl("btnGenerate").Parent.Enabled, " but not its frame", "")
     mHome.UserForm_QueryClose cancelIt, 0
     mSeen = mSeen & IIf(cancelIt <> 0, ", still open", ", closed")
     mHome.btnClose_Click

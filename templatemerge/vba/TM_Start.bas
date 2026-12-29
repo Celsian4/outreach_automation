@@ -26,7 +26,8 @@ Public Sub TemplateMerge_Viewer()
     If Len(folder) > 0 Then ShowViewer folder
 End Sub
 
-Private Sub ShowViewer(ByVal folder As String)
+' The contact book opens it too.
+Public Sub ShowViewer(ByVal folder As String)
     On Error Resume Next
     If Not mViewer Is Nothing Then Unload mViewer
     On Error GoTo Failed

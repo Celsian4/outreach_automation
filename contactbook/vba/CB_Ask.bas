@@ -64,9 +64,9 @@ Public Function PickSave(ByVal xl As Object, ByVal title As String, ByVal filter
     If VarType(picked) <> vbBoolean Then PickSave = CStr(picked)
 End Function
 
-Public Function PickFolder(ByVal xl As Object, ByVal title As String) As String
+Public Function PickFolder(ByVal xl As Object, ByVal title As String, Optional ByVal startFolder As String = "") As String
     If Fake Is Nothing Then
-        PickFolder = TM_Excel.PickFolder(xl, title, "")
+        PickFolder = TM_Excel.PickFolder(xl, title, startFolder)
         xl.Visible = False
     Else
         PickFolder = Fake.NextAnswer(title)

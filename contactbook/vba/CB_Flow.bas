@@ -392,6 +392,17 @@ Failed:
     Fail failure
 End Function
 
+' The case's latest email sheet if its file is still there, else Nothing. The next one is made
+' from it.
+Public Function LastEmailSheet(ByVal store As Object, ByVal caseId As Long) As TMMap
+    Dim last As TMMap
+    Set last = CB_Sheets.Latest(store, caseId, "email")
+    If Not last Is Nothing Then
+        If Not TM_Util.FileExists(last.GetText("FilePath")) Then Set last = Nothing
+    End If
+    Set LastEmailSheet = last
+End Function
+
 ' Writes the case's email sheet: a copy of its last one with what has changed since, saved beside
 ' it, or a new one in folder. fields are the template's (Nothing without one). leaveOut leaves out
 ' everyone who already has a draft. settings and attachments go on the sheet; on a copy, none and
@@ -407,15 +418,13 @@ Public Function WriteEmailSheetFor(ByVal store As Object, ByVal xl As Object, By
     Set g = CB_Generate.EmailGrid(store, entries, caseId, fields)
     If g.RowCount() < 2 Then Fail "Nobody is picked on the list of " & CaseText(store, caseId) & ". Type x beside at least one contact on the List sheet."
     emails = g.RowCount() - 1
-    Set last = CB_Sheets.Latest(store, caseId, "email")
-    If Not last Is Nothing Then
-        If Not TM_Util.FileExists(last.GetText("FilePath")) Then Set last = Nothing
-    End If
+    Set last = LastEmailSheet(store, caseId)
     If last Is Nothing Then
         path = NewPath(store, caseId, folder, "email sheet")
         CB_Excel.WriteEmailSheet xl, path, g, settings, attachments
     Else
         path = NewPath(store, caseId, TM_Util.PathParent(last.GetText("FilePath")), "email sheet")
+        CB_Excel.NeedSaved last.GetText("FilePath")
         Set old = CB_Excel.ReadGrid(xl, last.GetText("FilePath"), "Recipients")
         Set edits = CB_Generate.EmailEdits(old, CB_Sheets.RowsOf(store, last.Item("SheetID")), g)
         CB_Excel.CopyEmailSheet xl, last.GetText("FilePath"), path, edits, settings, attachments

@@ -177,10 +177,22 @@ End Function
 
 ' ---------------------------------------------------------------- small tables as sheets
 
+' A table's columns as its sheet shows them. What the Generate emails window keeps on a case isn't
+' there: saving a sheet made earlier would put the old choice back.
+Private Function SheetColumns(ByVal table As String) As Variant
+    Dim cols As Variant, i As Long, text As String, name As String
+    cols = CB_Schema.Columns(table)
+    For i = 0 To UBound(cols)
+        name = CB_Schema.ColumnName(cols(i))
+        If InStr(" TemplatePath AttachmentPaths SheetFolder ", " " & name & " ") = 0 Then text = text & IIf(Len(text) > 0, " ", "") & cols(i)
+    Next i
+    SheetColumns = Split(text, " ")
+End Function
+
 ' Every row of one of EDIT_TABLES, with a Delete column. Tag IDs in the Category map show as names.
 Public Function TableGrid(ByVal store As Object, ByVal table As String) As CBGrid
     Dim g As CBGrid, cols As Variant, cells() As String, all As Collection, i As Long, c As Long, tags As TMMap, tagRows As Collection
-    cols = CB_Schema.Columns(table)
+    cols = SheetColumns(table)
     Set g = New CBGrid
     g.Init UBound(cols) + 2
     ReDim cells(0 To UBound(cols) + 1)
@@ -225,7 +237,7 @@ End Function
 ' left off the sheet stay in the book. Call inside BeginChange.
 Private Function SaveRows(ByVal store As Object, ByVal table As String, ByVal g As CBGrid) As String
     Dim r As Long, failure As String, added As Long, changed As Long, removed As Long, id As Long, row As TMMap, old As TMMap, changes As TMMap, cols As Variant, c As Long, name As String, filled As Boolean, idText As String
-    cols = CB_Schema.Columns(table)
+    cols = SheetColumns(table)
     For c = 0 To UBound(cols)
         If g.ColumnOf(CB_Schema.ColumnName(cols(c))) = 0 Then Fail "The " & table & " sheet has lost its " & CB_Schema.ColumnName(cols(c)) & " column."
     Next c

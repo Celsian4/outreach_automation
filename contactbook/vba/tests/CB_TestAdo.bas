@@ -92,7 +92,8 @@ Public Sub Run()
     TM_Util.FakeFsOff
 
     CB_T.Start "Scenario"
-    CB_T.Eq CB_SelfTest.DifferentLines(CB_SelfTest.Scenario(New CBFakeStore), CB_SelfTest.Scenario(New CBFakeStore)), ""
-    CB_T.Has CB_SelfTest.Scenario(New CBFakeStore), "Merged 1."
+    CB_T.Eq CB_SelfTest.DifferentLines(CB_SelfTest.Scenario(New CBFakeStore, Nothing, ""), CB_SelfTest.Scenario(New CBFakeStore, Nothing, "")), ""
+    CB_T.Has CB_SelfTest.Scenario(New CBFakeStore, Nothing, ""), "Merged 1."
+    If Len(Environ("CB_TEST_DIR")) > 0 Then CB_T.Has CB_SelfTest.Scenario(New CBFakeStore, Application, Environ("CB_TEST_DIR")), "drafts: 2 built, 1 marked Drafted, 0 unknown "
     CB_T.Eq CB_SelfTest.DifferentLines("a" & vbLf & "b", "a" & vbLf & "c"), "line 2: database <b>, expected <c>" & vbLf
 End Sub

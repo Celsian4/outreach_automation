@@ -4,6 +4,7 @@ Attribute VB_Name = "CB_Excel"
 Option Explicit
 
 Public FakeExcel As Object       ' tests put a stand-in here; otherwise a new Excel is started
+Public FakeUnsaved As String     ' and the path of a file that counts as open with unsaved changes
 
 ' A fresh, hidden Excel with macros off, never the person's own. Quit it with CloseHidden.
 Public Function NewHidden() As Object
@@ -29,6 +30,18 @@ End Function
 Public Function IsBusy(ByVal number As Long) As Boolean
     IsBusy = (number = &H800AC472 Or number = &H80010001 Or number = &H8001010A)
 End Function
+
+' The macro reads the saved file, so what is still only on the screen would be left out.
+Public Sub NeedSaved(ByVal path As String)
+    Dim f As CBSheetsFile, unsaved As Boolean
+    If FakeExcel Is Nothing Then
+        Set f = New CBSheetsFile
+        unsaved = f.HasUnsaved(path)
+    Else
+        unsaved = (Len(path) > 0 And path = FakeUnsaved)
+    End If
+    If unsaved Then Err.Raise CB_Schema.CB_ERROR, "CB_Excel", "Save the email sheet first: " & TM_Util.PathName(path) & " is open in Excel with changes that aren't saved."
+End Sub
 
 ' The names of the workbook's visible sheets.
 Public Function SheetNames(ByVal xl As Object, ByVal path As String) As Collection

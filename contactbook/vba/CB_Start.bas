@@ -4,7 +4,10 @@ Attribute VB_Name = "CB_Start"
 ' vba/lo-stubs/CB_Start.bas instead.
 Option Explicit
 
+Public GenerateOpen As Boolean   ' the Generate emails window is open
+
 Private mHome As CBHome          ' it stays open beside Outlook and Excel
+Private mGenerate As CBGenerate  ' and so does this one
 
 Public Sub ContactBook()
     If CB_Main.IsBusy() Then Exit Sub
@@ -21,6 +24,10 @@ End Sub
 ' The search-and-edit window, on top until it is closed. Returns what went wrong, or "".
 Public Function FindWindow() As String
     Dim f As CBForm
+    If CB_Main.IsBusy() Then
+        FindWindow = "Still working on the last button."
+        Exit Function
+    End If
     On Error GoTo Failed
     CB_Main.Book
     Set f = New CBForm
@@ -29,3 +36,33 @@ Public Function FindWindow() As String
 Failed:
     FindWindow = Err.Description
 End Function
+
+' Opens the Generate emails window beside the others. Returns what went wrong, or "".
+Public Function GenerateWindow() As String
+    CloseGenerate
+    On Error GoTo Failed
+    Set mGenerate = New CBGenerate
+    mGenerate.Show 0             ' vbModeless: the email sheet can be edited meanwhile
+    GenerateOpen = True
+    Exit Function
+Failed:
+    GenerateWindow = "The Generate emails window couldn't open: " & Err.Description
+End Function
+
+Public Sub CloseGenerate()
+    On Error Resume Next
+    If GenerateOpen Then Unload mGenerate
+    GenerateOpen = False
+    Set mGenerate = Nothing
+End Sub
+
+' After a button in the Contact Book window: the case may be another one now.
+Public Sub CaseShown()
+    On Error Resume Next
+    If GenerateOpen Then mGenerate.ShowCase
+End Sub
+
+' TemplateMerge's viewer on a folder of drafts.
+Public Sub ViewEmails(ByVal folder As String)
+    TM_Start.ShowViewer folder
+End Sub

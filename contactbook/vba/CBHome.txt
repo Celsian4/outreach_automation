@@ -20,7 +20,7 @@ Private WithEvents btnRules As MSForms.CommandButton
 Private WithEvents btnList As MSForms.CommandButton
 Private WithEvents btnShowList As MSForms.CommandButton
 Private WithEvents btnSaveList As MSForms.CommandButton
-Private WithEvents btnExport As MSForms.CommandButton
+Private WithEvents btnGenerate As MSForms.CommandButton
 Private WithEvents btnMarkSent As MSForms.CommandButton
 Private WithEvents btnAttorney As MSForms.CommandButton
 Private WithEvents btnBringBack As MSForms.CommandButton
@@ -88,7 +88,7 @@ Private Sub UserForm_Initialize()
     Set btnList = InBlock("btnList", "Build list", 5, 2, "main")
     Set btnShowList = InBlock("btnShowList", "Show list", 5, 3)
     Set btnSaveList = InBlock("btnSaveList", "Save list", 6, 1)
-    Set btnExport = InBlock("btnExport", "Export", 6, 2)
+    Set btnGenerate = InBlock("btnGenerate", "Generate emails", 6, 2)
     Set btnMarkSent = InBlock("btnMarkSent", "Mark as sent", 6, 3)
     Set btnAttorney = InBlock("btnAttorney", "Attorney sheet", 7, 1)
     Set btnBringBack = InBlock("btnBringBack", "Bring back a sheet", 7, 2)
@@ -158,7 +158,7 @@ Private Sub SetRunning(ByVal running As Boolean)
     TM_Look.SetEnabled btnList, ready
     TM_Look.SetEnabled btnShowList, ready
     TM_Look.SetEnabled btnSaveList, ready
-    TM_Look.SetEnabled btnExport, ready
+    TM_Look.SetEnabled btnGenerate, ready
     TM_Look.SetEnabled btnMarkSent, ready
     TM_Look.SetEnabled btnAttorney, ready
     TM_Look.SetEnabled btnBringBack, ready
@@ -180,6 +180,7 @@ Private Sub Finish(ByVal button As String, ByVal answer As String, ByVal problem
     txtResult.Text = Replace(answer, vbLf, vbCrLf)
     ShowWhatIsOpen
     SetRunning False
+    CB_Start.CaseShown
 End Sub
 
 Private Sub RunButton(ByVal button As String)
@@ -258,8 +259,17 @@ Private Sub btnSaveList_Click()
     RunButton btnSaveList.Caption
 End Sub
 
-Private Sub btnExport_Click()
-    RunButton btnExport.Caption
+Private Sub btnGenerate_Click()
+    Dim answer As String, failure As String
+    If mRunning Then Exit Sub
+    Begin btnGenerate.Caption
+    answer = CB_Main.Press(btnGenerate.Caption)
+    If CB_Main.Problem Then
+        Finish btnGenerate.Caption, answer, True
+        Exit Sub
+    End If
+    If Left$(answer, 10) <> "Cancelled." And Not CB_Main.IsBusy() Then failure = CB_Start.GenerateWindow()
+    Finish btnGenerate.Caption, IIf(Len(failure) > 0, failure, answer), Len(failure) > 0
 End Sub
 
 Private Sub btnMarkSent_Click()
@@ -283,7 +293,7 @@ Private Sub btnSaveTables_Click()
 End Sub
 
 Private Sub btnSelfTest_Click()
-    If mRunning Then Exit Sub
+    If mRunning Or CB_Main.IsBusy() Then Exit Sub
     Begin "Self-test (a few minutes)"
     On Error GoTo Failed
     Finish "Self-test", CB_SelfTest.SelfTest(), False
@@ -295,13 +305,15 @@ End Sub
 ' ---------------------------------------------------------------- closing
 
 Private Sub btnClose_Click()
-    If Not mRunning Then Unload Me
+    If Not mRunning And Not CB_Main.IsBusy() Then Unload Me
 End Sub
 
 Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
-    If mRunning Then
+    ' The Generate emails window may be saving drafts.
+    If mRunning Or CB_Main.IsBusy() Then
         Cancel = True
     Else
+        CB_Start.CloseGenerate
         CB_Main.Leave
     End If
 End Sub

@@ -1,0 +1,256 @@
+' CBGenerate: the Generate emails window. Paste all of this into the code of a UserForm named
+' CBGenerate (see docs/install.md). Every control is made here, so the form needs no designer file.
+' It stays open while the email sheet is edited in Excel. Each button runs CB_Main.Press and shows
+' what that says; while drafts are being saved, the build calls Update and Cancelled here.
+Option Explicit
+
+Private WithEvents btnBrowse As MSForms.CommandButton
+Private WithEvents btnAdd As MSForms.CommandButton
+Private WithEvents btnRemove As MSForms.CommandButton
+Private WithEvents btnNew As MSForms.CommandButton
+Private WithEvents btnChoose As MSForms.CommandButton
+Private WithEvents btnShow As MSForms.CommandButton
+Private WithEvents btnCheck As MSForms.CommandButton
+Private WithEvents btnGenerate As MSForms.CommandButton
+Private WithEvents btnStop As MSForms.CommandButton
+Private WithEvents btnMarkSent As MSForms.CommandButton
+Private WithEvents btnFolder As MSForms.CommandButton
+Private WithEvents btnView As MSForms.CommandButton
+Private WithEvents btnClose As MSForms.CommandButton
+Private lblCase As MSForms.Label
+Private lblStatus As MSForms.Label
+Private txtTemplate As MSForms.TextBox
+Private txtSheet As MSForms.TextBox
+Private txtReport As MSForms.TextBox
+Private lstFiles As MSForms.ListBox
+
+Private mRunning As Boolean
+Private mCancel As Boolean
+
+' ---------------------------------------------------------------- layout
+
+Private Function AddButton(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
+    Set AddButton = TM_Look.AddButton(Me.Controls, controlName, text, x, y, w, 24, kind)
+End Function
+
+Private Function AddLabel(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.Label
+    Dim l As MSForms.Label
+    Set l = Me.Controls.Add("Forms.Label.1", controlName, True)
+    l.Caption = text
+    l.Left = x
+    l.Top = y
+    l.Width = w
+    l.Height = 14
+    Set AddLabel = l
+End Function
+
+' A box that shows text, to read and copy only.
+Private Function AddBox(ByVal controlName As String, ByVal x As Single, ByVal y As Single, ByVal w As Single, ByVal h As Single) As MSForms.TextBox
+    Dim t As MSForms.TextBox
+    Set t = Me.Controls.Add("Forms.TextBox.1", controlName, True)
+    t.Left = x
+    t.Top = y
+    t.Width = w
+    t.Height = h
+    t.Locked = True
+    Set AddBox = t
+End Function
+
+Private Sub UserForm_Initialize()
+    Me.Caption = "Generate emails"
+    Me.Width = 544
+    Me.Height = 536
+
+    AddLabel "lblCaseName", "Case", 12, 10, 80
+    Set lblCase = AddLabel("lblCase", "", 96, 10, 424)
+
+    AddLabel "lblTemplate", "Template", 12, 44, 80
+    Set txtTemplate = AddBox("txtTemplate", 96, 40, 336, 22)
+    Set btnBrowse = AddButton("btnBrowse", "Browse...", 440, 39, 80)
+
+    AddLabel "lblFiles", "Attachments", 12, 72, 80
+    Set lstFiles = Me.Controls.Add("Forms.ListBox.1", "lstFiles", True)
+    lstFiles.Left = 96
+    lstFiles.Top = 70
+    lstFiles.Width = 336
+    lstFiles.Height = 52
+    Set btnAdd = AddButton("btnAdd", "Add...", 440, 70, 80)
+    Set btnRemove = AddButton("btnRemove", "Remove", 440, 98, 80)
+
+    AddLabel "lblSheet", "Email sheet", 12, 134, 80
+    Set txtSheet = AddBox("txtSheet", 96, 130, 424, 22)
+    Set btnNew = AddButton("btnNew", "New", 96, 160, 80)
+    Set btnChoose = AddButton("btnChoose", "Choose...", 182, 160, 80)
+    Set btnShow = AddButton("btnShow", "Show", 268, 160, 80)
+
+    Set btnCheck = AddButton("btnCheck", "Check", 12, 198, 64)
+    Set btnGenerate = AddButton("btnGenerate", "Generate", 82, 198, 78, "main")
+    Set btnStop = AddButton("btnStop", "Stop", 166, 198, 64)
+    Set btnView = AddButton("btnView", "View emails", 236, 198, 88)
+    Set btnFolder = AddButton("btnFolder", "Open folder", 330, 198, 88)
+    Set btnMarkSent = AddButton("btnMarkSent", "Mark as sent", 424, 198, 96)
+
+    Set lblStatus = AddLabel("lblStatus", "Drafts are saved in a folder. Nothing is sent.", 12, 232, 508)
+    Set txtReport = AddBox("txtReport", 12, 250, 508, 214)
+    txtReport.MultiLine = True
+    txtReport.WordWrap = True
+    txtReport.ScrollBars = 2              ' fmScrollBarsVertical
+
+    Set btnClose = AddButton("btnClose", "Close", 440, 474, 80)
+    Me.BackColor = TM_Look.White()
+    TM_Look.Dress Me.Controls, Me.InsideWidth, 32
+    TM_Look.Strong lblCase
+    TM_Look.Heading lblStatus
+    SetRunning False
+    ShowCase
+End Sub
+
+' What is chosen for the case. The Contact Book window calls this too, since the case is chosen there.
+Public Sub ShowCase()
+    Dim d As TMMap, files As Collection, i As Long
+    If mRunning Then Exit Sub
+    Set d = CB_Main.Drafts()
+    lblCase.Caption = OrNone(d.GetText("Case"), "none: press Choose case in the Contact Book window")
+    txtTemplate.Text = OrNone(d.GetText("Template"), "none chosen yet")
+    txtSheet.Text = OrNone(d.GetText("Sheet"), "none yet: press New")
+    Set files = d.Item("Files")
+    lstFiles.Clear
+    For i = 1 To files.Count
+        lstFiles.AddItem files.Item(i)
+    Next i
+End Sub
+
+Private Function OrNone(ByVal text As String, ByVal none As String) As String
+    OrNone = IIf(Len(text) > 0, text, none)
+End Function
+
+' ---------------------------------------------------------------- running a button
+
+' Every button but Stop is off while one runs, and the window can't be closed.
+Private Sub SetRunning(ByVal running As Boolean)
+    Dim ready As Boolean
+    ready = Not running
+    mRunning = running
+    If running Then mCancel = False
+    TM_Look.SetEnabled btnBrowse, ready
+    TM_Look.SetEnabled btnAdd, ready
+    TM_Look.SetEnabled btnRemove, ready
+    TM_Look.SetEnabled btnNew, ready
+    TM_Look.SetEnabled btnChoose, ready
+    TM_Look.SetEnabled btnShow, ready
+    TM_Look.SetEnabled btnCheck, ready
+    TM_Look.SetEnabled btnGenerate, ready
+    TM_Look.SetEnabled btnView, ready
+    TM_Look.SetEnabled btnFolder, ready
+    TM_Look.SetEnabled btnMarkSent, ready
+    TM_Look.SetEnabled btnClose, ready
+    TM_Look.SetEnabled btnStop, False     ' on only while drafts are being saved
+    DoEvents
+End Sub
+
+Private Sub RunButton(ByVal button As String)
+    Dim answer As String
+    If mRunning Then Exit Sub
+    lblStatus.Caption = button & ": working..."
+    txtReport.Text = ""
+    SetRunning True
+    Set CB_Main.Progress = Me
+    answer = CB_Main.Press(button)
+    Set CB_Main.Progress = Nothing
+    lblStatus.Caption = button & IIf(CB_Main.Problem, " couldn't be done:", ":")
+    txtReport.Text = Replace(answer, vbLf, vbCrLf)
+    SetRunning False
+    ShowCase
+End Sub
+
+' The build calls these two: how far it is, and whether Stop was pressed.
+Public Sub Update(ByVal done As Long, ByVal total As Long)
+    If Not mCancel Then
+        lblStatus.Caption = "Saving draft " & done & " of " & total & "..."
+        TM_Look.SetEnabled btnStop, True
+    End If
+    DoEvents
+End Sub
+
+Public Function Cancelled() As Boolean
+    DoEvents
+    Cancelled = mCancel
+End Function
+
+Private Sub btnBrowse_Click()
+    RunButton "Choose template"
+End Sub
+
+Private Sub btnAdd_Click()
+    RunButton "Add attachment"
+End Sub
+
+Private Sub btnRemove_Click()
+    Dim files As Collection
+    If mRunning Then Exit Sub
+    CB_Main.Choice = ""
+    Set files = CB_Main.Drafts().Item("Files")
+    If lstFiles.ListIndex >= 0 And lstFiles.ListIndex < files.Count Then CB_Main.Choice = files.Item(lstFiles.ListIndex + 1)
+    RunButton "Remove attachment"
+End Sub
+
+Private Sub btnNew_Click()
+    RunButton "New email sheet"
+End Sub
+
+Private Sub btnChoose_Click()
+    RunButton "Choose email sheet"
+End Sub
+
+Private Sub btnShow_Click()
+    RunButton "Show email sheet"
+End Sub
+
+Private Sub btnCheck_Click()
+    RunButton "Check emails"
+End Sub
+
+Private Sub btnGenerate_Click()
+    RunButton "Generate drafts"
+End Sub
+
+Private Sub btnStop_Click()
+    If Not mRunning Then Exit Sub
+    mCancel = True
+    lblStatus.Caption = "Stopping after this draft..."
+    TM_Look.SetEnabled btnStop, False
+End Sub
+
+Private Sub btnMarkSent_Click()
+    RunButton "Mark as sent"
+End Sub
+
+Private Sub btnFolder_Click()
+    RunButton "Open drafts folder"
+End Sub
+
+Private Sub btnView_Click()
+    Dim folder As String
+    If mRunning Then Exit Sub
+    folder = CB_Main.DraftsFolder()
+    lblStatus.Caption = "View emails:"
+    If Len(folder) = 0 Then
+        txtReport.Text = "No drafts have been generated for this case yet, or their folder was moved."
+    Else
+        CB_Start.ViewEmails folder
+    End If
+End Sub
+
+' ---------------------------------------------------------------- closing
+
+Private Sub btnClose_Click()
+    If Not mRunning Then Unload Me
+End Sub
+
+Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
+    If mRunning Then
+        Cancel = True
+    Else
+        CB_Start.GenerateOpen = False
+    End If
+End Sub

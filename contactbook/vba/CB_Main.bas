@@ -13,6 +13,10 @@ Private Const EDITED As String = "Edit the sheets in Excel, then press Save thos
 Public Problem As Boolean        ' the last answer from Press was an error
 Public FakeState As TMMap        ' tests keep the settings here instead of in Windows
 Public FakeStore As Object       ' and the book here, a CBFakeStore
+Public FakeOutlook As Object     ' and Outlook here, a TMFakeOutlook
+Public Opened As String          ' with FakeState: the file or folder that would have been opened
+Public Progress As Object        ' the Generate emails window, told how far a build is
+Public Choice As String          ' the attachment picked in that window
 
 Private mStore As Object         ' the open book, a CBAdoStore
 Private mExcel As Object         ' the hidden Excel of the button being run
@@ -92,8 +96,26 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = ShowList()
     Case "Save list"
         RunButton = SaveList()
-    Case "Export"
-        RunButton = ExportList()
+    Case "Generate emails"
+        RunButton = StartDrafts()
+    Case "Choose template"
+        RunButton = ChooseTemplate()
+    Case "Add attachment"
+        RunButton = AddAttachment()
+    Case "Remove attachment"
+        RunButton = RemoveAttachment()
+    Case "New email sheet"
+        RunButton = NewEmailSheet()
+    Case "Choose email sheet"
+        RunButton = ChooseEmailSheet()
+    Case "Show email sheet"
+        RunButton = ShowEmailSheet()
+    Case "Check emails"
+        RunButton = CheckEmails()
+    Case "Generate drafts"
+        RunButton = GenerateDrafts()
+    Case "Open drafts folder"
+        RunButton = OpenDrafts()
     Case "Attorney sheet"
         RunButton = AttorneySheet()
     Case "Bring back a sheet"
@@ -436,7 +458,7 @@ Private Function AttorneySheet() As String
     caseId = CurrentCase()
     If caseId = 0 Then Exit Function
     If UnsavedList(caseId) Is Nothing Then CB_Flow.NeedList Book(), caseId
-    folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
+    folder = FolderFor(caseId, "attorney")
     If Len(folder) = 0 Then Exit Function
     saved = SaveShownList(caseId)
     AttorneySheet = saved & WrittenAttorney(caseId, folder)
@@ -491,18 +513,19 @@ End Function
 ' After an attorney sheet the email sheet comes next, and the other way round. What was applied
 ' is saved, so a problem here only gets a note.
 Private Function OfferOther(ByVal caseId As Long, ByVal kind As String) As String
-    Dim folder As String, other As String
+    Dim folder As String, other As String, written As String
     On Error GoTo Failed
     If CB_Lists.SavedList(Book(), caseId).Count = 0 Then Exit Function
     other = IIf(kind = "email", "attorney", "email")
     If Not CB_Ask.Confirm("Write the " & other & " sheet now?") Then Exit Function
-    folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
+    folder = FolderFor(caseId, other)
     If Len(folder) = 0 Then Exit Function
     If other = "email" Then
-        OfferOther = vbLf & vbLf & EmailSheet(caseId, folder)
+        written = MakeEmailSheet(caseId, folder)
     Else
-        OfferOther = vbLf & vbLf & WrittenAttorney(caseId, folder)
+        written = WrittenAttorney(caseId, folder)
     End If
+    If Len(written) > 0 Then OfferOther = vbLf & vbLf & written
     Exit Function
 Failed:
     OfferOther = vbLf & vbLf & "The " & other & " sheet wasn't written: " & CB_Excel.Explain(Err.Number, Err.Description)
@@ -661,23 +684,6 @@ Failed:
     Refreshed = vbLf & "This is saved, but Excel couldn't refresh the List sheet. Press Show list before you change it again."
 End Function
 
-Private Function EmailSheet(ByVal caseId As Long, ByVal folder As String) As String
-    EmailSheet = CB_Flow.WriteEmailSheetFor(Book(), Hidden(), caseId, Nothing, folder, False, New TMMap, Nothing).GetText("Text")
-End Function
-
-Private Function ExportList() As String
-    Dim folder As String, caseId As Long, saved As String
-    ExportList = CANCELLED
-    CB_Main.Book
-    caseId = CurrentCase()
-    If caseId = 0 Then Exit Function
-    If UnsavedList(caseId) Is Nothing Then CB_Flow.NeedList Book(), caseId
-    folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
-    If Len(folder) = 0 Then Exit Function
-    saved = SaveShownList(caseId)
-    ExportList = saved & EmailSheet(caseId, folder)
-End Function
-
 Private Function MarkAsSent() As String
     Dim caseId As Long, who As TMMap, saved As String, n As Long
     MarkAsSent = CANCELLED
@@ -701,6 +707,318 @@ Public Function AddToCase(ByVal amicusId As Long) As String
     If caseId = 0 Then Fail "Choose the case first: close this window and press Choose case."
     saved = SaveShownList(caseId)
     AddToCase = CB_Flow.AddToCase(Book(), amicusId, caseId) & Refreshed(caseId)
+End Function
+
+' ---------------------------------------------------------------- generating emails
+
+' A note about a case that isn't in the book: Sheet (an email sheet the person chose instead of the
+' latest), Changed (template, files: chosen in the window since the latest sheet was made) and Folder
+' (the last build). Kept with the book's path, since another book has other cases with these IDs.
+Private Function CaseNote(ByVal caseId As Long, ByVal name As String) As String
+    Dim text As String, book0 As String
+    text = State(name & " " & CB_Schema.ShowId("Cases", caseId))
+    book0 = Book().Path() & "|"
+    If Left$(text, Len(book0)) = book0 Then CaseNote = Mid$(text, Len(book0) + 1)
+End Function
+
+Private Sub KeepNote(ByVal caseId As Long, ByVal name As String, ByVal text As String)
+    Remember name & " " & CB_Schema.ShowId("Cases", caseId), Book().Path() & "|" & text
+End Sub
+
+Private Function Outlook0() As Object
+    If FakeOutlook Is Nothing Then
+        Set Outlook0 = TM_Main.OutlookAdapter()
+    Else
+        Set Outlook0 = FakeOutlook
+    End If
+End Function
+
+Private Sub OpenOnScreen(ByVal path As String)
+    If FakeState Is Nothing Then
+        TM_Main.OpenFolder path          ' File Explorer opens files too, each with its own program
+    Else
+        Opened = path
+    End If
+End Sub
+
+' What the Generate emails window shows: Case, Template, Files (a Collection), Sheet and Folder.
+Public Function Drafts() As TMMap
+    Dim out As TMMap, caseId As Long, c As TMMap
+    Set out = CB_Schema.RowOf("Case", "", "Template", "", "Sheet", "", "Folder", "")
+    out.Add "Files", New Collection
+    Set Drafts = out
+    On Error GoTo NoBook                 ' the buttons say what is wrong
+    caseId = CaseIn(State("Case"))
+    If caseId = 0 Then Exit Function
+    Set c = Book().Find("Cases", caseId)
+    out.Add "Case", CB_Flow.CaseText(Book(), caseId)
+    out.Add "Template", c.GetText("TemplatePath")
+    out.Add "Files", FilesOf(c)
+    out.Add "Sheet", SheetInUse(caseId)
+    out.Add "Folder", CaseNote(caseId, "Folder")
+NoBook:
+End Function
+
+Private Function FilesOf(ByVal c As TMMap) As Collection
+    Dim out As Collection, parts As Variant, i As Long
+    Set out = New Collection
+    parts = Split(c.GetText("AttachmentPaths"), vbLf)
+    For i = 0 To UBound(parts)
+        If Len(parts(i)) > 0 Then out.Add CStr(parts(i))
+    Next i
+    Set FilesOf = out
+End Function
+
+' The email sheet the person chose, else the case's latest; "" when there is none.
+Private Function SheetInUse(ByVal caseId As Long) As String
+    Dim last As TMMap
+    SheetInUse = CaseNote(caseId, "Sheet")
+    If Len(SheetInUse) > 0 Then Exit Function
+    Set last = CB_Sheets.Latest(Book(), caseId, "email")
+    If Not last Is Nothing Then SheetInUse = last.GetText("FilePath")
+End Function
+
+Private Function ThisCase() As Long
+    CB_Main.Book
+    ThisCase = CaseIn(State("Case"))
+    If ThisCase = 0 Then Fail "Choose the case first: press Choose case in the Contact Book window."
+End Function
+
+Private Function StartDrafts() As String
+    Dim caseId As Long
+    CB_Main.Book
+    caseId = CurrentCase()
+    If caseId = 0 Then
+        StartDrafts = CANCELLED
+    Else
+        StartDrafts = "The Generate emails window is for " & CB_Flow.CaseText(Book(), caseId) & "."
+    End If
+End Function
+
+Private Sub KeepChoice(ByVal caseId As Long, ByVal column As String, ByVal text As String, ByVal what As String)
+    Dim changed As String
+    Book().Update "Cases", caseId, CB_Schema.RowOf(column, text)
+    changed = CaseNote(caseId, "Changed")
+    If InStr(changed, what) = 0 Then KeepNote caseId, "Changed", Trim$(changed & " " & what)
+End Sub
+
+Private Function ReadTemplate(ByVal path As String) As TMTemplateInfo
+    If Not TM_Util.FileExists(path) Then Fail "The template isn't there any more: " & path & ". Press Browse and choose it again."
+    On Error GoTo Failed
+    Set ReadTemplate = Outlook0().ReadTemplate(path)
+    Exit Function
+Failed:
+    Fail "Couldn't open " & TM_Util.PathName(path) & " in Outlook: " & Err.Description
+End Function
+
+Private Function ChooseTemplate() As String
+    Dim caseId As Long, path As String, fields As Collection
+    ChooseTemplate = CANCELLED
+    caseId = ThisCase()
+    path = CB_Ask.PickOpen(Hidden(), "Choose the email template", "Outlook templates (*.oft;*.msg),*.oft;*.msg")
+    If Len(path) = 0 Then Exit Function
+    Set fields = CB_Generate.FieldsOf(ReadTemplate(path))
+    KeepChoice caseId, "TemplatePath", path, "template"
+    ChooseTemplate = "The template for " & CB_Flow.CaseText(Book(), caseId) & " is " & TM_Util.PathName(path) & "." & vbLf & _
+                     IIf(fields.Count = 0, "It has no fields to fill in.", "Its fields: " & TM_Util.JoinList(fields, ", ") & ".") & NewNext()
+End Function
+
+Private Function NewNext() As String
+    NewNext = vbLf & vbLf & "Press New to make an email sheet with this."
+End Function
+
+Private Function AddAttachment() As String
+    Dim caseId As Long, path As String, files As Collection, i As Long
+    AddAttachment = CANCELLED
+    caseId = ThisCase()
+    path = CB_Ask.PickOpen(Hidden(), "Choose a file to attach to every email", "All files (*.*),*.*")
+    If Len(path) = 0 Then Exit Function
+    Set files = FilesOf(Book().Find("Cases", caseId))
+    For i = 1 To files.Count
+        If LCase$(files.Item(i)) = LCase$(path) Then Fail TM_Util.PathName(path) & " is attached already."
+    Next i
+    files.Add path
+    KeepChoice caseId, "AttachmentPaths", TM_Util.JoinList(files, vbLf), "files"
+    AddAttachment = TM_Util.PathName(path) & " goes with every email." & NewNext()
+End Function
+
+Private Function RemoveAttachment() As String
+    Dim caseId As Long, files As Collection, kept As Collection, i As Long
+    caseId = ThisCase()
+    Set files = FilesOf(Book().Find("Cases", caseId))
+    Set kept = New Collection
+    For i = 1 To files.Count
+        If files.Item(i) <> Choice Then kept.Add files.Item(i)
+    Next i
+    If kept.Count = files.Count Then Fail "Click the attachment to remove first."
+    KeepChoice caseId, "AttachmentPaths", TM_Util.JoinList(kept, vbLf), "files"
+    RemoveAttachment = TM_Util.PathName(Choice) & " isn't attached any more." & NewNext()
+End Function
+
+' Where a new sheet of the case goes. A new email sheet goes beside the last one, so that is only
+' asked the first time.
+Private Function FolderFor(ByVal caseId As Long, ByVal kind As String) As String
+    Dim last As TMMap, before As String
+    If kind = "email" Then
+        Set last = CB_Flow.LastEmailSheet(Book(), caseId)
+        If Not last Is Nothing Then FolderFor = TM_Util.PathParent(last.GetText("FilePath"))
+        If Len(FolderFor) > 0 Then Exit Function
+    End If
+    before = Book().Find("Cases", caseId).GetText("SheetFolder")
+    If Not TM_Util.FolderExists(before) Then before = ""
+    FolderFor = CB_Ask.PickFolder(Hidden(), "Where to save the new file", before)
+    If Len(FolderFor) > 0 And FolderFor <> before Then Book().Update "Cases", caseId, CB_Schema.RowOf("SheetFolder", FolderFor)
+End Function
+
+Private Function NewEmailSheet() As String
+    Dim folder As String, caseId As Long, saved As String, chosen As String, last As TMMap
+    NewEmailSheet = CANCELLED
+    caseId = ThisCase()
+    If UnsavedList(caseId) Is Nothing Then CB_Flow.NeedList Book(), caseId
+    chosen = CaseNote(caseId, "Sheet")
+    Set last = CB_Flow.LastEmailSheet(Book(), caseId)
+    If Len(chosen) > 0 And Not last Is Nothing Then
+        If Not CB_Ask.Confirm("New makes a copy of the last sheet the book wrote, " & TM_Util.PathName(last.GetText("FilePath")) & ", not of " & TM_Util.PathName(chosen) & ", which you chose. Go on?") Then Exit Function
+    End If
+    folder = FolderFor(caseId, "email")
+    If Len(folder) = 0 Then Exit Function
+    saved = SaveShownList(caseId)
+    NewEmailSheet = MakeEmailSheet(caseId, folder)
+    If Len(NewEmailSheet) = 0 Then NewEmailSheet = CANCELLED
+    NewEmailSheet = saved & NewEmailSheet
+End Function
+
+' Writes the case's next email sheet with the template and attachments chosen for the case.
+' "" when the person cancels.
+Private Function MakeEmailSheet(ByVal caseId As Long, ByVal folder As String) As String
+    Dim c As TMMap, template As String, settings As TMMap, files As Collection, fields As Collection, changed As String, isFirst As Boolean, done As Long, answer As String, last As TMMap, all As Collection, text As String
+    Set c = Book().Find("Cases", caseId)
+    template = c.GetText("TemplatePath")
+    Set fields = Nothing
+    If Len(template) > 0 Then Set fields = CB_Generate.FieldsOf(ReadTemplate(template))
+    Set all = CB_Lists.SavedList(Book(), caseId)
+    done = CB_Generate.AlreadyDone(all).Count
+    If done > 0 And done < all.Count Then
+        answer = CB_Ask.YesNoCancel(done & IIf(done = 1, " organization already has a draft or was contacted. Leave it out?", " organizations already have drafts or were contacted. Leave them out?"))
+        If Len(answer) = 0 Then Exit Function
+    End If
+    ' The last sheet's own template and attachments carry over, unless new ones were chosen since.
+    Set last = CB_Flow.LastEmailSheet(Book(), caseId)
+    isFirst = (last Is Nothing)
+    changed = CaseNote(caseId, "Changed")
+    Set settings = New TMMap
+    Set files = Nothing
+    If Len(template) > 0 And (isFirst Or InStr(changed, "template") > 0) Then settings.Add "Template", template
+    If isFirst Or InStr(changed, "files") > 0 Then Set files = FilesOf(c)
+    text = CB_Flow.WriteEmailSheetFor(Book(), Hidden(), caseId, fields, folder, answer = "yes", settings, files).GetText("Text")
+    KeepNote caseId, "Changed", ""
+    KeepNote caseId, "Sheet", ""
+    If Len(template) = 0 Then
+        text = text & vbLf & vbLf & "No template is chosen for this case yet. Choose one in the Generate emails window, then press New there, so the sheet gets a column for each of its fields."
+    Else
+        text = text & vbLf & vbLf & "Press Show to look it over in Excel, save it there if you change it, then press Check."
+    End If
+    MakeEmailSheet = text
+End Function
+
+Private Function ChooseEmailSheet() As String
+    Dim caseId As Long, path As String, names As Collection, i As Long, found As Boolean
+    ChooseEmailSheet = CANCELLED
+    caseId = ThisCase()
+    path = CB_Ask.PickOpen(Hidden(), "Choose the email sheet", "Excel workbooks (*.xlsx;*.xlsm;*.xls),*.xlsx;*.xlsm;*.xls")
+    If Len(path) = 0 Then Exit Function
+    Set names = CB_Excel.SheetNames(Hidden(), path)
+    For i = 1 To names.Count
+        If LCase$(names.Item(i)) = "recipients" Then found = True
+    Next i
+    If Not found Then Fail TM_Util.PathName(path) & " has no Recipients sheet, so it isn't an email sheet."
+    KeepNote caseId, "Sheet", path
+    ChooseEmailSheet = "Check and Generate now use " & TM_Util.PathName(path) & ", with the template and attachments named in it."
+End Function
+
+' The email sheet in use, which must be there.
+Private Function NeedSheet(ByVal caseId As Long) As String
+    NeedSheet = SheetInUse(caseId)
+    If Len(NeedSheet) = 0 Then Fail "There is no email sheet yet. Press New to make one from the case's list."
+    If Not TM_Util.FileExists(NeedSheet) Then Fail "The email sheet isn't there any more: " & NeedSheet & ". Press Choose to find it, or New to make another."
+End Function
+
+Private Function ShowEmailSheet() As String
+    Dim path As String
+    path = NeedSheet(ThisCase())
+    OpenOnScreen path
+    ShowEmailSheet = TM_Util.PathName(path) & " is opening in Excel. If you change it, save it there before you press Check or Generate."
+End Function
+
+Private Function DoubtsAbout(ByVal caseId As Long, ByVal batch As TMBatch) As String
+    Dim changed As String, template As String, files As Collection, c As TMMap
+    Set files = Nothing
+    changed = CaseNote(caseId, "Changed")
+    Set c = Book().Find("Cases", caseId)
+    If InStr(changed, "template") > 0 Then template = c.GetText("TemplatePath")
+    If InStr(changed, "files") > 0 Then Set files = FilesOf(c)
+    DoubtsAbout = CB_Generate.Doubts(Book(), caseId, batch, template, files)
+End Function
+
+Private Function CheckEmails() As String
+    Dim caseId As Long, path As String, report As TMReport, notes As String
+    caseId = ThisCase()
+    path = NeedSheet(caseId)
+    CB_Excel.NeedSaved path
+    Set report = CB_Generate.CheckSheet(path, Outlook0(), Hidden())
+    If Not report.Batch Is Nothing Then notes = DoubtsAbout(caseId, report.Batch)
+    If Len(notes) > 0 Then notes = notes & vbLf
+    CheckEmails = notes & report.ToText()
+End Function
+
+Private Function GenerateDrafts() As String
+    Dim caseId As Long, path As String, saved As String, batch As TMBatch, notes As String, failure As String, out As TMMap, report As TMReport, text As String
+    caseId = ThisCase()
+    path = NeedSheet(caseId)
+    CB_Excel.NeedSaved path
+    saved = SaveShownList(caseId)
+    Set batch = TM_Excel.ReadWorkbook(Hidden(), path, failure)
+    If Not batch Is Nothing Then notes = DoubtsAbout(caseId, batch)      ' the build itself reports a bad sheet
+    If Len(notes) > 0 Then
+        If Not CB_Ask.Confirm(notes & vbLf & "Generate the drafts from this sheet as it is?") Then
+            GenerateDrafts = saved & CANCELLED
+            Exit Function
+        End If
+    End If
+    Set out = CB_Generate.Build(Book(), caseId, path, Outlook0(), Hidden(), Now, Progress)
+    Set report = out.Item("Report")
+    If Len(report.Folder) > 0 Then
+        KeepNote caseId, "Folder", report.Folder
+        If FakeState Is Nothing Then TM_Main.Remember "LastFolder", report.Folder
+    End If
+    If report.Built.Count = 0 Then
+        text = "No drafts were made."
+    Else
+        text = report.Built.Count & IIf(report.Built.Count = 1, " draft", " drafts") & " saved in " & report.Folder & ". Nothing was sent."
+        If Len(out.GetText("Failure")) > 0 Then
+            text = text & vbLf & "The book couldn't be updated, so nobody was marked: " & out.GetText("Failure")
+        Else
+            text = text & vbLf & out.Item("Marked") & " marked " & out.GetText("Outcome") & " on the list." & Refreshed(caseId)
+            If out.Item("Unknown") > 0 Then text = text & vbLf & out.Item("Unknown") & IIf(out.Item("Unknown") = 1, " draft is", " drafts are") & " for somebody who isn't on the list, so nothing was marked for them."
+        End If
+        text = text & vbLf & "Once you have sent them, press Mark as sent."
+    End If
+    GenerateDrafts = saved & text & vbLf & vbLf & report.ToText()
+End Function
+
+' The folder of the case's last drafts; "" when there is none.
+Public Function DraftsFolder() As String
+    DraftsFolder = Drafts().GetText("Folder")
+    If Not TM_Util.FolderExists(DraftsFolder) Then DraftsFolder = ""
+End Function
+
+Private Function OpenDrafts() As String
+    Dim folder As String, caseId As Long
+    caseId = ThisCase()
+    folder = DraftsFolder()
+    If Len(folder) = 0 Then Fail "No drafts have been generated for " & CB_Flow.CaseText(Book(), caseId) & " yet, or their folder was moved."
+    OpenOnScreen folder
+    OpenDrafts = "Opening " & folder & "."
 End Function
 
 ' ---------------------------------------------------------------- small tables and check

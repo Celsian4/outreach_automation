@@ -30,14 +30,16 @@ Public Function SelfTest() As String
 End Function
 
 Private Function DatabaseReport(ByVal path As String) As String
-    Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double, dateBefore As String
+    Dim s As CBAdoStore, got As String, wanted As String, different As String, started As Double, dateBefore As String, xl As Object
     dateBefore = CB_Schema.FixedToday
-    wanted = Scenario(New CBFakeStore)
     On Error GoTo Failed
+    Set xl = CB_Excel.NewHidden()
+    wanted = Scenario(New CBFakeStore, xl, TM_Util.PathParent(path))
     started = Timer
     Set s = New CBAdoStore
     s.CreateNew path
-    got = Scenario(s)
+    got = Scenario(s, xl, TM_Util.PathParent(path))
+    CB_Excel.CloseHidden xl
     s.Disconnect
     s.Connect path                                ' still there after closing and opening again
     different = DifferentLines(got, wanted)
@@ -52,6 +54,7 @@ Private Function DatabaseReport(ByVal path As String) As String
 Failed:
     DatabaseReport = "STOPPED: " & Err.Description
     CB_Schema.FixedToday = dateBefore
+    CB_Excel.CloseHidden xl
 End Function
 
 ' Makes a book as version 1 made them, and opens it: nothing in it may change.
@@ -87,8 +90,9 @@ Failed:
 End Function
 
 ' The same work on any store: the odd values, a refused row, an undo, an import, a failed
-' import, a merge and a list. Returns what each step said and everything in the book after it.
-Public Function Scenario(ByVal store As Object) As String
+' import, a merge and a list; with xl and a folder also drafts from an email sheet. Returns what
+' each step said and everything in the book after it.
+Public Function Scenario(ByVal store As Object, ByVal xl As Object, ByVal folder As String) As String
     Dim out As TMSb, reviewed As TMMap, p As TMMap, merges As Collection, rules As Collection, list As TMMap, ids As Collection, dateBefore As String
     dateBefore = CB_Schema.FixedToday
     CB_Schema.FixedToday = "2026-12-23"
@@ -120,7 +124,11 @@ Public Function Scenario(ByVal store As Object) As String
     out.Add "recorded: " & CB_Sheets.Record(store, 1001, "email", "C:\Lists\Doe v. Sample emails.xlsx", CB_Sheets.RowsToRecord(CB_Generate.EmailGrid(store, CB_Lists.SavedList(store, 1001), 1001, Nothing))) & vbLf
     out.Add "read back: " & CB_Sheets.RowsOf(store, CB_Sheets.Latest(store, 1001, "email").Item("SheetID")).Count & vbLf
     out.Add "came back: " & CameBack(store) & vbLf
-    store.Update "Listings", CB_Apply.FindListing(store, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Drafted")
+    If xl Is Nothing Then
+        store.Update "Listings", CB_Apply.FindListing(store, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Drafted")
+    Else
+        out.Add "drafts: " & Drafted(store, xl, folder) & vbLf
+    End If
     out.Add CB_Flow.MarkSent(store, 1001).GetText("Question") & vbLf
     Set ids = New Collection
     ids.Add 10001
@@ -129,6 +137,22 @@ Public Function Scenario(ByVal store As Object) As String
     out.Add Everything(store)
     CB_Schema.FixedToday = dateBefore
     Scenario = out.Text()
+End Function
+
+' An email sheet of the list, built with a stand-in for Outlook.
+Private Function Drafted(ByVal store As Object, ByVal xl As Object, ByVal folder As String) As String
+    Dim ol As TMFakeOutlook, info As TMTemplateInfo, path As String, template As String, built As TMMap
+    template = TM_Util.PathJoin(folder, "Scenario.oft")
+    If Not TM_Util.FileExists(template) Then TM_Util.WriteUtf8File template, "made up"
+    Set info = CB_TestGenerate.Template("{Case}", "<p>Dear {Last name},</p>")
+    info.Path = template
+    Set ol = New TMFakeOutlook
+    ol.Templates.Add template, info
+    path = TM_Util.PathJoin(folder, "Scenario.xlsx")
+    If TM_Util.FileExists(path) Then Kill path
+    CB_Excel.WriteEmailSheet xl, path, CB_Generate.EmailGrid(store, CB_Lists.SavedList(store, 1001), 1001, CB_Generate.FieldsOf(info)), CB_Schema.RowOf("Template", template, "Output folder", TM_Util.PathJoin(folder, "Scenario drafts")), Nothing
+    Set built = CB_Generate.Build(store, 1001, path, ol, xl, DateSerial(2026, 12, 23), Nothing)
+    Drafted = built.Item("Report").Built.Count & " built, " & built.Item("Marked") & " marked " & built.GetText("Outcome") & ", " & built.Item("Unknown") & " unknown " & built.GetText("Failure")
 End Function
 
 ' An attorney sheet with a corrected address, another contact and an added amicus, applied.

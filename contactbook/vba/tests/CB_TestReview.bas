@@ -83,7 +83,7 @@ Public Sub Run()
     CB_T.Start "SelfTestGivesTheDateBack"
     saved = CB_Schema.FixedToday
     CB_Schema.FixedToday = "2027-01-05"
-    text = CB_SelfTest.Scenario(New CBFakeStore)
+    text = CB_SelfTest.Scenario(New CBFakeStore, Nothing, "")
     CB_T.Eq CB_Schema.FixedToday, "2027-01-05"
     CB_Schema.FixedToday = saved
 

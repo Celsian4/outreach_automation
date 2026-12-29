@@ -44,6 +44,11 @@ Public Sub RunReturns()
     RunPart 2
 End Sub
 
+' From a list to drafts, through the Generate emails window's buttons.
+Public Sub RunDrafts()
+    RunPart 3
+End Sub
+
 Private Sub RunPart(ByVal part As Long)
     Dim folder As String, files As String
     files = CB_TestExcel.TestFolder
@@ -62,8 +67,10 @@ Private Sub RunPart(ByVal part As Long)
     Set CB_Main.FakeStore = mStore
     If part = 1 Then
         Steps folder, files
-    Else
+    ElseIf part = 2 Then
         RoundTrip folder, files
+    Else
+        DraftSteps folder, files
     End If
     PutBack
     Exit Sub
@@ -79,6 +86,9 @@ Private Sub PutBack()
     Set CB_Ask.Fake = Nothing
     Set CB_Main.FakeState = Nothing
     Set CB_Main.FakeStore = Nothing
+    Set CB_Main.FakeOutlook = Nothing
+    Set CB_Main.Progress = Nothing
+    CB_Excel.FakeUnsaved = ""
 End Sub
 
 ' Excel stops answering, as while a cell is being typed in: before a button has saved, and after.
@@ -210,6 +220,173 @@ Private Sub RoundTrip(ByVal folder As String, ByVal files As String)
     CB_T.Has Press("Bring back a sheet", edited), "This sheet was written for C1001 Doe v. Sample. Choose that case first."
 End Sub
 
+' A made-up template file Outlook "has", with these markers.
+Private Function OftFile(ByVal ol As TMFakeOutlook, ByVal files As String, ByVal name As String, ByVal html As String) As String
+    Dim info As TMTemplateInfo
+    OftFile = TM_Util.PathJoin(files, name)
+    TM_Util.WriteUtf8File OftFile, "made up"
+    Set info = CB_TestGenerate.Template("{Case}", html)
+    info.Path = OftFile
+    ol.Templates.Add OftFile, info
+End Function
+
+Private Function Recipients(ByVal path As String) As CBGrid
+    Dim xl As Object
+    Set xl = CB_Excel.NewHidden()
+    Set Recipients = CB_Excel.ReadGrid(xl, path, "Recipients")
+    CB_Excel.CloseHidden xl
+End Function
+
+Private Function Outcome(ByVal amicusId As Long) As String
+    Outcome = CB_Apply.FindListing(mStore, 1001, amicusId, "Listed by us").GetText("Outcome")
+End Function
+
+Private Sub DraftSteps(ByVal folder As String, ByVal files As String)
+    Dim ol As TMFakeOutlook, one As String, two As String, note As String, text As String, first As String, second As String, d As TMMap, own As String, g As CBGrid, before As String, xl As Object, wb As Object, i As Long
+    CB_Main.FakeState.Add "Book", TM_Util.PathJoin(folder, "Drafts.accdb")
+    Set mStore = CB_TestSaved.ListBook()
+    Set CB_Main.FakeStore = mStore
+    Set ol = New TMFakeOutlook
+    Set CB_Main.FakeOutlook = ol
+    one = OftFile(ol, files, "One.oft", "<p>Dear {First name}, {Why them}</p>")
+    two = OftFile(ol, files, "Two.oft", "<p>Dear {First name} of {Court}</p>")
+    note = TM_Util.PathJoin(files, "Note.pdf")
+    TM_Util.WriteUtf8File note, "made up"
+
+    CB_T.Start "DraftsNeedACase"
+    CB_T.Eq CB_Main.Drafts().GetText("Case"), ""
+    CB_T.Has Press("Choose template", ""), "Choose the case first"
+    CB_T.Has Press("Generate emails", "C1001"), "window is for C1001 Doe v. Sample."
+    CB_T.Eq CB_Main.Drafts().GetText("Case"), "C1001 Doe v. Sample"
+    CB_T.Has Press("Check emails", ""), "There is no email sheet yet. Press New"
+    CB_T.Has Press("Open drafts folder", ""), "No drafts have been generated for C1001"
+
+    CB_T.Start "TemplateAndFiles"
+    Same "no template picked", "Choose template", ""
+    text = Press("Choose template", one)
+    CB_T.Has text, "is One.oft." & vbLf & "Its fields: Case, First name, Why them."
+    Same "no file picked", "Add attachment", ""
+    CB_T.Has Press("Add attachment", note), "Note.pdf goes with every email."
+    CB_T.Has Press("Add attachment", note), "attached already"
+    CB_Main.Choice = ""
+    CB_T.Has Press("Remove attachment", ""), "Click the attachment to remove first."
+    Set d = CB_Main.Drafts()
+    CB_T.Eq d.GetText("Template") & "|" & TM_Util.JoinList(d.Item("Files"), ";") & "|" & d.GetText("Sheet"), one & "|" & note & "|"
+    CB_T.EqNote CB_Edit.TableGrid(mStore, "Cases").ColumnOf("TemplatePath"), 0, "an old Cases sheet can't undo the choice"
+
+    CB_T.Start "NewSheetForTemplate"
+    Same "no folder", "New email sheet", ""
+    text = Press("New email sheet", files)
+    first = Written(text, files)
+    CB_T.Has text, "Fill in: Why them."
+    CB_T.EqNote mStore.Find("Cases", 1001).GetText("SheetFolder"), files, "kept with the case"
+    CB_T.EqNote CB_Main.Drafts().GetText("Sheet"), first, "in use now"
+    CB_T.Truth Recipients(first).ColumnOf("Why them") > 0, "a column for the template's own field"
+    CB_T.Has Press("Show email sheet", ""), "save it there before"
+    CB_T.Eq CB_Main.Opened, first
+
+    CB_T.Start "SaveFirst"
+    CB_Excel.FakeUnsaved = first
+    If Not CB_TestScreens.OnReal() Then
+        Same2 "Check emails", "Save the email sheet first"
+        Same2 "Generate drafts", "Save the email sheet first"
+        Same2 "New email sheet", "Save the email sheet first"
+    End If
+    CB_Excel.FakeUnsaved = ""
+
+    CB_T.Start "CheckAndGenerate"
+    before = mStore.Dump()
+    text = Press("Check emails", "")
+    CB_T.Has text, "Why them"
+    CB_T.EqNote ol.Calls.Count & " " & (mStore.Dump() = before), "0 True", "checking makes nothing"
+    text = Press("Generate drafts", "")
+    CB_T.Has text, "No drafts were made."
+    CB_T.EqNote mStore.Dump() = before, True, "blank fields stop every row"
+    second = TM_Util.PathJoin(files, "filled.xlsx")
+    Set xl = CB_Excel.NewHidden()
+    Set wb = xl.Workbooks.Open(first)
+    For i = 2 To 5
+        wb.Worksheets("Recipients").Cells(i, Recipients(first).ColumnOf("Why them")).Value = "because"
+    Next i
+    wb.SaveAs second, 51
+    wb.Close False
+    CB_Excel.CloseHidden xl
+    CB_T.Has Press("Choose email sheet", second), "now use filled.xlsx"
+    text = Press("Generate drafts", "")
+    CB_T.Has text, "4 drafts saved in "
+    CB_T.Has text, "Nothing was sent."
+    CB_T.Has text, "4 marked Drafted on the list."
+    CB_T.EqNote mAnswers.Asked, "", "nothing to ask"
+    CB_T.Eq ol.Calls.Count, 4
+    CB_T.Eq Outcome(10001), "Drafted"
+    CB_T.Has Press("Open drafts folder", ""), "Opening "
+    CB_T.EqNote CB_Main.Opened, CB_Main.DraftsFolder(), "the new folder"
+    CB_T.Truth TM_Util.FileExists(TM_Util.PathJoin(CB_Main.DraftsFolder(), "viewer-data.txt")), "for View emails"
+
+    CB_T.Start "SentAndAgain"
+    CB_T.Has Press("Mark as sent", "yes"), "4 marked Contacted"
+    CB_T.Eq Press("Generate drafts", "no"), "Cancelled."
+    CB_T.Has mAnswers.Asked, "Contacted already: Example Rights League; "
+    CB_T.EqNote ol.Calls.Count, 4, "nobody gets a second draft unasked"
+    CB_Lists.TakeOff mStore, 1001, 10001, "self-test"
+    CB_T.Has Press("Check emails", ""), "Not on the case's list: Example Rights League."
+
+    CB_T.Start "ChangedAfterTheSheet"
+    CB_TestSaved.SetAll mStore, "Listed"
+    text = Press("Choose template", two)
+    CB_Main.Choice = note
+    CB_T.Has Press("Remove attachment", ""), "Note.pdf isn't attached any more."
+    text = Press("Check emails", "")
+    CB_T.Has text, "uses the template One.oft, not Two.oft"
+    CB_T.Has text, "still has the old ones"
+
+    CB_T.Start "SecondSheet"
+    mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Contacted")
+    Same "not a copy of mine", "New email sheet", "no"
+    CB_T.Has mAnswers.Asked, "not of filled.xlsx, which you chose"
+    Same "no answer about the others", "New email sheet", "yes|"
+    CB_T.Has mAnswers.Asked, "1 organization already has a draft or was contacted. Leave it out?"
+    text = Press("New email sheet", "yes|yes")
+    own = CB_Main.Drafts().GetText("Sheet")
+    CB_T.Truth own <> first And own <> second, "a new file in use"
+    CB_T.EqNote InStr(TM_Util.JoinList(Column(Recipients(own), "Organization"), "|"), "Example Rights League"), 0, "without the one off the list"
+    CB_T.Truth Recipients(own).ColumnOf("Court") > 0, "a column for the new template"
+    text = Press("Check emails", "")
+    CB_T.EqNote InStr(text, "One.oft") + InStr(text, "old ones") + InStr(text, "Contacted already"), 0, "the new sheet has the new choice"
+
+    CB_T.Start "GoneFiles"
+    CB_T.Has Press("Choose email sheet", TM_Util.PathJoin(files, "filled.xlsx")), "now use"
+    Kill second
+    CB_T.Has Press("Check emails", ""), "The email sheet isn't there any more"
+    Kill two
+    CB_T.Has Press("New email sheet", "yes"), "The template isn't there any more"
+
+    CB_T.Start "NotAnEmailSheet"
+    text = Past(files, "not an email sheet.xlsx")
+    Same2With "Choose email sheet", text, "has no Recipients sheet"
+End Sub
+
+Private Function Column(ByVal g As CBGrid, ByVal heading As String) As Collection
+    Dim out As Collection, r As Long
+    Set out = New Collection
+    For r = 2 To g.RowCount()
+        out.Add g.Under(r, heading)
+    Next r
+    Set Column = out
+End Function
+
+' Refused with this text, and nothing changes.
+Private Sub Same2(ByVal button As String, ByVal text As String)
+    Same2With button, "", text
+End Sub
+
+Private Sub Same2With(ByVal button As String, ByVal answers As String, ByVal text As String)
+    Dim before As String
+    before = mStore.Dump()
+    CB_T.Has Press(button, answers), text
+    CB_T.EqNote mStore.Dump() = before, True, button & " changes nothing"
+End Sub
+
 Private Sub Steps(ByVal folder As String, ByVal files As String)
     Dim book As String, one As String, two As String, text As String, sheets As Object, odd As String, grids As Collection, xl As Object, id As Long, before As String
     book = TM_Util.PathJoin(folder, "Main.accdb")
@@ -337,24 +514,23 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Interested")
     text = mStore.Dump()
     CB_T.Has Press("Save list", ""), "The list changed after this sheet was made."
-    CB_T.Has Press("Export", ""), "The list changed after this sheet was made."
+    CB_T.Has Press("New email sheet", ""), "The list changed after this sheet was made."
     CB_T.Eq mStore.Dump(), text
     CB_T.Has Press("Show list", "yes"), "2 amici on the list."
     CB_T.EqNote CB_TestScreens.Cell("List", 2, 4), "Advocacy Organizations", "without what was typed"
     mStore.Update "Listings", CB_Apply.FindListing(mStore, 1001, 10002, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Listed")
 
-    CB_T.Start "Export"
-    Same "no folder", "Export", ""
-    CB_T.Has Press("Export", files), "(2 emails to build)"
+    CB_T.Start "NewEmailSheet"
+    Same "no folder", "New email sheet", ""
+    CB_T.Has Press("New email sheet", files), "(2 emails to build)"
     text = Press("Show list", "")
     CB_TestScreens.TypeIn "List", 3, 1, ""
-    text = Press("Export", files)
+    text = Press("New email sheet", "")           ' beside the last one, so nothing to ask
     CB_T.Has text, "Saved the list of C1001 Doe v. Sample: 1 amicus; 1 taken off."
     CB_T.EqNote InStr(text, "(1 emails to build)") > 0 Or InStr(text, "(1 email to build)") > 0, True, "what was typed counts"
     CB_T.Has CB_Main.AddToCase(10002), "Added A10002"
 
     CB_T.Start "MarkAsSent"
-    Same "one more file", "Export", ""
     CB_T.Eq Press("Mark as sent", "no"), "Nobody was marked."
     CB_T.Has mAnswers.Asked, "Mark 1 amicus on the list of C1001 Doe v. Sample as Contacted?"
     CB_T.Eq Press("Mark as sent", "yes"), "1 marked Contacted on C1001 Doe v. Sample."
@@ -364,7 +540,7 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Start "ListsOfTwoCases"
     CB_T.Has Press("Choose case", "Roe v. Other|yes|"), "C1003"
     CB_T.Has Press("Save list", ""), "The List sheet was made for"
-    CB_T.Has Press("Export", ""), "Nobody is on the list of C1003 Roe v. Other yet."
+    CB_T.Has Press("New email sheet", ""), "Nobody is on the list of C1003 Roe v. Other yet."
     CB_T.Has Press("Show list", ""), "Nobody is on the list of C1003 Roe v. Other yet."
     CB_T.Has Press("Choose case", "c1001"), "C1001"
 

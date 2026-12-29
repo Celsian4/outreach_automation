@@ -5,6 +5,8 @@ Option Explicit
 
 Public Answer As String          ' what FindWindow says
 Public Opened As Long
+Public GenerateOpen As Boolean
+Public Did As String             ' which windows were opened, closed or told of the case
 
 ' Tries, while the Contact Book window is busy, what a person could: another button, closing.
 Public Function FindWindow() As String
@@ -12,3 +14,22 @@ Public Function FindWindow() As String
     CB_HomeTests.TryWhileBusy
     FindWindow = Answer
 End Function
+
+Public Function GenerateWindow() As String
+    Did = Did & "generate "
+    GenerateOpen = True
+    GenerateWindow = Answer
+End Function
+
+Public Sub CloseGenerate()
+    Did = Did & "closed "
+    GenerateOpen = False
+End Sub
+
+Public Sub CaseShown()
+    If GenerateOpen Then Did = Did & "case "
+End Sub
+
+Public Sub ViewEmails(ByVal folder As String)
+    Did = Did & "view " & folder & " "
+End Sub
