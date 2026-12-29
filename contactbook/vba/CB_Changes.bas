@@ -279,7 +279,10 @@ Private Sub UpdateContact(ByVal store As Object, ByVal amicusId As Long, ByVal r
     Set p = store.Find("People", id)
     Set changes = New TMMap
     If Len(row.GetText("Contact")) > 0 And row.GetText("Contact") <> CB_Text.FullName(p) Then CB_Apply.CopyName row.GetText("Contact"), changes
-    If Len(row.GetText("Email")) > 0 And LCase$(row.GetText("Email")) <> LCase$(p.GetText("Email")) Then CB_Apply.ChangeEmail p, LCase$(Trim$(row.GetText("Email"))), changes
+    If Len(row.GetText("Email")) > 0 And LCase$(row.GetText("Email")) <> LCase$(p.GetText("Email")) Then
+        CB_Apply.ChangeEmail p, LCase$(Trim$(row.GetText("Email"))), changes
+        If p.GetText("Status") = "Bounced" Then changes.Add "Status", "Current"
+    End If
     If Len(row.GetText("Role")) > 0 And row.GetText("Role") <> p.GetText("Title") Then changes.Add "Title", row.GetText("Role")
     If Len(row.GetText("Phone")) > 0 And row.GetText("Phone") <> p.GetText("Phone") Then changes.Add "Phone", row.GetText("Phone")
     If changes.Count = 0 Then Exit Sub

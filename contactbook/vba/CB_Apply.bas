@@ -434,10 +434,12 @@ Public Function SaveNewContact(ByVal store As Object, ByVal amicusId As Long, By
         id = AddPerson(store, amicusId, row.GetText("Contact"), row.GetText("Role"), email, row.GetText("Phone"), "")
     Else
         Set changes = New TMMap
-        If Len(email) > 0 And email <> LCase$(p.GetText("Email")) Then ChangeEmail p, email, changes
+        If Len(email) > 0 And email <> LCase$(p.GetText("Email")) Then
+            ChangeEmail p, email, changes
+            If p.GetText("Status") <> "Current" Then changes.Add "Status", "Current"
+        End If
         If Len(row.GetText("Role")) > 0 And row.GetText("Role") <> p.GetText("Title") Then changes.Add "Title", row.GetText("Role")
         If Len(row.GetText("Phone")) > 0 And row.GetText("Phone") <> p.GetText("Phone") Then changes.Add "Phone", row.GetText("Phone")
-        If p.GetText("Status") <> "Current" Then changes.Add "Status", "Current"
         If changes.Count > 0 Then
             changes.Add "Updated", CB_Schema.Today()
             store.Update "People", id, changes

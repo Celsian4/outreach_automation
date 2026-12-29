@@ -134,6 +134,13 @@ Private Sub Choices()
     CB_T.Eq Saving(s, OneRow(RowFrom("SheetRow=4|Action=Update|Name=Nobody|AmicusID="))), "ERROR Row 4: the Amicus ID isn't one in the book. Nothing was saved."
     CB_T.Eq Saving(s, OneRow(RowFrom("SheetRow=4|Action=Drop|AmicusID=A10001|PersonID=P10005"))), "ERROR Row 4: the Person ID isn't a contact of Example Rights League. Nothing was saved."
 
+    CB_T.Start "BouncedContact"
+    s.Update "People", 10002, CB_Schema.RowOf("Status", "Bounced")
+    Set row = RowFrom("Action=Swap|AmicusID=A10001|PersonID=P10001|Contact=Cy Dunn|Email=cy@example.org")
+    CB_T.EqNote Saving(s, OneRow(row)) & Cell(s, "People", 10002, "Status"), "Updated 1.Bounced", "the address that bounced stays marked"
+    Set row = RowFrom("Action=Update|AmicusID=A10001|PersonID=P10002|Email=cy@new.example")
+    CB_T.Eq Saving(s, OneRow(row)) & Cell(s, "People", 10002, "Status") & Cell(s, "People", 10002, "Email"), "Updated 1.Currentcy@new.example"
+
     CB_T.Start "AddsContact"
     Set s = CB_TestAttorney.TwoPicked()
     Set row = RowFrom("SheetRow=8|Kind=amicus|Action=Match A10004|Name=Test Policy Center|Contact=Lu Park")
