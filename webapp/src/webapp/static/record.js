@@ -567,7 +567,21 @@
     });
   }
 
+  // ---- times, in the reader's own time zone ------------------------------------------------
+
+  function setUpTimes() {
+    all("time[datetime]").forEach(function (node) {
+      var when = new Date(node.getAttribute("datetime"));
+      if (isNaN(when.getTime())) return;
+      try {
+        node.textContent = when.toLocaleString(undefined, {year: "numeric", month: "short", day: "numeric",
+                                                           hour: "numeric", minute: "2-digit"});
+      } catch (error) { /* the time the site wrote stays */ }
+    });
+  }
+
   ready(function () {
+    setUpTimes();
     setUpPane();
     setUpMenus();
     setUpSources();

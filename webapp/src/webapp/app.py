@@ -34,7 +34,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
-from . import pagepane
+from . import history, pagepane
 from . import search as record_search
 
 HERE = Path(__file__).parent
@@ -572,6 +572,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
                                                 embedder_factory=embedder_factory)
     app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
                                          download=page_download, fetch=page_fetch)
+    history.add_routes(app, site=site, render=render, require_csrf=require_csrf)
 
     # --- sign-in -------------------------------------------------------------------------
 

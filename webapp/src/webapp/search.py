@@ -35,7 +35,7 @@ from crecsearch.index import DB_NAME, Index, IndexMissing
 from crecsearch.search import Filters, Ranking, SearchSettings, Timings, query_words
 from crecsearch.sources import DEFAULT_REGISTRY
 
-from . import db
+from . import db, history
 from .rankings import KeptRankings
 
 NOT_INDEXED = "The Record index isn't on this server yet. Run crecsearch sync from the Mac."
@@ -644,6 +644,41 @@ def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | 
     }
 
 
+def ask_summary(search: RecordSearch, ask: Ask, facts: Facts) -> str:
+    """What a search was narrowed to, in a line for the list of past searches:
+    "All sources, 1860 to 1880, Senate"."""
+    labels = sorted(source_info(search.registry, name).label for name in ask.sources)
+    if len(ask.sources) == len(facts.coverage):
+        sources = "All sources"
+    elif len(labels) <= 2:
+        sources = " and ".join(labels)
+    else:
+        sources = f"{len(labels)} of {len(facts.coverage)} sources"
+    years = years_text(ask.year_from, ask.year_to)
+    parts = [sources, years[0].lower() + years[1:]]
+    if ask.chamber:
+        parts.append(CHAMBERS[ask.chamber])
+    return ", ".join(parts)
+
+
+def remember(search: RecordSearch, request: Request, answer: Answer) -> None:
+    """Add this search to the asker's past searches. The address is kept without what only
+    pages through one search (`shown`, `tab`), so a reload or the next results adds nothing.
+    Never fails the search: a list that cannot be written is logged and left."""
+    params = urlencode([(k, v) for k, v in request.query_params.multi_items() if k not in ("shown", "tab", "start")])
+    at = search.site.now()
+    try:
+        conn = search.site.connect()
+        try:
+            history.record(conn, request.state.user, at=at.timestamp() if hasattr(at, "timestamp") else float(at),
+                           query=answer.ask.q, params=params, summary=ask_summary(search, answer.ask, answer.facts),
+                           took_ms=answer.timings.total, keep=int(answer.settings["search_history_keep"]))
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        log.exception("could not add to the past searches")
+
+
 def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     """The opened results as the page shows them: numbered from their place in the list."""
     count = int(answer.settings["search_passages"])
@@ -730,6 +765,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
             return form_page(request, search.missing_text)
         except _Problem as exc:
             return form_page(request, exc.message, exc.status)
+        remember(search, request, answer)
         return render(request, "record.html", {
             "form": form_view(search, answer.ask, answer.settings, answer.facts), "problem": None,
             "results": results_view(search, request.query_params, answer), "q": answer.ask.q,

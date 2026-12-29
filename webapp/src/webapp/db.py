@@ -1,4 +1,4 @@
-"""SQLite storage for the website: users, sessions, site settings, audit log."""
+"""SQLite storage for the website: users, sessions, site settings, past searches, audit log."""
 from __future__ import annotations
 
 import os
@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS settings (
     name   TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS searches (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    username  TEXT NOT NULL,
+    at        REAL NOT NULL,
+    query     TEXT NOT NULL,
+    params    TEXT NOT NULL,
+    summary   TEXT NOT NULL,
+    took_ms   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS searches_user ON searches(username, id);
 CREATE TABLE IF NOT EXISTS audit (
     id     INTEGER PRIMARY KEY AUTOINCREMENT,
     at     REAL NOT NULL,
