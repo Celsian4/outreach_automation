@@ -829,10 +829,70 @@ def test_fts_matches_the_join_query(fts_corpus, flt, limit):
     assert len(reference_fts(fts_corpus, ["tariff"], IndexFilters(), 500)) == 40  # the yardstick sees them all
 
 
-def test_fts_fetches_again_when_filters_drop_rows(fts_corpus, monkeypatch):
+def test_fts_is_right_when_the_first_look_leaves_too_few(fts_corpus, monkeypatch):
     monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
     for flt in FTS_FILTERS:
-        assert fts_corpus.fts(["tariff"], flt, 5) == reference_fts(fts_corpus, ["tariff"], flt, 5)
+        for words in (["tariff"], ["tariff", "wool", "duty"]):
+            got = fts_corpus.fts(words, flt, 5)
+            assert got == reference_fts(fts_corpus, words, flt, 5) == filtered_by_hand(fts_corpus, words, flt, 5)
+
+
+@pytest.fixture
+def fts_few_pass(tmp_path):
+    """600 Record passages and 3 from the Statutes, all with "tariff"; the statutes rank last (one
+    "tariff" in a long passage), so a Statutes filter passes none of the best few hundred."""
+    home = tmp_path / "few"
+    record = f.unit("R1880", source="CRECB-scanned", day=date(1880, 2, 3), chamber="senate", edition="bound")
+    law = f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound")
+    with Index(home) as ix:
+        texts = _fts_texts("r", 600)
+        add(ix, record, texts[:300], texts[300:], seed=1)
+        add(ix, law, [f"tariff {' '.join(f'law{i}w{j}' for j in range(40 + i))}" for i in range(3)], seed=2)
+        ix.flush_shards()
+    index = Index(home, readonly=True)
+    yield index
+    index.close()
+
+
+def filtered_by_hand(ix: Index, words, flt, limit):
+    """A second yardstick that shares no query with `fts`'s joined one: every match ranked with no
+    filter, the filter applied here."""
+    ranked = ix.fts(words, None, 10 ** 6)
+    meta = ix.passage_meta(r for r, _ in ranked)
+    return [(r, score) for r, score in ranked if index_mod._passes(meta[r], flt)][:limit]
+
+
+def _keyword_statements(ix: Index, run) -> list[str]:
+    """What `run` returned, and the statements it sent to the keyword index."""
+    seen: list[str] = []
+    ix.conn.set_trace_callback(seen.append)
+    try:
+        got = run()
+    finally:
+        ix.conn.set_trace_callback(None)
+    return got, [s for s in seen if "passages_fts MATCH" in s]
+
+
+@pytest.mark.parametrize("flt,found", [(IndexFilters(sources={"statutes"}), 2),      # few of the matches pass
+                                       (IndexFilters(year_from=1900), 0),            # none does
+                                       (IndexFilters(chambers={"house"}), 0)])
+def test_fts_never_ranks_the_matches_more_than_twice(fts_few_pass, monkeypatch, flt, found):
+    # a filter that passes few of the best matches: one look at the ranking, then one joined query,
+    # however many matches there are (it used to rank them all again for every eight times more rows)
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 2))
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 2) and len(got) == found
+    assert got == filtered_by_hand(fts_few_pass, ["tariff"], flt, 2)
+    assert len(statements) == 2 and "JOIN passages" in statements[1] and "JOIN passages" not in statements[0]
+
+
+def test_fts_ranks_once_when_the_filter_passes_enough(fts_few_pass):
+    flt = IndexFilters(sources={"CRECB-scanned"})
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 50))
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 50) and len(got) == 50
+    assert len(statements) == 1 and "JOIN passages" not in statements[0]
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], None, 700))
+    assert len(got) == 603 and len(statements) == 1     # every match, and the ranking ran dry: no second look
 
 
 def test_fts_ranks_without_joining_passages(fts_corpus):

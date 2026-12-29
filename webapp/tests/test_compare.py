@@ -162,6 +162,12 @@ def test_the_filters_of_the_search_carry_over(rec_both):
     assert '<input type="hidden" name="source" value="globe">' in page       # and stay when Compare is pressed
 
 
+def test_a_chamber_the_debates_do_not_have_is_not_ranked_on_either_side(rec_both, count_ranks):
+    page = compare(rec_both, chamber="extensions", tab="debates").text
+    assert sides(page) == {"a": [], "b": []} and count_ranks() == 0
+    assert len(sides(compare(rec_both, chamber="house", tab="debates").text)["a"]) == 1 and count_ranks() == 2
+
+
 def test_no_index_says_so(rec_empty):
     r = compare(rec_empty)
     assert r.status_code == 200 and NOT_INDEXED in html.unescape(r.text) and sides(r.text) == {}

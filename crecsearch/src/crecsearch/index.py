@@ -612,8 +612,10 @@ class Index:
         """Keyword search: (passage rowid, BM25 score, higher is better), best first.
 
         The matches are ranked inside the keyword index alone; only the best ones are then looked
-        up in `passages`, to drop rows the filters exclude (and rows that are gone). When the
-        filters leave too few, a larger batch of the ranking is fetched and checked."""
+        up in `passages`, to drop rows the filters exclude (and rows that are gone). When that
+        leaves too few, the filters pass few of the matches: one query that joins every match to
+        `passages` and filters there gives the answer (ranking ever more rows to find the few
+        that pass costs far more, since each longer look ranks all the matches again)."""
         expr = _match_expression(query_terms)
         if not expr or limit <= 0:
             return []
@@ -621,19 +623,29 @@ class Index:
         unfiltered = (filters.year_from is None and filters.year_to is None
                       and filters.chambers is None and filters.sources is None)
         fetch = limit if unfiltered else max(limit * 8, _FTS_FETCH_MIN)
-        meta: dict[int, tuple[str, int, str]] = {}
-        looked: set[int] = set()
-        while True:
-            rows = self.conn.execute(
-                "SELECT rowid, bm25(passages_fts) AS score FROM passages_fts "
-                "WHERE passages_fts MATCH ? ORDER BY score, rowid LIMIT ?", (expr, fetch)).fetchall()
-            new = [r for r, _ in rows if r not in looked]
-            looked.update(new)
-            meta.update(self.passage_meta(new))
-            kept = [(r, -float(score)) for r, score in rows if r in meta and _passes(meta[r], filters)]
-            if len(kept) >= limit or len(rows) < fetch:
-                return kept[:limit]
-            fetch *= 8
+        rows = self.conn.execute(
+            "SELECT rowid, bm25(passages_fts) AS score FROM passages_fts "
+            "WHERE passages_fts MATCH ? ORDER BY score, rowid LIMIT ?", (expr, fetch)).fetchall()
+        meta = self.passage_meta(r for r, _ in rows)
+        kept = [(r, -float(score)) for r, score in rows if r in meta and _passes(meta[r], filters)]
+        if len(kept) >= limit or len(rows) < fetch:
+            return kept[:limit]
+        sql = ("SELECT p.id, bm25(passages_fts) AS score FROM passages_fts "
+               "JOIN passages p ON p.id = passages_fts.rowid WHERE passages_fts MATCH ?")
+        params: list = [expr]
+        if filters.year_from is not None:
+            sql += " AND p.year >= ?"
+            params.append(filters.year_from)
+        if filters.year_to is not None:
+            sql += " AND p.year <= ?"
+            params.append(filters.year_to)
+        for column, values in (("chamber", filters.chambers), ("source", filters.sources)):
+            if values is not None:
+                values = sorted(values)
+                sql += f" AND p.{column} IN ({','.join('?' * len(values))})"
+                params += values
+        return [(rowid, -float(score))
+                for rowid, score in self.conn.execute(sql + " ORDER BY score, p.id LIMIT ?", [*params, limit])]
 
     def passage_meta(self, ids: Iterable[int]) -> dict[int, tuple[str, int, str]]:
         """{passage rowid: (source, year, chamber)}; unknown rowids are left out."""

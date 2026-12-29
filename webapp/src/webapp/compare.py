@@ -122,7 +122,7 @@ def view(search: RecordSearch, params) -> tuple[dict, int]:
                                               focus_pct=v["focus"], threshold_pct=v["cut"]),
                          search.filters(ask, group)))
         try:
-            ranked = search.rank_each(ix, ask.q, jobs, keep=keep, embed_on_each=True)
+            ranked = search.rank_each(ix, ask.q, jobs, keep=keep, embed_on_each=True, present=facts.chambers)
             opened = {side: search_mod.open_page(ix, ranked[side], 0, ask.per) for side in SIDES}
         except IndexMissing:
             out["problem"] = search.missing_text

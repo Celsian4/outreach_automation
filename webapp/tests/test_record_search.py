@@ -580,6 +580,17 @@ def test_chamber_applies_to_debates_only(rec_both):
     assert 'role="tablist"' in results(rec_both, chamber="extensions", tab="debates").text
 
 
+def test_a_chamber_the_debates_do_not_have_is_not_ranked(rec_both, count_ranks):
+    # the index knows it has no such debates: the Debates tab is empty without a search of them
+    page = results(rec_both, chamber="extensions", tab="debates").text
+    assert headings(page) == [] and 'role="tablist"' in page
+    assert count_ranks() == 1                       # the Statutes alone
+    assert headings(results(rec_both, chamber="extensions", tab="statutes-at-large").text) == ["HEADING 0 OF S1"]
+    assert count_ranks() == 1                       # and both lists were kept
+    assert headings(results(rec_both, chamber="house").text) == ["HEADING 0 OF G1"]     # a chamber they do have
+    assert count_ranks() == 3
+
+
 def test_years_in_either_order(rec_both):
     assert headings(results(rec_both, **{"from": "1860", "to": "1870"}).text) == ["HEADING 0 OF G1"]
     assert headings(results(rec_both, **{"from": "1870", "to": "1860"}).text) == ["HEADING 0 OF G1"]

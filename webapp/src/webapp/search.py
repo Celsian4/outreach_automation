@@ -220,6 +220,14 @@ def index_settings(record_home: Path) -> list[tuple[str, str]] | None:
         ix.close()
 
 
+def _nothing_there(filters: Filters, present: dict[str, frozenset[str]] | None) -> bool:
+    """True when the index holds none of the chosen chambers in any of the chosen sources."""
+    if present is None or filters.chambers is None:
+        return False
+    sources = present if filters.sources is None else filters.sources
+    return not any(present.get(source, frozenset()) & filters.chambers for source in sources)
+
+
 @dataclass(frozen=True)
 class Facts:
     """What an index holds, read once per index stamp."""
@@ -521,10 +529,16 @@ class RecordSearch:
 
     # ---- ranking and opening ----------------------------------------------------------------
     def rank_each(self, ix: Index, q: str, jobs: list[tuple[str, SearchSettings, Filters]], *, keep: int,
-                  embed_on_each: bool = False) -> dict[str, Ranking]:
+                  embed_on_each: bool = False, present: dict[str, frozenset[str]] | None = None) -> dict[str, Ranking]:
         """Rank `q` once per job, {name: ranked list}. The model reads the words once for all of
-        them; that time goes on the first list (or on each that used it, with `embed_on_each`)."""
+        them; that time goes on the first list (or on each that used it, with `embed_on_each`).
+
+        `present`: the chambers each source has (`Facts.chambers`). A job that asks for chambers
+        none of its sources has gets an empty list without a search."""
         qvec, embed_ms = None, 0.0
+        empty = {name: Ranking(query=q[:MAX_QUERY], words=tuple(search_mod.query_words(q[:MAX_QUERY])), debates=(), found=0)
+                 for name, _settings, filters in jobs if _nothing_there(filters, present)}
+        jobs = [job for job in jobs if job[0] not in empty]
         by_meaning = any(settings.meaning_pct > 0 for _name, settings, _filters in jobs)
         if by_meaning:
             embedder = self._embedder(ix)
@@ -551,7 +565,7 @@ class RecordSearch:
             raise _Problem(SEARCH_FAILED, 500) from None
         if qvec is not None:
             self._model_problem = None  # the model read these words and the index took them
-        return ranked
+        return {**ranked, **empty}
 
     def lists(self, ix: Index, facts: Facts, ask: Ask, s: dict[str, str]) -> tuple[list[Group], dict[str, Ranking], bool]:
         """(groups, {tab slug: ranked list}, whether they were ranked just now)."""
@@ -568,7 +582,7 @@ class RecordSearch:
         settings = SearchSettings(meaning_pct=ask.mix, candidates=candidates, results=ask.per,
                                   focus_pct=focus, threshold_pct=cutoff)
         ranked = self.rank_each(ix, ask.q, [(tab_slug(g.title), settings, self.filters(ask, g)) for g in groups],
-                                keep=keep)
+                                keep=keep, present=facts.chambers)
         self.kept.put(key, ranked)
         return groups, ranked, True
 
