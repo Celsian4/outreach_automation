@@ -28,7 +28,7 @@ _READ_ROWS = 200_000
 _KEPT_FILTERS = 32
 _KEPT_TABLES = 2
 
-__all__ = ["PassageTable", "Passing", "Stretch", "current", "PASSAGES", "GAP_SHARE", "MAX_STRETCHES"]
+__all__ = ["PassageTable", "Passing", "Stretch", "carry", "current", "PASSAGES", "GAP_SHARE", "MAX_STRETCHES"]
 
 
 @dataclass(frozen=True)
@@ -197,3 +197,12 @@ def current(stamp: tuple, conn: sqlite3.Connection) -> PassageTable:
                 del _tables[next(iter(_tables))]
             _tables[stamp] = table
         return table
+
+
+def carry(before: tuple, after: tuple) -> None:
+    """The index went from one stamp to another without any fact of the table changing (only the
+    texts of passages did): the table read under `before` now stands for `after`."""
+    with _reading:
+        table = _tables.pop(before, None)
+        if table is not None:
+            _tables[after] = table
