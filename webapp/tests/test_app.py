@@ -11,6 +11,7 @@ import pyotp
 import pytest
 
 from templatemerge.testing.helpers import make_wb
+from webapp import app as webapp_app
 from webapp import auth, batches, db
 from webapp.app import create_app
 from webapp.testing import (PW, SECRET, XLSX, AnyTemplateOutlook, csrf_from, login, new_client, post,
@@ -722,6 +723,92 @@ def test_settings_accepts_hostname(signed_in, data_dir):
     conn = db.connect(db.db_path(data_dir))
     assert db.get_setting(conn, "helo_name") == "mail.example.com"
     conn.close()
+
+
+SEARCH_PAGE_DEFAULTS = {
+    "search_year_from": "0", "search_year_to": "0", "search_keep": "500", "search_default_sources": "",
+    "search_hide_index_pages": "1", "search_private_laws": "0", "search_history_keep": "200",
+    "search_kept_lists": "20", "search_page_cache_mb": "2000", "search_passages": "1",
+    "search_excerpt_chars": "300", "search_page_wait_s": "120"}
+
+
+def _setting(data_dir, name):
+    conn = db.connect(db.db_path(data_dir))
+    try:
+        return db.get_setting(conn, name)
+    finally:
+        conn.close()
+
+
+def test_search_page_defaults_are_settings(signed_in, data_dir):
+    assert {n: _setting(data_dir, n) for n in SEARCH_PAGE_DEFAULTS} == SEARCH_PAGE_DEFAULTS
+    page = signed_in.get("/settings").text
+    for name in SEARCH_PAGE_DEFAULTS:
+        assert f'name="{name}"' in page
+    assert '<input type="checkbox" name="search_hide_index_pages" value="1" checked>' in page
+    assert '<input type="checkbox" name="search_private_laws" value="1">' in page
+    assert '<input name="search_default_sources" value="">' in page  # text, not a number box
+    assert "Record search: results shown at a time" in page
+    assert "Record search: first year filled in on the form (0 = no limit)" in page
+    assert set(webapp_app.SETTING_FLAGS) == {"search_hide_index_pages", "search_private_laws"}
+    assert set(webapp_app.SETTING_TEXT) == {"helo_name", "search_default_sources"}
+    assert all(webapp_app.SETTING_LABELS[n].startswith("Record search: ") for n in SEARCH_PAGE_DEFAULTS)
+
+
+def test_flag_settings_store_ticked_and_unticked(signed_in, data_dir):
+    form = {k: v for k, v in db.DEFAULTS.items() if k not in webapp_app.SETTING_FLAGS}
+    form["search_private_laws"] = "1"  # ticked; an unticked box sends nothing at all
+    assert post(signed_in, "/settings", **form).status_code == 303
+    assert _setting(data_dir, "search_hide_index_pages") == "0"
+    assert _setting(data_dir, "search_private_laws") == "1"
+    page = signed_in.get("/settings").text
+    assert '<input type="checkbox" name="search_hide_index_pages" value="1">' in page
+    assert '<input type="checkbox" name="search_private_laws" value="1" checked>' in page
+
+
+def test_a_refused_settings_form_keeps_its_ticks(signed_in):
+    form = {k: v for k, v in db.DEFAULTS.items() if k not in webapp_app.SETTING_FLAGS}
+    r = post(signed_in, "/settings", **dict(form, search_private_laws="1", batch_hours="0"))
+    assert r.status_code == 400
+    assert '<input type="checkbox" name="search_private_laws" value="1" checked>' in r.text
+    assert '<input type="checkbox" name="search_hide_index_pages" value="1">' in r.text
+
+
+def test_default_sources_setting_is_a_tidy_list_of_names(signed_in, data_dir):
+    form = dict(db.DEFAULTS, search_default_sources=" globe , statutes ,")
+    assert post(signed_in, "/settings", **form).status_code == 303
+    assert _setting(data_dir, "search_default_sources") == "globe,statutes"
+    r = post(signed_in, "/settings", **dict(db.DEFAULTS, search_default_sources="a b;c"))
+    assert r.status_code == 400
+    assert webapp_app.SETTING_LABELS["search_default_sources"] in html.unescape(r.text)
+    assert _setting(data_dir, "search_default_sources") == "globe,statutes"
+    assert post(signed_in, "/settings", **dict(db.DEFAULTS, search_default_sources="")).status_code == 303
+    assert _setting(data_dir, "search_default_sources") == ""
+
+
+@pytest.mark.parametrize("name,bad,ok", [
+    ("search_passages", ["0", "4"], ["1", "3"]), ("search_keep", ["0", "5001"], ["1", "5000"]),
+    ("search_history_keep", ["5001", "-1"], ["0", "5000"]), ("search_kept_lists", ["0", "201"], ["1", "200"]),
+    ("search_page_cache_mb", ["49", "100001"], ["50", "100000"]),
+    ("search_page_wait_s", ["4", "601"], ["5", "600"]),
+    ("search_excerpt_chars", ["49", "2001"], ["50", "2000"]),
+    ("search_year_from", ["2101", "x"], ["0", "1789", "2100"]), ("search_year_to", ["2101", ""], ["0", "2100"])])
+def test_search_page_settings_have_bounds(signed_in, data_dir, name, bad, ok):
+    for value in bad:
+        assert post(signed_in, "/settings", **dict(db.DEFAULTS, **{name: value})).status_code == 400, value
+    assert _setting(data_dir, name) == db.DEFAULTS[name]
+    for value in ok:
+        assert post(signed_in, "/settings", **dict(db.DEFAULTS, **{name: value})).status_code == 303, value
+        assert _setting(data_dir, name) == value
+
+
+def test_validate_settings_can_check_only_the_named_ones():
+    assert webapp_app._validate_settings({"search_keep": " 40 "}, names={"search_keep"}) == ({"search_keep": "40"}, [])
+    values, errors = webapp_app._validate_settings({"search_keep": "0"}, names={"search_keep"})
+    assert values == {} and len(errors) == 1 and "from 1 to 5,000" in errors[0]
+    # one of a pair that is checked together: no complaint about the missing other half
+    assert webapp_app._validate_settings({"max_file_mb": "150"}, names={"max_file_mb"}) == ({"max_file_mb": "150"}, [])
+    assert webapp_app._validate_settings({}, names={"search_private_laws"}) == ({"search_private_laws": "0"}, [])
 
 
 def test_starter_workbook_downloads(signed_in):

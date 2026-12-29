@@ -139,6 +139,37 @@ session. Each search reads the index afresh, so units a running build adds show 
 To run a list of searches in one go, put one per line in a file and feed it in:
 `crecsearch search < queries.txt > results.txt`.
 
+## Search website on the Mac
+
+```
+.venv/bin/python -m webapp.local
+```
+
+starts the search page on this Mac and opens it in your browser at
+`http://127.0.0.1:8766/record`. Leave the Terminal window open while you use it; Ctrl-C stops it.
+There is no sign-in, because the site answers only this Mac's own browser: another computer on
+the network gets "This site only answers on this computer." The search model is loaded once and
+stays loaded until you stop the site.
+
+Options: `--index DIR` (the index folder, default `~/CRECSearch`), `--data DIR` (the site's own
+folder, default the index folder's name with `-site` added, so `~/CRECSearch-site`), `--port N`
+(default 8766; use another if it says the port is in use) and `--no-browser`.
+
+What is kept where:
+
+- The index folder is only read. The site never writes there, and it refuses to start if its own
+  folder is inside the index folder.
+- `~/CRECSearch-site` holds the site's settings and your past searches (`site.db`) and the page
+  images it has shown (`page-cache`, kept under the size set on the Settings page). Deleting the
+  folder resets all three; the index is untouched.
+- Every default on the search page (years, sources, results at a time, how many results are kept
+  for one search, the balance of exact words and meaning, and the rest) is on the page's Settings.
+
+What leaves the Mac: nothing you type. The words you search for and the passages found stay on
+this Mac. The only outside requests are for page images when you click "See it on the page": the
+page's public PDF from `www.govinfo.gov`, or its scan from `archive.org`, with no key and no
+search words.
+
 ## Look at how a unit was read (PDF, OCR text, passages)
 
 `crecsearch inspect` opens a page in your browser that shows, one PDF page at a time, the scan,

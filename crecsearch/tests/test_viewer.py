@@ -24,7 +24,7 @@ from crecsearch.sources import DEFAULT_REGISTRY, RawUnit, UnitRef
 from crecsearch.sources.crecb_scanned import ScannedSource
 from crecsearch.testing.fakes import make_pdf
 from crecsearch.viewer.catalog import Catalog, package_label
-from crecsearch.viewer.pdfcache import PdfCache, can_render
+from crecsearch.pagecache import PdfCache, can_render
 from crecsearch.viewer.server import Viewer, load_words, make_server
 from crecsearch.viewer.trace import WordCheck, joined_columns, trace
 

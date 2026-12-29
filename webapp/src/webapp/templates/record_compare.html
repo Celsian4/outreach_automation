@@ -1,0 +1,77 @@
+{% extends "record_base.html" %}
+{% block title %}Compare settings{% endblock %}
+{% block page %}
+<section class="band">
+<form method="get" action="/record/compare" class="search compare-form">
+  <p><a class="back" href="/record">Back to the search</a></p>
+  <h1>Compare settings</h1>
+  <p class="compare-about">One search, ranked twice. Change the numbers on either side to see what they do to the list.</p>
+  <label class="ask-small" for="q">What are you looking for?</label>
+  <div class="ask-row">
+    <textarea id="q" name="q" rows="2" maxlength="2000" required>{{ q }}</textarea>
+    <button type="submit" class="primary go">Compare</button>
+  </div>
+  {% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+  {% for name, value in carried %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+  {% endfor %}
+  <div class="compare-sides">
+    {% for f in fields %}
+    <fieldset class="compare-side">
+      <legend>Side {{ f.letter }}</legend>
+      {% for name in ("cut", "mix", "focus", "cand") %}
+      <label>{{ labels[name] }}
+        <input name="{{ f.side }}_{{ name }}" type="number" min="{{ 1 if name == "cand" else 0 }}" max="{{ 10000 if name == "cand" else 100 }}" step="1" value="{{ f["values"][name] }}">
+      </label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+  </div>
+</form>
+</section>
+<main class="compare">
+  {% if saved %}<p class="message ok">{{ saved }}</p>{% endif %}
+  {% if problem %}<p class="message error">{{ problem }}</p>{% endif %}
+  {% if tabs %}
+  <nav class="tabs" aria-label="Which list to compare">
+    {% for t in tabs %}<a href="{{ t.href }}"{% if t.selected %} aria-current="true" aria-selected="true"{% endif %}>{{ t.label }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% if sides %}
+  {% if same %}<p class="same"><strong>{{ same }}</strong></p>{% else %}<p class="same"><strong>Nothing matched on either side.</strong></p>{% endif %}
+  <div class="columns">
+    {% for s in sides %}
+    <section class="column" id="side-{{ s.side }}" aria-label="Side {{ s.letter }}">
+      <h2>Side {{ s.letter }}</h2>
+      <p class="column-settings">Cutoff {{ s["values"].cut }}, meaning {{ s["values"].mix }}, best passage {{ s["values"].focus }}, {{ s["values"].cand }} considered</p>
+      <p class="steps">{{ s.matched }}. {{ s.steps }}</p>
+      {% if s.rows %}
+      <ol class="rows">
+        {% for r in s.rows %}
+        <li class="row {{ r.kind }}">
+          <span class="place">{{ r.place }}.</span>
+          <span class="what">
+            <a href="/record/debate/{{ helpers.quote(r.hit.debate.debate_id) }}?q={{ helpers.quote(q) }}">{{ r.hit.debate.heading }}</a>
+            <span class="row-meta">{{ r.date }}{% if r.citation %} · {{ r.citation }}{% endif %}</span>
+            <span class="where">{{ r.where }}</span>
+          </span>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p>Nothing matched with these settings.</p>
+      {% endif %}
+      <form method="post" action="/record/compare/save" class="save" id="save-{{ s.side }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="side" value="{{ s.side }}">
+        {% for name in ("cut", "mix", "focus", "cand") %}<input type="hidden" name="{{ name }}" value="{{ s["values"][name] }}">
+        {% endfor %}
+        <input type="hidden" name="back" value="{{ s.back }}">
+        <button type="submit" class="quiet">Use side {{ s.letter }} for every search</button>
+      </form>
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+</main>
+{% endblock %}
