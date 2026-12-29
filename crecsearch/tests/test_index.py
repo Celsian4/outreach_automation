@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import date
 
@@ -8,6 +9,7 @@ import numpy as np
 import pytest
 
 from crecsearch import index as index_mod
+from crecsearch import table as table_mod
 from crecsearch.config import DEFAULTS, Config
 from crecsearch.index import Index, IndexFilters, IndexMissing, ReadOnlyIndex, swap_in
 from crecsearch.testing import factories as f
@@ -179,6 +181,24 @@ def test_remove_source_leaves_others_untouched(ix):
     assert not (ix.home / "vectors" / "OTHER" / "2001.npy").exists()
     # the FTS index is consistent with its content table
     ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
+
+
+def test_remove_passages_keeps_the_rest_of_their_unit(ix):
+    all_ = add(ix, f.unit("K", day=date(2001, 1, 1)), ["silver coinage", "gold"], ["more silver"])
+    all_.update(add(ix, f.unit("L", day=date(2002, 1, 1)), ["silver mines"], seed=1))
+    ix.flush_shards()
+    add(ix, f.unit("P", day=date(2001, 5, 1)), ["silver pending"], seed=2)
+    ids = {r[1]: r[0] for r in ix.conn.execute("SELECT id, text FROM passages")}
+    gone = [ids["silver coinage"], ids["more silver"], ids["silver pending"]]
+    assert ix.remove_passages(gone) == 3
+    ix.flush_shards()
+    left = {r[0]: r[1] for r in ix.conn.execute("SELECT text, passage_id FROM passages")}
+    assert set(left) == {"gold", "silver mines"}
+    assert same(shard_map(ix), {p: all_[p] for p in left.values()})
+    assert _counts(ix) == {"units": 3, "debates": 2, "passages": 2}  # a unit emptied is still known
+    assert {p.text for p in ix.passages([r for r, _ in ix.fts(["silver"], ALL, 10)])} == {"silver mines"}
+    ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
+    assert ix.remove_passages(gone) == 0 and ix.remove_passages([]) == 0
 
 
 def test_remove_source_year_range(ix):
@@ -758,3 +778,305 @@ def test_fts_equal_scores_order_by_rowid(ix):
     hits = ix.fts(["wool"], ALL, 10)
     assert [h[0] for h in hits] == sorted(h[0] for h in hits)
     assert ix.fts(["wool"], ALL, 2) == hits[:2]
+
+
+# ---- keyword ranking inside the keyword index (and the small lookups beside it) -------------
+
+def reference_fts(ix: Index, words, flt, limit):
+    """The join query `fts` used before, kept here as the yardstick."""
+    expr = index_mod._match_expression(words)
+    if not expr or limit <= 0:
+        return []
+    flt = flt or IndexFilters()
+    sql = ("SELECT p.id, bm25(passages_fts) AS score FROM passages_fts "
+           "JOIN passages p ON p.id = passages_fts.rowid WHERE passages_fts MATCH ?")
+    params: list = [expr]
+    if flt.year_from is not None:
+        sql += " AND p.year >= ?"
+        params.append(flt.year_from)
+    if flt.year_to is not None:
+        sql += " AND p.year <= ?"
+        params.append(flt.year_to)
+    for col, values in (("chamber", flt.chambers), ("source", flt.sources)):
+        if values is not None:
+            values = sorted(values)
+            sql += f" AND p.{col} IN ({','.join('?' * len(values))})"
+            params += values
+    sql += " ORDER BY score, p.id LIMIT ?"
+    params.append(limit)
+    return [(rowid, -float(score)) for rowid, score in ix.conn.execute(sql, params)]
+
+
+def _fts_texts(tag: str, n: int) -> list[str]:
+    """n passages: "tariff" in all of them (1-3 times, so scores differ and some tie), "wool" in
+    every other one, "duty" in every third; padded with words no query uses."""
+    out = []
+    for i in range(n):
+        words = ["tariff"] * (1 + i % 3) + (["wool"] if i % 2 == 0 else []) + (["duty"] if i % 3 == 0 else [])
+        out.append(" ".join(words + [f"{tag}{i}w{j}" for j in range(4 + i % 5)]))
+    return out
+
+
+@pytest.fixture
+def fts_corpus(tmp_path):
+    home = tmp_path / "fts"
+    units = [
+        (f.unit("S1875", source="CRECB-scanned", day=date(1875, 2, 3), chamber="senate", edition="bound"), 12),
+        (f.unit("H1885", source="CRECB-scanned", day=date(1885, 2, 3), chamber="house", edition="bound"), 11),
+        (f.unit("G1860", source="globe", day=date(1860, 5, 1), chamber="house", edition="bound"), 9),
+        (f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound"), 8),
+    ]
+    with Index(home) as ix:
+        for seed, (u, n) in enumerate(units):
+            texts = _fts_texts(u.unit_id, n)
+            add(ix, u, texts[: n // 2], texts[n // 2:], seed=seed)
+        ix.flush_shards()
+    index = Index(home, readonly=True)
+    yield index
+    index.close()
+
+
+FTS_FILTERS = [IndexFilters(), IndexFilters(year_from=1880), IndexFilters(year_to=1875),
+               IndexFilters(chambers={"house"}), IndexFilters(sources={"statutes"}),
+               IndexFilters(1870, 1890, {"senate"}, {"CRECB-scanned", "globe"})]
+
+
+@pytest.mark.parametrize("flt", FTS_FILTERS)
+@pytest.mark.parametrize("limit", [1, 3, 500])
+def test_fts_matches_the_join_query(fts_corpus, flt, limit):
+    for words in (["tariff"], ["tariff", "wool", "duty"], ["absentword"]):
+        assert fts_corpus.fts(words, flt, limit) == reference_fts(fts_corpus, words, flt, limit)
+    assert len(reference_fts(fts_corpus, ["tariff"], IndexFilters(), 500)) == 40  # the yardstick sees them all
+
+
+def test_fts_is_right_when_the_first_look_leaves_too_few(fts_corpus, monkeypatch):
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    for flt in FTS_FILTERS:
+        for words in (["tariff"], ["tariff", "wool", "duty"]):
+            got = fts_corpus.fts(words, flt, 5)
+            assert got == reference_fts(fts_corpus, words, flt, 5) == filtered_by_hand(fts_corpus, words, flt, 5)
+
+
+@pytest.fixture
+def fts_few_pass(tmp_path):
+    """600 Record passages and 3 from the Statutes, all with "tariff"; the statutes rank last (one
+    "tariff" in a long passage), so a Statutes filter passes none of the best few hundred."""
+    home = tmp_path / "few"
+    record = f.unit("R1880", source="CRECB-scanned", day=date(1880, 2, 3), chamber="senate", edition="bound")
+    law = f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound")
+    with Index(home) as ix:
+        texts = _fts_texts("r", 600)
+        add(ix, record, texts[:300], texts[300:], seed=1)
+        add(ix, law, [f"tariff {' '.join(f'law{i}w{j}' for j in range(40 + i))}" for i in range(3)], seed=2)
+        ix.flush_shards()
+    index = Index(home, readonly=True)
+    yield index
+    index.close()
+
+
+def filtered_by_hand(ix: Index, words, flt, limit):
+    """A second yardstick that shares no query with `fts`'s joined one: every match ranked with no
+    filter, the filter applied here."""
+    ranked = ix.fts(words, None, 10 ** 6)
+    meta = ix.passage_meta(r for r, _ in ranked)
+    return [(r, score) for r, score in ranked if index_mod._passes(meta[r], flt)][:limit]
+
+
+def _keyword_statements(ix: Index, run) -> list[str]:
+    """What `run` returned, and the statements it sent to the keyword index."""
+    seen: list[str] = []
+    ix.conn.set_trace_callback(seen.append)
+    try:
+        got = run()
+    finally:
+        ix.conn.set_trace_callback(None)
+    return got, [s for s in seen if "passages_fts MATCH" in s]
+
+
+READS_PASSAGE_ROWS = re.compile(r"\b(FROM|JOIN) passages\b(?!_)")
+
+
+@pytest.fixture
+def fts_mixed(tmp_path):
+    """Laws of two kinds turn about in one volume, after a Record unit: 40 private laws that say
+    "tariff" three times, and between them 40 public laws that say it once in a long passage, so a
+    public-law filter passes none of the best matches."""
+    home = tmp_path / "mixed"
+    record = f.unit("R1880", source="CRECB-scanned", day=date(1880, 2, 3), chamber="senate", edition="bound")
+    law = f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound")
+    with Index(home) as ix:
+        add(ix, record, _fts_texts("r", 30), seed=1)
+        dps = []
+        for i in range(80):
+            private = i % 2 == 0
+            d = f.replace(f.debate(law, i), chamber="private-law" if private else "public-law")
+            text = "tariff tariff tariff p%d" % i if private else "tariff " + " ".join(f"law{i}w{j}" for j in range(30 + i))
+            dps.append((d, [f.passage(d, 0, text)]))
+        ix.add(law, dps, f.vectors_for(dps, seed=2))
+        ix.flush_shards()
+    index = Index(home, readonly=True)
+    yield index
+    index.close()
+
+
+def _all_statements(ix: Index, run):
+    """What `run` returned, and every statement it sent to the database."""
+    seen: list[str] = []
+    ix.conn.set_trace_callback(seen.append)
+    try:
+        return run(), seen
+    finally:
+        ix.conn.set_trace_callback(None)
+
+
+@pytest.mark.parametrize("flt", FTS_FILTERS)
+def test_fts_reads_no_row_of_the_passages_table(fts_corpus, monkeypatch, flt):
+    # which passages pass a filter comes from the passage table in memory, however few pass
+    fts_corpus.table()
+    for least in (index_mod._FTS_FETCH_MIN, 2):
+        monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", least)
+        for words in (["tariff"], ["tariff", "wool", "duty"]):
+            got, seen = _all_statements(fts_corpus, lambda: fts_corpus.fts(words, flt, 5))
+            assert got == reference_fts(fts_corpus, words, flt, 5)
+            assert [s for s in seen if READS_PASSAGE_ROWS.search(s)] == []
+
+
+def test_fts_ranks_only_the_stretch_a_source_sits_in(fts_few_pass):
+    # the three Statutes passages come after 600 of the Record: only their rowids are ranked
+    fts_few_pass.table()
+    flt = IndexFilters(sources={"statutes"})
+    first, last = fts_few_pass.conn.execute("SELECT min(id), max(id) FROM passages WHERE source='statutes'").fetchone()
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 2))
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 2) == filtered_by_hand(fts_few_pass, ["tariff"], flt, 2)
+    assert len(got) == 2 and len(statements) == 1
+    assert f"rowid BETWEEN {first} AND {last}" in statements[0] and "JOIN passages" not in statements[0]
+
+
+@pytest.mark.parametrize("flt", [IndexFilters(year_from=1900), IndexFilters(chambers={"house"}),
+                                 IndexFilters(sources={"nosuch"})])
+def test_fts_asks_the_keyword_index_nothing_when_no_passage_passes(fts_few_pass, flt):
+    fts_few_pass.table()
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 2))
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 2) == [] and statements == []
+
+
+def test_fts_takes_every_match_of_a_stretch_once_when_few_of_its_best_pass(fts_mixed, monkeypatch):
+    # public laws rank below the private laws they sit between: one ranked look at the stretch, then
+    # one pass over its matches, the filter applied from memory (never a join to `passages`, never
+    # a look at the Record's rows before the laws)
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    fts_mixed.table()
+    flt = IndexFilters(chambers={"public-law"}, sources={"statutes"})
+    first, last = fts_mixed.conn.execute("SELECT min(id), max(id) FROM passages WHERE chamber='public-law'").fetchone()
+    for limit, found in ((2, 2), (5, 5)):
+        got, statements = _keyword_statements(fts_mixed, lambda: fts_mixed.fts(["tariff"], flt, limit))
+        assert got == reference_fts(fts_mixed, ["tariff"], flt, limit) == filtered_by_hand(fts_mixed, ["tariff"], flt, limit)
+        assert len(got) == found and len(statements) == 2
+        assert all(f"rowid BETWEEN {first} AND {last}" in s and "JOIN passages" not in s for s in statements)
+        assert "LIMIT" in statements[0] and "LIMIT" not in statements[1]
+    # a ranked look that takes in every match of the stretch needs no second pass
+    got, statements = _keyword_statements(fts_mixed, lambda: fts_mixed.fts(["tariff"], flt, 60))
+    assert got == reference_fts(fts_mixed, ["tariff"], flt, 60) and len(got) == 40 and len(statements) == 1
+    # when enough of the best do pass, the ranked look is all there is
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2000)
+    got, statements = _keyword_statements(fts_mixed, lambda: fts_mixed.fts(["tariff"], flt, 5))
+    assert got == reference_fts(fts_mixed, ["tariff"], flt, 5) and len(statements) == 1
+
+
+def test_fts_breaks_ties_by_rowid_when_every_match_of_a_stretch_is_taken(tmp_path, monkeypatch):
+    # 350 public laws with the very same words score the same: the earliest win, as in a ranked look
+    home = tmp_path / "ties"
+    law = f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound")
+    with Index(home) as ix:
+        dps = []
+        for i in range(700):
+            private = i % 2 == 0
+            d = f.replace(f.debate(law, i), chamber="private-law" if private else "public-law")
+            dps.append((d, [f.passage(d, 0, "tariff tariff tariff" if private else "tariff on wool and woolens")]))
+        ix.add(law, dps, f.vectors_for(dps, seed=2))
+        ix.flush_shards()
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    monkeypatch.setattr(index_mod, "_FTS_READ_ROWS", 7)     # several chunks, each cut to the best so far
+    flt = IndexFilters(chambers={"public-law"})
+    with Index(home, readonly=True) as ix:
+        public = [r[0] for r in ix.conn.execute("SELECT id FROM passages WHERE chamber='public-law' ORDER BY id")]
+        for limit in (3, 10, 39):
+            got, statements = _keyword_statements(ix, lambda: ix.fts(["tariff"], flt, limit))
+            assert len(statements) == 2 and "LIMIT" not in statements[1]      # every match was taken, unranked
+            assert len({score for _rowid, score in got}) == 1                 # all tied
+            assert [rowid for rowid, _score in got] == public[:limit]
+            assert got == reference_fts(ix, ["tariff"], flt, limit)
+
+
+def test_fts_is_right_when_a_filter_s_passages_lie_in_several_stretches(fts_corpus, monkeypatch):
+    # every gap its own stretch, and none: the same rows either way
+    for share in (10 ** 9, 1):
+        monkeypatch.setattr(table_mod, "GAP_SHARE", share)
+        table_mod._tables.clear()
+        for least in (2, 2000):
+            monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", least)
+            for flt in FTS_FILTERS:
+                for words in (["tariff"], ["tariff", "wool", "duty"]):
+                    for limit in (1, 5, 500):
+                        assert fts_corpus.fts(words, flt, limit) == reference_fts(fts_corpus, words, flt, limit) \
+                            == filtered_by_hand(fts_corpus, words, flt, limit)
+    table_mod._tables.clear()
+
+
+def test_fts_ranks_once_when_the_filter_passes_enough(fts_few_pass):
+    flt = IndexFilters(sources={"CRECB-scanned"})
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], flt, 50))
+    assert got == reference_fts(fts_few_pass, ["tariff"], flt, 50) and len(got) == 50
+    assert len(statements) == 1 and "JOIN passages" not in statements[0]
+    got, statements = _keyword_statements(fts_few_pass, lambda: fts_few_pass.fts(["tariff"], None, 700))
+    assert len(got) == 603 and len(statements) == 1     # every match, and the ranking ran dry: no second look
+
+
+def test_fts_ranks_without_joining_passages(fts_corpus):
+    seen: list[str] = []
+    fts_corpus.conn.set_trace_callback(seen.append)
+    try:
+        assert len(fts_corpus.fts(["tariff"], None, 3)) == 3
+    finally:
+        fts_corpus.conn.set_trace_callback(None)
+    assert seen and not any("JOIN passages" in s for s in seen)
+
+
+def test_passage_meta_passage_and_chambers(fts_corpus):
+    rowid, _ = fts_corpus.fts(["tariff"], IndexFilters(sources={"statutes"}), 1)[0]
+    p = fts_corpus.passages([rowid])[0]
+    assert fts_corpus.passage_meta([rowid, 10 ** 9]) == {rowid: ("statutes", 1890, "public-law")}
+    assert fts_corpus.passage(p.passage_id) == p
+    assert fts_corpus.passage("nope") is None
+    assert fts_corpus.chambers() == {"CRECB-scanned": {"senate", "house"}, "globe": {"house"},
+                                     "statutes": {"public-law"}}
+
+
+def test_required_phrases_must_all_be_in_a_match(ix):
+    add(ix, f.unit("U1"), ["free silver coinage", "silver that is free", "free silver and the gold standard",
+                           "the gold standard alone"])
+
+    def texts(terms, phrases, flt=ALL):
+        return sorted(p.text for p in ix.passages([r for r, _ in ix.fts(terms, flt, 10, phrases=phrases)]))
+
+    assert texts([], ["free silver"]) == ["free silver and the gold standard", "free silver coinage"]
+    assert texts(["gold"], ["free silver"]) == ["free silver and the gold standard", "free silver coinage"]
+    assert texts([], ["free silver", "gold standard"]) == ["free silver and the gold standard"]
+    assert texts(["free"], ["silver gold"]) == []
+    assert texts([], ["free silver"], IndexFilters(sources={"globe"})) == []
+
+
+def test_phrase_rows_are_every_passage_with_all_the_phrases(ix):
+    add(ix, f.unit("U1"), ["free silver coinage", "silver that is free", "free silver and the gold standard"])
+    by_text = {p.text: r for r in range(1, 4) for p in ix.passages([r])}
+    rows = ix.phrase_rows(["free silver"])
+    assert rows.dtype == np.int64
+    assert rows.tolist() == sorted([by_text["free silver coinage"], by_text["free silver and the gold standard"]])
+    assert ix.phrase_rows(["free silver", "gold standard"]).tolist() == [by_text["free silver and the gold standard"]]
+    assert ix.phrase_rows(["no such words"]).tolist() == []
+
+
+def test_very_many_phrases(ix):
+    add(ix, f.unit("U1"), ["word17 appears"])
+    many = [f"word{i}" for i in range(700)]
+    assert ix.phrase_rows(many).tolist() == [] and ix.fts(["word17"], ALL, 10, phrases=many) == []

@@ -142,6 +142,11 @@ class ScannedSource:
     name = "CRECB-scanned"
     edition = "bound"
     years = (SCANNED_FROM, DIGITAL_BOUND_FROM - 1)
+    # how the source describes itself to people searching (crecsearch.groups.source_info)
+    label = "Congressional Record (bound volumes)"
+    about = "The official record of what was said in Congress, as printed in the permanent bound volumes."
+    text_from = "Text read from GovInfo's scans of the printed pages, so some words are misread."
+    cite = "1 Cong. Rec. 5 (1873)"
 
     def __init__(self, *, today: Callable[[], date] = date.today):
         self.today = today

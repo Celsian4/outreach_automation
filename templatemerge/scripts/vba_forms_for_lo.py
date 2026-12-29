@@ -1,6 +1,7 @@
 """Turn the windows' code (vba/TMForm.txt, vba/TMViewForm.txt) into class modules LibreOffice can run.
 
-Usage: python3 scripts/vba_forms_for_lo.py OUT_DIR
+Usage: python3 scripts/vba_forms_for_lo.py OUT_DIR [WINDOW.txt ...]
+Any other window's code named after OUT_DIR (the contact book's) is turned into a class too.
 LibreOffice has no UserForms, so each window's code becomes a class of the same name whose form
 is a TMFakeFormHost and whose controls are TMFakeControls (vba/lo-stubs). scripts/check_vba.sh
 then runs TM_FormTests against them. Only for the automated check: never import the output.
@@ -61,9 +62,10 @@ def convert(name: str, text: str) -> str:
 def main() -> int:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("TMForm", "TMViewForm"):
-        source = (ROOT / "vba" / f"{name}.txt").read_text(encoding="ascii")
-        (out / f"{name}.cls").write_text(convert(name, source), encoding="ascii", newline="\r\n")
+    paths = [ROOT / "vba" / "TMForm.txt", ROOT / "vba" / "TMViewForm.txt", *map(Path, sys.argv[2:])]
+    for path in paths:
+        source = path.read_text(encoding="ascii")
+        (out / f"{path.stem}.cls").write_text(convert(path.stem, source), encoding="ascii", newline="\r\n")
     return 0
 
 

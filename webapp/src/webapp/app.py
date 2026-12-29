@@ -34,6 +34,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
+from . import compare, corrections, history, pagepane
 from . import search as record_search
 
 HERE = Path(__file__).parent
@@ -49,6 +50,7 @@ _MB = 1 << 20
 # Suggestions for the batch page's Font box (any font name can be typed).
 FONT_CHOICES = ["same as template", "Aptos", "Arial", "Calibri", "Cambria", "Georgia", "Segoe UI",
                 "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"]
+CORRECTION_BODY = 1024 * 1024  # one passage's corrected text, as a form sends it
 SMALL_BODY = 64 * 1024  # sign-in, settings and button forms
 FORM_OVERHEAD = _MB  # multipart headers and fields around the uploaded bytes
 # Upper bounds, so one account can't switch off lockout or rate limiting, or lift the
@@ -72,10 +74,24 @@ SETTING_MAX = {
     "search_year_from": 2100,
     "search_slow_ms": 600000,
     "update_hour": 23,
+    "search_year_to": 2100,
+    "search_keep": 5000,
+    "search_history_keep": 5000,
+    "search_kept_lists": 200,
+    "search_page_cache_mb": 100000,
+    "search_passages": 3,
+    "search_excerpt_chars": 2000,
+    "search_page_wait_s": 600,
 }
-# Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, first Record year).
+# Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, no year limit,
+# no past searches kept).
 SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
-               "search_year_from": 1873, "search_slow_ms": 100}
+               "search_year_from": 0, "search_year_to": 0, "search_slow_ms": 100,
+               "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
+               "search_page_wait_s": 5}
+SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
+SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")  # everything else is a whole number
+_SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
 FORM_EXPIRED_MESSAGE = "The form expired. Reload the page and try again."
@@ -91,7 +107,8 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
-_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$|^/record/export\.xlsx$")
+_DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$|^/record/export\.xlsx$"
+                            r"|^/record/page\.png$")
 _UPLOAD_PATH = re.compile(r"^/batches(/[^/]+/files)?$")
 _HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _ERROR_TEXT = {400: "That request couldn't be handled.", 403: FORM_EXPIRED_MESSAGE,
@@ -111,10 +128,22 @@ SETTING_LABELS = {
     "audit_days": "Keep the sign-in and account log this many days",
     "search_meaning_pct": "Record search: percent weight on meaning (the rest is keywords)",
     "search_candidates": "Record search: passages considered per search",
-    "search_results": "Record search: debates shown per search",
+    "search_results": "Record search: results shown at a time",
     "search_focus_pct": "Record search: percent weight on the best passage (the rest is debate focus)",
     "search_match_threshold_pct": "Record search: a passage matches at this percent of the best score",
-    "search_year_from": "Record search: first year offered in the form",
+    "search_year_from": "Record search: first year filled in on the form (0 = no limit)",
+    "search_year_to": "Record search: last year filled in on the form (0 = no limit)",
+    "search_keep": "Record search: most results kept for one search",
+    "search_default_sources": "Record search: sources ticked to begin with, separated by commas (blank = all)",
+    "search_hide_index_pages": "Record search: hide index and table pages",
+    "search_private_laws": "Record search: include private laws",
+    "search_history_keep": "Record search: past searches remembered for each person",
+    "search_kept_lists": "Record search: ranked lists kept in memory",
+    "search_page_cache_mb": "Record search: space for page images (MB)",
+    "search_page_wait_s": "Record search: longest wait for a page image to download (seconds)",
+    "search_passages": "Record search: passages shown for each result",
+    "search_excerpt_chars": "Record search: length of an excerpt (characters)",
+    "search_corrector_name": "Record search: name on corrections made on a site without accounts",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
     "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
                    "(a change takes effect after running update.sh on the server)",
@@ -188,11 +217,13 @@ class _RateLimiter:
 
 
 class _Site:
-    def __init__(self, data_dir: Path, secret: str, clock, trusted):
+    def __init__(self, data_dir: Path, secret: str, clock, trusted, local: bool = False):
         self.data_dir = Path(data_dir)
         self.secret = secret
         self.clock = clock
         self.trusted = trusted
+        self.local = local  # the search site on one computer: no sign-in, this computer only
+        self.local_token = secrets.token_urlsafe(32)  # stands in for a session; new at each start
         self.store = BatchStore(self.data_dir / BATCHES)
         self.limiter = _RateLimiter()
         self._locks: dict[str, threading.Lock] = {}
@@ -246,6 +277,32 @@ class _TooLarge(Exception):
     pass
 
 
+LOCAL_ONLY_MESSAGE = "This site only answers on this computer."
+_LOOPBACK = (ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1"))
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+def _local_refusal(scope) -> Response | None:
+    """Local mode's answer to a request it will not serve, or None to go on. It serves this
+    computer's own browser only: the caller's address and the name it asked for must both be
+    this computer's (the name check stops another site's address being pointed here), and
+    another site's page may link here but not fetch from here in the background."""
+    headers = {k.lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+    host = headers.get(b"host", "").strip().lower()
+    name = host[:host.index("]") + 1] if host.startswith("[") and "]" in host else host.split(":")[0]
+    peer = _ip((scope.get("client") or ("", 0))[0] or "")
+    background = (headers.get(b"sec-fetch-site") == "cross-site"
+                  and headers.get(b"sec-fetch-mode", "navigate") != "navigate")
+    if peer not in _LOOPBACK or name not in _LOCAL_HOSTS or background:
+        return Response(LOCAL_ONLY_MESSAGE, status_code=403, media_type="text/plain")
+    path = scope["path"]
+    if path == "/":
+        return RedirectResponse("/record", status_code=303)
+    if not (path in ("/record", "/settings") or path.startswith(("/record/", "/static/"))):
+        return Response(_ERROR_TEXT[404], status_code=404, media_type="text/plain")
+    return None
+
+
 class _Guard:
     """Security headers on every response, sign-in before any route, request body caps."""
 
@@ -263,11 +320,18 @@ class _Guard:
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     headers[name] = value
-                if not path.startswith("/static/"):
-                    headers["Cache-Control"] = "no-store"
+                if not path.startswith("/static/") and not (path == "/record/page.png" and message["status"] == 200):
+                    headers["Cache-Control"] = "no-store"   # a page picture says for itself how long it keeps
             await send(message)
 
-        if not (path == "/login" or path.startswith("/static/")):
+        if self.site.local:
+            refusal = _local_refusal(scope)
+            if refusal is not None:
+                return await refusal(scope, receive, send_secure)
+            scope.setdefault("state", {})
+            scope["state"]["user"] = "local"
+            scope["state"]["token"] = self.site.local_token
+        elif not (path == "/login" or path.startswith("/static/")):
             cookies = Request(scope).cookies
             token = cookies.get(SESSION_COOKIE)
             user = await run_in_threadpool(self.site.session_user, token)
@@ -284,7 +348,7 @@ class _Guard:
         if scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send_secure)
 
-        limit = SMALL_BODY
+        limit = CORRECTION_BODY if path == "/record/correct" else SMALL_BODY
         if _UPLOAD_PATH.match(path):
             limit = await run_in_threadpool(self.site.setting_int, "max_batch_mb") * _MB + FORM_OVERHEAD
         too_large = Response("That upload is too large for this site's limits.",
@@ -404,12 +468,33 @@ def _has_errors(status) -> bool:
     return status.state == "failed" or bool(_report_errors(status.report_text))
 
 
-def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
+def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
+    """Check a posted settings form: (values to store, messages). With ``names``, only those
+    settings are read, so a page that changes a few of them can use the same rules."""
     values, errors = {}, []
     for name in db.DEFAULTS:
+        if names is not None and name not in names:
+            continue
         raw = form.get(name)
         text = raw.strip() if isinstance(raw, str) else ""
         label = SETTING_LABELS.get(name, name)
+        if name in SETTING_FLAGS:  # an unticked box sends nothing
+            values[name] = "1" if text == "1" else "0"
+            continue
+        if name == "search_default_sources":
+            wanted = [part.strip() for part in text.split(",") if part.strip()]
+            if len(text) > 2000 or not all(_SOURCE_NAME.match(part) for part in wanted):
+                errors.append(f"{label}: enter source names (letters, digits, dots, dashes) "
+                              "with commas between them, or leave it blank.")
+            else:
+                values[name] = ",".join(wanted)
+            continue
+        if name == "search_corrector_name":
+            if not text or len(text) > 60 or not text.isprintable():
+                errors.append(f"{label}: enter a name of up to 60 characters.")
+            else:
+                values[name] = text
+            continue
         if name == "helo_name":
             labels = text.rstrip(".").split(".") if text else []
             if text and (len(text) > 253 or not all(_HOST_LABEL.match(p) for p in labels)):
@@ -422,7 +507,8 @@ def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
             errors.append(f"{label}: enter a whole number from {low:,} to {top:,}.")
         else:
             values[name] = str(int(text))
-    if not errors and int(values["max_file_mb"]) > int(values["max_batch_mb"]):
+    if (not errors and "max_file_mb" in values and "max_batch_mb" in values
+            and int(values["max_file_mb"]) > int(values["max_batch_mb"])):
         errors.append("The largest file can't be bigger than what a whole batch can hold.")
     return values, errors
 
@@ -431,7 +517,8 @@ def _validate_settings(form) -> tuple[dict[str, str], list[str]]:
 
 def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, clock=datetime.now,
                trusted_proxies: str | None = None, record_home: Path | None = None,
-               embedder_factory=None) -> FastAPI:
+               embedder_factory=None, local: bool = False, page_download=None, page_fetch=None,
+               warm: bool = False) -> FastAPI:
     """Build the website. Refuses to start without a server secret of at least 16 characters.
 
     ``trusted_proxies``: comma-separated addresses/networks whose X-Forwarded-For is believed
@@ -439,11 +526,17 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     ``record_home``: the Record index folder (default: ``<data_dir>/record/current``).
     ``embedder_factory(model, dims)``: builds the query embedder, lazily, once (default: the
     real model; tests pass a fake).
+    ``local``: the search site on one computer (see ``webapp.local``): no sign-in, answers only
+    this computer's own browser, and only the Record search and its settings exist.
+    ``page_download(url)``, ``page_fetch(url)``: fetch a GovInfo PDF / an Internet Archive page
+    image for "See it on the page" (default: the real downloads; tests pass stand-ins).
+    ``warm``: in local mode, load the search model in the background at start, so the first
+    search does not wait for it (the status line reads "Loading the search model" meanwhile).
     """
     secret = auth.server_secret(secret)
     if trusted_proxies is None:
         trusted_proxies = os.environ.get(TRUSTED_PROXIES_ENV, DEFAULT_TRUSTED_PROXIES)
-    site = _Site(Path(data_dir), secret, clock, _parse_networks(trusted_proxies))
+    site = _Site(Path(data_dir), secret, clock, _parse_networks(trusted_proxies), local=local)
     site.connect().close()  # create the database now, not on the first request
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -453,11 +546,16 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     app.add_middleware(_Guard, site=site)
     record_dir = Path(record_home) if record_home is not None else site.data_dir / "record" / "current"
+    app.state.record_home = record_dir
+    shown_settings = [n for n in db.DEFAULTS if not local or n.startswith("search_")]
 
     def render(request: Request, name: str, context: dict | None = None, status_code: int = 200):
         token = getattr(request.state, "token", None)
-        ctx = {"user": getattr(request.state, "user", None),
+        ctx = {"user": getattr(request.state, "user", None), "local": local,
+               "layout": "record_base.html" if local else "base.html",
                "csrf": auth.csrf_token(token, secret=secret) if token else None}
+        if local or name.startswith("record"):  # the search site's pages carry its status line
+            ctx["status"] = app.state.record.status()
         ctx.update(context or {})
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
@@ -482,10 +580,20 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         message = _ERROR_TEXT.get(exc.status_code, "That request couldn't be handled.")
         if request.url.path.endswith("/status"):
             return JSONResponse({"detail": message}, status_code=exc.status_code)
-        return render(request, "base.html", {"error": message}, exc.status_code)
+        search_site = local or request.url.path == "/record" or request.url.path.startswith("/record/")
+        return render(request, "record_base.html" if search_site else "base.html", {"error": message},
+                      exc.status_code)
 
-    record_search.add_routes(app, site=site, render=render, record_home=record_dir,
-                             embedder_factory=embedder_factory)
+    app.state.record = record_search.add_routes(app, site=site, render=render, record_home=record_dir,
+                                                embedder_factory=embedder_factory, warm=warm)
+    app.state.corrections = corrections.add_routes(app, site=site, render=render, require_csrf=require_csrf,
+                                                   search=app.state.record, watch=warm and local)
+    app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
+                                         download=page_download, fetch=page_fetch, corrections=app.state.corrections,
+                                         csrf=lambda request: auth.csrf_token(request.state.token, secret=secret))
+    history.add_routes(app, site=site, render=render, require_csrf=require_csrf)
+    compare.add_routes(app, site=site, render=render, require_csrf=require_csrf, search=app.state.record,
+                       validate=_validate_settings)
 
     # --- sign-in -------------------------------------------------------------------------
 
@@ -776,8 +884,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
-                   "number": n != "helo_name", "max": SETTING_MAX.get(n),
-                   "min": SETTING_MIN.get(n, 1)} for n in db.DEFAULTS]
+                   "kind": "flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT else "number",
+                   "max": SETTING_MAX.get(n), "min": SETTING_MIN.get(n, 1)} for n in shown_settings]
         index_settings = record_search.index_settings(record_dir)
         return render(request, "settings.html",
                       {"fields": fields, "errors": list(errors), "index_settings": index_settings,
@@ -787,7 +895,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     def settings_get(request: Request):
         conn = site.connect()
         try:
-            values = {n: db.get_setting(conn, n) for n in db.DEFAULTS}
+            values = {n: db.get_setting(conn, n) for n in shown_settings}
         finally:
             conn.close()
         return settings_page(request, values)
@@ -796,9 +904,9 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     async def settings_post(request: Request):
         form = await request.form()
         require_csrf(request, form.get("csrf") if isinstance(form.get("csrf"), str) else "")
-        values, errors = _validate_settings(form)
+        values, errors = _validate_settings(form, names=set(shown_settings))
         if errors:
-            shown = {n: form.get(n) if isinstance(form.get(n), str) else "" for n in db.DEFAULTS}
+            shown = {n: form.get(n) if isinstance(form.get(n), str) else "" for n in shown_settings}
             return settings_page(request, shown, errors=errors, status_code=400)
 
         def store():

@@ -10,7 +10,7 @@ the first time.
 
 ## 1. Get the files
 
-1. Open <https://github.com/Celsian4/outreach_automation/tree/feature/templatemerge> (sign in to GitHub),
+1. Open <https://github.com/Celsian4/outreach_automation> (sign in to GitHub),
    click **Code > Download ZIP**, and unzip it, for example to
    `Documents\TemplateMerge`.
    If you were sent a link to another branch (a version that isn't merged into this one yet,

@@ -14,12 +14,19 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_globe_ocr.sh"
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash")
 
 OCR = '''import os, sys, time
-if "--watch" in sys.argv:
+if "--left" in sys.argv:
+    print(open("left").read().split()[0])
+elif "--watch" in sys.argv:
     print("bar", flush=True)
     time.sleep(float(os.environ.get("BAR_SECONDS", "0")))
 else:
     print("unbuffered=" + os.environ.get("PYTHONUNBUFFERED", ""))
     print("a.pdf: 32/99 pages (1.0 s a page lately)")
+    if os.path.exists("left"):  # each round leaves what the next number says
+        with open("rounds", "a") as f:
+            f.write("x")
+        rest = open("left").read().split()[1:]
+        open("left", "w").write(" ".join(rest or ["0"]))
 '''
 UV = '''#!{python}
 import pathlib, sys
@@ -35,7 +42,7 @@ if any("genai-vllm-server" in a for a in sys.argv):
     (site / "vllm-0.19.0.dist-info").mkdir(exist_ok=True)
     (site / "vllm-0.19.0.dist-info" / "METADATA").write_text("Metadata-Version: 2.1\\nName: vllm\\nVersion: 0.19.0\\n")
 exe = env / "bin" / "paddleocr"
-exe.write_text("#!/bin/sh\\ncommand -v paddlex > {home}/server-up\\n")
+exe.write_text("#!/bin/sh\\ncommand -v paddlex > {home}/server-up\\nexec /bin/sleep 60\\n")
 exe.chmod(0o755)
 (env / "bin" / "paddlex").write_text("#!/bin/sh\\n")
 (env / "bin" / "paddlex").chmod(0o755)
@@ -173,6 +180,28 @@ def test_nothing_is_saved_when_drive_is_short_of_room(colab):
     colab.run("start", "1", ENVS="none")
     r = colab.run("save", ENVS_FREE_GB="999999")
     assert "not saving" in r.stdout and colab.copies() == []
+
+
+@pytest.mark.parametrize("left, code, rounds", [("9 0", 0, 1), ("9 4 0", 0, 2), ("9 4 4 4", 1, 2)])
+def test_run_waits_for_the_pages_and_tries_the_failed_ones_once_more(colab, left, code, rounds):
+    (colab.drive / "left").write_text(left)
+    r = colab.run("run", "1", ENVS="none", BAR_SECONDS="60")  # the bar would go on for ever
+    assert r.returncode == code, r.stdout + r.stderr
+    assert (colab.drive / "rounds").read_text() == "x" * rounds
+    assert ("4 pages could not be read" in r.stdout) == bool(code)
+    pid = int((colab.disk / "logs" / "server.pid").read_text())
+    os.kill(pid, 0)  # still up
+    assert colab.run("stop-server").returncode == 0
+
+    def gone():
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        stat = Path(f"/proc/{pid}/stat")
+        return stat.exists() and stat.read_text().split()[2] == "Z"
+    wait_for(gone)
+    assert not (colab.disk / "logs" / "server.pid").exists()
 
 
 def test_stopping_the_cell_closes_only_the_bar(colab):

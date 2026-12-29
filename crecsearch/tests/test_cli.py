@@ -679,15 +679,19 @@ def test_no_index_pages_leaves_the_globe_pdfs_front_matter_out(env, capsys):
     src.imported = True
     assert env("index", "--source", "FAKEB") == 0
     db = sqlite3.connect(env.home / "record.db")
-    db.execute("UPDATE passages SET chamber='index'")
-    db.commit()
+
+    def chamber(name: str) -> None:  # as the indexer writes it: a passage's chamber is its debate's
+        db.execute("UPDATE debates SET chamber=?", (name,))
+        db.execute("UPDATE passages SET chamber=?", (name,))
+        db.commit()
+
+    chamber("index")
     capsys.readouterr()
     assert env("search", "tariff") == 0
     assert "\n1. " in capsys.readouterr().out
     assert env("search", "tariff", "--no-index-pages") == 0
     assert "No debates found" in capsys.readouterr().out
-    db.execute("UPDATE passages SET chamber='unknown'")
-    db.commit()
+    chamber("unknown")
     db.close()
     assert env("search", "tariff", "--no-index-pages") == 0
     assert "\n1. " in capsys.readouterr().out
@@ -808,3 +812,14 @@ def test_search_session_sees_sources_indexed_while_it_runs(env, capsys):
 def test_search_session_without_an_index_does_not_load_the_model(env, capsys):
     assert env("search") == 1
     assert "No index" in capsys.readouterr().err and env.embedders == 0
+
+
+def test_search_session_keeps_the_quotes_around_a_phrase(env, capsys):
+    """The quotes make the phrase required, so they must reach the search."""
+    _indexed(env, capsys)
+    env.lines = ['"no such phrase" tariff', 'Lincoln\'s "tariff" -n 1', '"tariff" --chamber "senate" --from "1800"']
+    assert env("search") == 0
+    out, err = capsys.readouterr()
+    assert "No debates found for '\"no such phrase\" tariff'" in out
+    assert "1 debates for 'Lincoln\\'s \"tariff\"'" in out or '1 debates for \'Lincoln\\\'s "tariff"\'' in out
+    assert err == ""  # an option's value may be quoted, as before

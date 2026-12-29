@@ -22,6 +22,7 @@ from typing import Iterable, Iterator, Sequence
 
 import numpy as np
 
+from crecsearch import table as table_mod
 from crecsearch.config import DEFAULTS, Config
 from crecsearch.model import Debate, Passage, Unit
 
@@ -31,6 +32,9 @@ OLD_AFTER_SECONDS = 600
 _READ_TRIES = 5
 _OPEN_TRIES = 5
 _CHUNK = 500
+_FTS_FETCH_MIN = 2000  # ranked keyword rows of a mixed stretch checked against the filters, at least
+_FTS_READ_ROWS = 100_000  # unranked matches taken at a time
+_FTS_MATCHES = "SELECT rowid, bm25(passages_fts) AS score FROM passages_fts WHERE passages_fts MATCH ?"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS units(
@@ -68,6 +72,7 @@ CREATE TABLE IF NOT EXISTS pending_vectors(
 CREATE TABLE IF NOT EXISTS shards(
     source TEXT NOT NULL, year INTEGER NOT NULL, rows INTEGER NOT NULL,
     gen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source, year));
+CREATE TABLE IF NOT EXISTS retexting(passage_id TEXT PRIMARY KEY);
 """
 
 _UNIT_COLS = ("source, unit_id, package_id, date, congress, session, chamber, edition, volume, "
@@ -151,14 +156,31 @@ def _passage(row) -> Passage:
                    pdf_url=pdf_url, scanned=bool(scanned))
 
 
-def _match_expression(terms: Iterable[str]) -> str:
-    """Plain words to an FTS5 expression: each word a quoted string, OR-joined."""
+def _match_expression(terms: Iterable[str], phrases: Iterable[str] = ()) -> str:
+    """Plain words to an FTS5 expression: each word a quoted string, OR-joined. `phrases`: words
+    in a row that a match must have, every one of them; the terms then only add to its score."""
+    phrases = list(phrases)
+    required, either = _joined(phrases, " AND "), _joined(terms, " OR ")
+    if required and either:
+        # a phrase stands beside the terms too: a match need not have any of them
+        return f"{required} AND ({_joined(phrases[:1], '')} OR {either})"
+    return required or either
+
+
+def _joined(terms: Iterable[str], joint: str) -> str:
     seen: dict[str, None] = {}
     for term in terms:
         term = term.strip()
         if term:
             seen.setdefault(term, None)
-    return " OR ".join('"' + t.replace('"', '""') + '"' for t in seen)
+    return joint.join('"' + t.replace('"', '""') + '"' for t in seen)
+
+
+def _passes(meta: tuple[str, int, str], f: "IndexFilters") -> bool:
+    source, year, chamber = meta
+    return ((f.year_from is None or year >= f.year_from) and (f.year_to is None or year <= f.year_to)
+            and (f.chambers is None or chamber in f.chambers)
+            and (f.sources is None or source in f.sources))
 
 
 def _check_name(source: str) -> None:
@@ -226,10 +248,14 @@ class Index:
             (self.home / "vectors").mkdir(exist_ok=True)
             self.conn = sqlite3.connect(self.home / DB_NAME, isolation_level=None,
                                         check_same_thread=False, timeout=30)
+            self._dir_fd = os.open(self.home, os.O_RDONLY)
+            before = self._stamp()[:-1]
             self.conn.executescript(_SCHEMA)
+            after = self._stamp()[:-1]
+            if after != before:     # tables an older index lacks were added: no passage changed
+                table_mod.carry((*before, 0), (*after, 0))
             self.config = Config(self.conn)
             self._recover()
-            self._dir_fd = os.open(self.home, os.O_RDONLY)
         except BaseException:
             self.close()
             raise
@@ -368,6 +394,79 @@ class Index:
             c.execute("ROLLBACK")
             raise
 
+    def set_texts(self, changes: Sequence[tuple[str, str]], vectors: np.ndarray) -> None:
+        """Give stored passages another text: [(passage_id, new text)] and one vector for each.
+
+        The vectors are written first and the texts (with their keyword rows) after them, in one
+        transaction. Stopped in between, a passage has its old text and perhaps the new vector: it
+        stays in `unfinished_texts`, and must be given a text (the same one will do) again. Nothing
+        else about a passage changes, so the passage table in memory stays good and is carried over
+        to the new state of the index."""
+        self._writable()
+        if not isinstance(vectors, np.ndarray) or vectors.dtype != np.int8 or vectors.ndim != 2:
+            raise ValueError("vectors must be a 2-D int8 array")
+        if len(vectors) != len(changes) or len({pid for pid, _ in changes}) != len(changes):
+            raise ValueError("one vector for each passage, and each passage once")
+        width = self._width()
+        if width is not None and vectors.shape[1] != width:
+            raise ValueError(f"vectors have {vectors.shape[1]} dims; the index holds {width}")
+        c = self.conn
+        before = self._stamp()[:-1]
+        todo: list[tuple[int, str, str]] = []                      # rowid, old text, new text
+        waiting: list[tuple[bytes, int]] = []                      # vectors not in a shard yet
+        shards: dict[tuple[str, int], list[tuple[int, np.ndarray]]] = {}
+        for (passage_id, text), vec in zip(changes, vectors):
+            row = c.execute("SELECT id, text, source, year FROM passages WHERE passage_id=?", (passage_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"no passage {passage_id!r}")
+            rowid, old, source, year = row
+            todo.append((rowid, old, text))
+            if c.execute("SELECT 1 FROM pending_vectors WHERE passage=?", (rowid,)).fetchone():
+                waiting.append((vec.tobytes(), rowid))
+            else:
+                shards.setdefault((source, year), []).append((rowid, vec))
+        files = []
+        for (source, year), wanted in shards.items():
+            mat_path, ids_path = self._paths(source, year)
+            rows = (self._shard_row(source, year) or (0, 0))[0]
+            mat = np.load(mat_path)[:rows] if rows else np.zeros((0, vectors.shape[1]), dtype=np.int8)
+            ids = np.load(ids_path)[:rows] if rows else np.zeros(0, dtype=np.int64)
+            for rowid, vec in wanted:
+                at = np.flatnonzero(ids == rowid)
+                if len(at) != 1:
+                    raise self._damaged(source, year, f"it has no vector for passage row {rowid}")
+                mat[at[0]] = vec
+            files.append((mat_path, mat))
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO retexting(passage_id) VALUES (?)", [(pid,) for pid, _ in changes])
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        for mat_path, mat in files:
+            _atomic_save(mat_path, mat)
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("DELETE FROM retexting WHERE passage_id=?", [(pid,) for pid, _ in changes])
+            c.executemany("UPDATE pending_vectors SET vec=? WHERE passage=?", waiting)
+            for rowid, old, text in todo:
+                c.execute("INSERT INTO passages_fts(passages_fts, rowid, text) VALUES ('delete', ?, ?)", (rowid, old))
+                c.execute("UPDATE passages SET text=? WHERE id=?", (text, rowid))
+                c.execute("INSERT INTO passages_fts(rowid, text) VALUES (?, ?)", (rowid, text))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        table_mod.carry((*before, 0), (*self._stamp()[:-1], 0))
+
+    def unfinished_texts(self) -> list[str]:
+        """The passages a `set_texts` was stopped on: their vector may not be their text's."""
+        try:
+            return [r[0] for r in self.conn.execute("SELECT passage_id FROM retexting")]
+        except sqlite3.OperationalError:     # an index never opened for writing since this was added
+            return []
+
     def flush_shards(self) -> int:
         """Append pending vectors to their shards; returns how many vectors were written."""
         self._writable()
@@ -459,20 +558,7 @@ class Index:
             removed = c.execute(f"DELETE FROM passages WHERE unit IN ({units})", params).rowcount
             c.execute(f"DELETE FROM debates WHERE unit IN ({units})", params)
             c.execute(f"DELETE FROM units WHERE {where}", params)
-            rewrite = []
-            for source, year in touched:
-                shard = self._shard_row(source, year)
-                if shard is None:
-                    continue
-                rows, gen = shard
-                ids = np.load(self._paths(source, year)[1])[:rows]
-                alive = self._alive(source, year)
-                keep = int(np.isin(ids, alive).sum())
-                if keep != rows:
-                    # odd gen: being rewritten; readers retry, a crash is finished on open
-                    c.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
-                              (keep, gen + 1, source, year))
-                    rewrite.append((source, year))
+            rewrite = self._mark_shrunk(touched)
             c.execute("COMMIT")
         except BaseException:
             c.execute("ROLLBACK")
@@ -480,6 +566,50 @@ class Index:
         for source, year in rewrite:
             self._rewrite(source, year)
         return removed
+
+    def remove_passages(self, rowids: Iterable[int]) -> int:
+        """Delete these passages with their keyword rows and vectors, and debates left with none.
+        Their units stay, so a build doesn't add them again. Returns passages removed."""
+        self._writable()
+        c = self.conn
+        c.execute("CREATE TEMP TABLE IF NOT EXISTS going(id INTEGER PRIMARY KEY)")
+        c.execute("DELETE FROM going")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO going VALUES (?)", ((int(r),) for r in rowids))
+            touched = c.execute("SELECT DISTINCT source, year FROM passages "
+                                "WHERE id IN (SELECT id FROM going)").fetchall()
+            debates = c.execute("SELECT DISTINCT debate FROM passages "
+                                "WHERE id IN (SELECT id FROM going)").fetchall()
+            c.execute("DELETE FROM pending_vectors WHERE passage IN (SELECT id FROM going)")
+            removed = c.execute("DELETE FROM passages WHERE id IN (SELECT id FROM going)").rowcount
+            c.executemany("DELETE FROM debates WHERE id=?1 AND NOT EXISTS "
+                          "(SELECT 1 FROM passages WHERE debate=?1)", debates)
+            rewrite = self._mark_shrunk(touched)
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        for source, year in rewrite:
+            self._rewrite(source, year)
+        return removed
+
+    def _mark_shrunk(self, touched: Iterable[tuple[str, int]]) -> list[tuple[str, int]]:
+        """Within a deletion: note the new size of each shard that lost rows; returns those to `_rewrite`."""
+        rewrite = []
+        for source, year in touched:
+            shard = self._shard_row(source, year)
+            if shard is None:
+                continue
+            rows, gen = shard
+            ids = np.load(self._paths(source, year)[1])[:rows]
+            keep = int(np.isin(ids, self._alive(source, year)).sum())
+            if keep != rows:
+                # odd gen: being rewritten; readers retry, a crash is finished on open
+                self.conn.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
+                                  (keep, gen + 1, source, year))
+                rewrite.append((source, year))
+        return rewrite
 
     def _alive(self, source: str, year: int) -> np.ndarray:
         """Rowids that belong in the committed shard: stored passages not still pending."""
@@ -600,29 +730,120 @@ class Index:
             return np.memmap(fh, dtype=dtype, mode="r", offset=fh.tell(), shape=shape,
                              order="F" if fortran else "C")
 
-    def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int) -> list[tuple[int, float]]:
-        """Keyword search: (passage rowid, BM25 score, higher is better), best first."""
-        expr = _match_expression(query_terms)
+    def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int, *,
+            table: table_mod.PassageTable | None = None, phrases: Sequence[str] = ()) -> list[tuple[int, float]]:
+        """Keyword search: (passage rowid, BM25 score, higher is better), best first. `table`: the
+        passage table the caller already holds (a ranking uses one for all its steps). `phrases`:
+        only passages that have every one of them (the terms then need not be there).
+
+        Which passages pass the filters comes from the passage table in memory, never from the
+        rows of `passages`. The matches are ranked inside the keyword index, and only in the
+        stretches of rowids where passing passages lie (`Passing.stretches`): a source's passages
+        sit together, so a search of the Statutes does not score the matches of the debates. In a
+        stretch where every passage passes, the best `limit` matches are the answer. In a mixed
+        one, a longer ranked look is tried first; if too few of its rows pass, every match of the
+        stretch is taken once, unranked, and the filter and the ranking are done here."""
+        expr = _match_expression(query_terms, phrases)
         if not expr or limit <= 0:
             return []
-        filters = filters or IndexFilters()
-        sql = ("SELECT p.id, bm25(passages_fts) AS score FROM passages_fts "
-               "JOIN passages p ON p.id = passages_fts.rowid WHERE passages_fts MATCH ?")
-        params: list = [expr]
-        if filters.year_from is not None:
-            sql += " AND p.year >= ?"
-            params.append(filters.year_from)
-        if filters.year_to is not None:
-            sql += " AND p.year <= ?"
-            params.append(filters.year_to)
-        for col, values in (("chamber", filters.chambers), ("source", filters.sources)):
-            if values is not None:
-                values = sorted(values)
-                sql += f" AND p.{col} IN ({','.join('?' * len(values))})"
-                params += values
-        sql += " ORDER BY score, p.id LIMIT ?"
-        params.append(limit)
-        return [(rowid, -float(score)) for rowid, score in self.conn.execute(sql, params)]
+        f = filters or IndexFilters()
+        table = self.table() if table is None else table
+        passing = table.passing(f.year_from, f.year_to, f.chambers, f.sources)
+        whole_index = (int(table.ids[0]), int(table.ids[-1])) if len(table.ids) else None
+        found: list[tuple[int, float]] = []
+        for stretch in passing.stretches:
+            where, params = "", [expr]
+            if (stretch.first, stretch.last) != whole_index:
+                where, params = " AND rowid BETWEEN ? AND ?", [expr, stretch.first, stretch.last]
+            fetch = limit if stretch.whole else max(limit * 8, _FTS_FETCH_MIN)
+            rows = self.conn.execute(_FTS_MATCHES + where + " ORDER BY score, rowid LIMIT ?", [*params, fetch]).fetchall()
+            kept = self._passing_rows(rows, passing)
+            if len(kept) < limit and len(rows) == fetch:  # few of the best pass, and there are more matches
+                kept = self._best_passing(self.conn.execute(_FTS_MATCHES + where, params), passing, limit)
+            found += kept[:limit]
+        if len(passing.stretches) > 1:
+            found.sort(key=lambda row: (row[1], row[0]))  # bm25: lower is better; ties by rowid
+        return [(rowid, -score) for rowid, score in found[:limit]]
+
+    def phrase_rows(self, phrases: Sequence[str]) -> np.ndarray:
+        """The rowids of all passages that have every one of `phrases`, ascending. Words match as
+        they do in `fts`: case, accents and endings aside (tariff finds tariffs)."""
+        expr = _match_expression((), phrases)
+        if not expr:
+            return np.zeros(0, dtype=np.int64)
+        found = self.conn.execute("SELECT rowid FROM passages_fts WHERE passages_fts MATCH ? ORDER BY rowid", [expr])
+        return np.fromiter((rowid for rowid, in found), dtype=np.int64)
+
+    @staticmethod
+    def _passing_rows(rows: list[tuple[int, float]], passing: table_mod.Passing) -> list[tuple[int, float]]:
+        if not rows:
+            return []
+        ok = passing.of(np.fromiter((rowid for rowid, _score in rows), dtype=np.int64, count=len(rows)))
+        return [(rowid, float(score)) for (rowid, score), keep in zip(rows, ok.tolist()) if keep]
+
+    @staticmethod
+    def _best_passing(cursor, passing: table_mod.Passing, limit: int) -> list[tuple[int, float]]:
+        """The `limit` best (lowest score, then lowest rowid) passing rows of an unranked run of matches."""
+        rowids, scores = np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64)
+        while rows := cursor.fetchmany(_FTS_READ_ROWS):
+            got = np.array(rows, dtype=np.float64)  # rowids are whole numbers far below 2**53: exact
+            ids = got[:, 0].astype(np.int64)
+            ok = passing.of(ids)
+            rowids, scores = np.concatenate([rowids, ids[ok]]), np.concatenate([scores, got[ok, 1]])
+            if len(rowids) > limit:
+                best = np.lexsort((rowids, scores))[:limit]
+                rowids, scores = rowids[best], scores[best]
+        order = np.lexsort((rowids, scores))
+        return list(zip(rowids[order].tolist(), scores[order].tolist()))
+
+    def table(self) -> table_mod.PassageTable:
+        """Every passage's debate, source, year and chamber, in memory (see `crecsearch.table`). It
+        is read on the first call, which takes a few seconds on a large index, and again only after
+        the index has changed; every opening of the same index in this process shares it."""
+        return table_mod.current(self._stamp(), self.conn)
+
+    def held_table(self) -> table_mod.PassageTable | None:
+        """The table of the index as it is now if it is in memory already. While it stays the same
+        object, nothing but the texts of passages has changed (see `table.carry`)."""
+        return table_mod.held(self._stamp())
+
+    def _stamp(self) -> tuple:
+        """What tells one state of the database from another: the file (device, inode), its size and
+        modified time, the change counter SQLite keeps in its header, and this connection's own
+        writes (an index open for writing changes under itself)."""
+        st = os.stat(DB_NAME, dir_fd=self._dir_fd)
+        fd = os.open(DB_NAME, os.O_RDONLY, dir_fd=self._dir_fd)
+        try:
+            counter = os.pread(fd, 4, 24)
+        finally:
+            os.close(fd)
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, counter,
+                0 if self.readonly else self.conn.total_changes)
+
+    def passage_meta(self, ids: Iterable[int]) -> dict[int, tuple[str, int, str]]:
+        """{passage rowid: (source, year, chamber)}; unknown rowids are left out."""
+        ids = [int(i) for i in ids]
+        out: dict[int, tuple[str, int, str]] = {}
+        for start in range(0, len(ids), _CHUNK):
+            chunk = ids[start:start + _CHUNK]
+            for rowid, source, year, chamber in self.conn.execute(
+                    f"SELECT id, source, year, chamber FROM passages "
+                    f"WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                out[rowid] = (source, year, chamber)
+        return out
+
+    def passage(self, passage_id: str) -> Passage | None:
+        """The passage with this id, or None."""
+        row = self.conn.execute(
+            f"SELECT {_PASSAGE_COLS} FROM passages WHERE passage_id=?", (passage_id,)).fetchone()
+        return None if row is None else _passage(row)
+
+    def chambers(self) -> dict[str, set[str]]:
+        """The chambers (or kinds of statute) each source's debates have."""
+        out: dict[str, set[str]] = {}
+        for source, chamber in self.conn.execute("SELECT DISTINCT source, chamber FROM debates"):
+            out.setdefault(source, set()).add(chamber)
+        return out
 
     def passages(self, ids: Iterable[int]) -> list[Passage]:
         """Passages by rowid, in the order given; unknown rowids are skipped."""

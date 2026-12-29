@@ -55,8 +55,6 @@ In the OVHcloud site, open **Web Cloud > Domain names > Order** and buy a name, 
    *Are you sure you want to continue connecting?* Type `yes`. The prompt now shows the server.
 2. Get the code:
    `git clone https://github.com/Celsian4/outreach_automation.git`
-   (Until the website's code is merged into the project's main branch, add `-b feature/webapp`:
-   `git clone -b feature/webapp https://github.com/Celsian4/outreach_automation.git`.)
    If it asks for a user name, the project is private. Type `exit`, then copy the code from
    the Mac instead. Don't copy the whole folder: it may hold workbooks with people's
    addresses, which don't belong on the server. This copies only the project's own files:
@@ -157,6 +155,9 @@ Connect with `ssh ubuntu@203.0.113.10`, then:
   `otpauth://` line.
 * **Forgotten password:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli reset-password NAME`
 * **New phone:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-totp NAME on`
+* **Let a person correct misread text on the search site:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli set-correct NAME on`
+  (`off` takes it away; `list-users` shows who may). The server mounts the index read-only for the
+  site, so corrections made there are saved but not yet searchable.
 * **Remove a person:** `sudo /opt/templatemerge/compose.sh exec app python -m webapp.cli remove-user NAME`
   deletes their account and their batches and signs them out at once.
 * **Time zone:** the site shows times (batch list, zip names, reports) in New York time.

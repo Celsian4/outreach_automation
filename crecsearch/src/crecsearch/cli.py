@@ -27,6 +27,7 @@ from typing import Callable, Mapping, Sequence
 from crecsearch import govinfo, indexer
 from crecsearch.config import DEFAULTS, REBUILD_SETTINGS, Config
 from crecsearch.embed import ModelNotInstalled
+from crecsearch.groups import RECORD_CHAMBERS, RECORD_GROUP, search_groups  # noqa: F401 (RECORD_GROUP: kept importable from here)
 from crecsearch.index import DB_NAME, Index, IndexBusy, IndexMissing, remove_old, swap_in
 from crecsearch.progress import Progress, Status
 from crecsearch.sources import DEFAULT_REGISTRY, Registry
@@ -588,7 +589,7 @@ def cmd_pause(args, deps: Deps, argv) -> int:
     return 0
 
 
-CHAMBERS = ("senate", "house", "extensions", "digest")
+CHAMBERS = RECORD_CHAMBERS
 STATUTE_KINDS = _statute_kinds
 
 
@@ -606,37 +607,15 @@ def _excerpt(text: str, width: int) -> str:
     return text if len(text) <= width else text[:width].rsplit(" ", 1)[0] + " ..."
 
 
-RECORD_GROUP = "Congressional Record"
-
-
 def _search_groups(args, registry: Registry, indexed) -> list[tuple[str, frozenset, frozenset | None]]:
-    """(title, sources, chambers) per list of results: the Record's sources in one, each other group
-    (the Statutes) in its own, so one source's scores never crowd out another's. A source's
-    `hidden_chambers` (private laws) stay out unless --private; --chamber applies to the groups
-    that have that chamber."""
-    wanted = set(args.source) if args.source else set(indexed)
-    groups: dict[str, list[str]] = {}
-    for name in sorted(wanted):
-        src = registry.get(name) if name in registry.available() else None
-        groups.setdefault(getattr(src, "group", RECORD_GROUP), []).append(name)
-    out = []
-    for title in sorted(groups, key=lambda t: (t != RECORD_GROUP, t)):
-        names = groups[title]
-        srcs = [registry.get(n) for n in names if n in registry.available()]
-        own = set().union(*(getattr(s, "chambers", CHAMBERS) for s in srcs)) if srcs else set(CHAMBERS)
-        hidden = set() if args.private else set().union(*(getattr(s, "hidden_chambers", ()) for s in srcs)) \
-            if srcs else set()
-        if args.chamber:
-            chambers = frozenset(set(args.chamber) & own)
-            if not chambers:
-                continue
-        else:
-            chambers = frozenset(own - hidden) if hidden else None
-            if args.no_index_pages and any(getattr(s, "imported", False) for s in srcs):
-                # the Globe PDFs' indexes and unnumbered pages; laws and the like are "unknown"
-                chambers = frozenset({*CHAMBERS, *own, "unknown"} - hidden)
-        out.append((title, frozenset(names), chambers))
-    return out
+    """(title, sources, chambers) per list of results (see crecsearch.groups.search_groups): a
+    source's hidden chambers (private laws) stay out unless --private; --chamber applies to the
+    groups that have that chamber."""
+    groups = search_groups(registry, indexed, sources=args.source, private=args.private,
+                           no_index_pages=args.no_index_pages)
+    if args.chamber:
+        groups = [g for g in (g.narrowed(args.chamber) for g in groups) if g is not None]
+    return [(g.title, g.sources, g.chambers) for g in groups]
 
 
 SESSION_PROMPT = "search> "
@@ -704,13 +683,23 @@ def _session_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _session_words(line: str) -> list[str]:
-    """A line split like a shell would (so "a phrase" stays together); a lone apostrophe, as in
-    Lincoln's, just splits on spaces."""
+def _session_words(line: str, parser: argparse.ArgumentParser) -> list[str]:
+    """A line split like a shell would, but "a phrase" keeps its double quotes: they make it
+    required (`crecsearch.search.query_phrases`). An option's value loses them. A lone apostrophe,
+    as in Lincoln's, just splits on spaces."""
     try:
-        return shlex.split(line)
+        words = shlex.split(line, posix=False)
     except ValueError:
-        return line.split()
+        words = line.split()
+    takes_value = {name for action in parser._actions if action.nargs != 0 for name in action.option_strings}
+    out: list[str] = []
+    for word in words:
+        if word.startswith("-") or (out and out[-1] in takes_value):
+            word = word.replace('"', "").replace("'", "")
+        elif len(word) > 1 and word[0] == word[-1] == "'":
+            word = word[1:-1]
+        out.append(word)
+    return out
 
 
 def _search_session(args, deps: Deps, home: Path) -> int:
@@ -735,7 +724,7 @@ def _search_session(args, deps: Deps, home: Path) -> int:
             print(parser.format_help())
             continue
         try:
-            given = parser.parse_args(_session_words(line))
+            given = parser.parse_args(_session_words(line, parser))
         except CliError as exc:
             _err(str(exc))
             continue
@@ -1051,7 +1040,7 @@ INSPECT_CACHE = "viewer-cache"
 def cmd_inspect(args, deps: Deps, argv) -> int:
     """A local page showing how units go from PDF to OCR text to paragraphs and passages."""
     from crecsearch.viewer.catalog import Catalog
-    from crecsearch.viewer.pdfcache import PdfCache, can_render
+    from crecsearch.pagecache import PdfCache, can_render
     from crecsearch.viewer.server import Viewer, load_words, make_server
 
     home = _home(args, deps)
