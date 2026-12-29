@@ -172,14 +172,14 @@ End Function
 
 ' A short entry such as "No" counts only on its own or before punctuation: "No, too busy", but not
 ' "No answer".
-Private Function IsWhole(ByVal status As String, ByVal entry As String) As Boolean
+Public Function IsWhole(ByVal status As String, ByVal entry As String) As Boolean
     Dim after As String
     after = Mid$(Trim$(status), Len(entry) + 1, 1)
     IsWhole = (Len(after) = 0 Or InStr(",.;:-(!", after) > 0) And LCase$(Left$(Trim$(status), Len(entry))) = entry
 End Function
 
 ' The outcome for a status as written: the Status map's entry, or the longest entry it starts with.
-Private Sub ReadStatus(ByVal store As Object, ByVal row As TMMap)
+Public Sub ReadStatus(ByVal store As Object, ByVal row As TMMap)
     Dim all As Collection, i As Long, s As String, entry As String, best As Long
     s = CB_Text.PlainWords(row.GetText("Status"))
     row.Add "Outcome", ""
@@ -317,7 +317,7 @@ Public Function TagNames(ByVal tags As TMMap, ByVal ids As String) As String
 End Function
 
 ' An existing tag that reads almost like the label, else the label itself as a new tag.
-Private Function ClosestTag(ByVal tags As TMMap, ByVal label As String) As String
+Public Function ClosestTag(ByVal tags As TMMap, ByVal label As String) As String
     Dim ids As Collection, i As Long, score As Long, best As Long
     ClosestTag = label
     best = 74

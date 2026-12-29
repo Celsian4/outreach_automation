@@ -8,8 +8,15 @@ Option Explicit
 Private Const ROW_FIELDS As String = "Name Contact Role Email Phone Website Status Filing Notes AmicusID PersonID"
 
 Public Function ReadRows(ByVal store As Object, ByVal grid As CBGrid) As Collection
+    Dim none As TMMap
+    Set none = New TMMap
+    Set ReadRows = ReadRowsKnowing(store, grid, none)
+End Function
+
+' told says what some names standing alone on a row are: plain words -> "category" or "amicus".
+Public Function ReadRowsKnowing(ByVal store As Object, ByVal grid As CBGrid, ByVal told As TMMap) As Collection
     Dim fields As Variant, out As Collection, r As Long, row As TMMap, category As String, known As TMMap, usual As TMMap
-    Dim label As String, seenData As Boolean, byFormat As Boolean, top As Long
+    Dim label As String, seenData As Boolean, byFormat As Boolean, top As Long, alone As Boolean, asTold As String
     top = HeadingRow(store, grid)
     fields = FieldsOfColumns(store, grid, top)
     Set known = KnownCategories(store)
@@ -20,9 +27,14 @@ Public Function ReadRows(ByVal store As Object, ByVal grid As CBGrid) As Collect
         If FilledCells(grid, r) > 0 Then
             Set row = ReadRow(grid, r, fields, top)
             row.Add "Category", category
-            If IsNameOnly(grid, r, fields) Then
-                label = row.GetText("Name")
-                If known.Exists(CB_Text.PlainWords(label)) Then
+            label = row.GetText("Name")
+            alone = IsNameOnly(grid, r, fields)
+            asTold = ""
+            If alone Then asTold = told.GetText(CB_Text.PlainWords(label))
+            If alone And asTold <> "amicus" Then
+                If asTold = "category" Then
+                    row.Add "Kind", "category"
+                ElseIf known.Exists(CB_Text.PlainWords(label)) Then
                     row.Add "Kind", "category"
                 ElseIf Not seenData Then
                     row.Add "Kind", "category"            ' the first row under the headings names a category
@@ -44,7 +56,18 @@ Public Function ReadRows(ByVal store As Object, ByVal grid As CBGrid) As Collect
             seenData = True
         End If
     Next r
-    Set ReadRows = out
+    Set ReadRowsKnowing = out
+End Function
+
+' The fields the sheet has a column for.
+Public Function FieldsPresent(ByVal store As Object, ByVal grid As CBGrid) As TMMap
+    Dim fields As Variant, c As Long, out As TMMap
+    Set out = New TMMap
+    fields = FieldsOfColumns(store, grid, HeadingRow(store, grid))
+    For c = 1 To grid.ColCount()
+        If Len(fields(c)) > 0 And fields(c) <> "?" Then out.Add fields(c), True
+    Next c
+    Set FieldsPresent = out
 End Function
 
 Private Function Headings(ByVal store As Object) As TMMap

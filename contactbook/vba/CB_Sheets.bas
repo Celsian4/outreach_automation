@@ -46,7 +46,7 @@ Public Function RowsToRecord(ByVal g As CBGrid) As Collection
             row.Add "Cells", cells
             out.Add row
         Else
-            category = g.Text(r, 1)
+            category = g.Under(r, "Organization")
         End If
     Next r
     Set RowsToRecord = out
@@ -97,7 +97,7 @@ Public Function RowsOf(ByVal store As Object, ByVal sheetId As Long) As Collecti
     Set RowsOf = out
 End Function
 
-Private Function StillPerson(ByVal store As Object, ByVal id As Long) As Long
+Public Function StillPerson(ByVal store As Object, ByVal id As Long) As Long
     Dim p As TMMap, hops As Long
     StillPerson = id
     For hops = 1 To 50
@@ -277,6 +277,20 @@ Private Function InGroups(ByVal store As Object, ByVal entries As Collection) As
     Set InGroups = out
 End Function
 
+' The sub-header each amicus on the case's list stands under now: ID -> title.
+Public Function Titles(ByVal store As Object, ByVal caseId As Long) As TMMap
+    Dim out As TMMap, groups As Collection, members As Collection, i As Long, j As Long
+    Set out = New TMMap
+    Set groups = InGroups(store, CB_Lists.SavedList(store, caseId))
+    For i = 1 To groups.Count
+        Set members = groups.Item(i).Item("Entries")
+        For j = 1 To members.Count
+            out.Add members.Item(j).Item("Amicus").GetText("AmicusID"), groups.Item(i).GetText("Title")
+        Next j
+    Next i
+    Set Titles = out
+End Function
+
 ' The headings of the attorney sheet from the settings, then the two IDs the book reads it back by.
 Private Function AttorneyHeadings(ByVal store As Object) As Collection
     Dim out As Collection, names As Collection, i As Long, marked As Boolean
@@ -312,7 +326,8 @@ Public Function AttorneyGrid(ByVal store As Object, ByVal entries As Collection,
     g.AddRow cells
     Set groups = InGroups(store, entries)
     For i = 1 To groups.Count
-        g.AddRow Array(groups.Item(i).GetText("Title"))
+        g.AddRow Array("")
+        g.SetCell g.RowCount(), g.ColumnOf("Organization"), groups.Item(i).GetText("Title")
         g.SetFormat g.RowCount(), "bold"
         Set members = groups.Item(i).Item("Entries")
         For j = 1 To members.Count
@@ -372,7 +387,7 @@ End Sub
 ' each address in To and CC. sheetRows gets the row of the email sheet each came from. A CC address
 ' the organization's people have gets that person's name.
 Public Function ContactGrid(ByVal store As Object, ByVal g As CBGrid, ByRef sheetRows As Collection) As CBGrid
-    Dim out As CBGrid, r As Long, i As Long, org As Long, mails As Collection, extra As Collection, name As String, amicusId As Long, who As TMMap, m As CBMatcher, person As String, role As String
+    Dim out As CBGrid, r As Long, i As Long, org As Long, mails As Collection, extra As Collection, name As String, amicusId As Long, who As TMMap, m As CBMatcher, person As String, role As String, hasName As Boolean, hasRole As Boolean
     org = ColumnNamed(g, "organization|organisation|amicus|company|firm")
     If org = 0 Then Err.Raise CB_Schema.CB_ERROR, "CB_Sheets", "The Recipients tab has no Organization column, so the book can't tell who the emails are for."
     Set m = New CBMatcher
@@ -380,7 +395,9 @@ Public Function ContactGrid(ByVal store As Object, ByVal g As CBGrid, ByRef shee
     Set sheetRows = New Collection
     Set out = New CBGrid
     out.Init 6
-    out.AddRow Array("Organization", "Contact", "Role", "Email", "Amicus ID", "Person ID")
+    hasName = ColumnNamed(g, "firstname|first|lastname|last|surname|name|contact|fullname") > 0
+    hasRole = ColumnNamed(g, "title|role|position") > 0
+    out.AddRow Array("Organization", IIf(hasName, "Contact", ""), IIf(hasRole, "Role", ""), "Email", "Amicus ID", "Person ID")
     For r = 2 To g.RowCount()
         Set mails = CB_Text.EmailsIn(Cell(g, r, "to|email|emailaddress"))
         Set extra = CB_Text.EmailsIn(Cell(g, r, "cc"))
@@ -393,6 +410,7 @@ Public Function ContactGrid(ByVal store As Object, ByVal g As CBGrid, ByRef shee
             If Len(person) = 0 Then person = Cell(g, r, "name|contact|fullname")
             person = Trim$(Cell(g, r, "prefix") & " " & person)
             role = Cell(g, r, "title|role|position")
+            If Len(name) = 0 Then name = person        ' a professor, say, with no organization filled in
             amicusId = AmicusOf(m, Cell(g, r, "amicusid"), name)
             If mails.Count = 0 Then mails.Add ""
             For i = 1 To mails.Count
@@ -403,7 +421,7 @@ Public Function ContactGrid(ByVal store As Object, ByVal g As CBGrid, ByRef shee
                     If who Is Nothing Then
                         out.AddRow Array(name, "", "", mails.Item(i), Cell(g, r, "amicusid"), "")
                     Else
-                        out.AddRow Array(name, CB_Text.FullName(who), who.GetText("Title"), mails.Item(i), Cell(g, r, "amicusid"), CB_Schema.ShowId("People", who.Item("PersonID")))
+                        out.AddRow Array(name, IIf(hasName, CB_Text.FullName(who), ""), IIf(hasRole, who.GetText("Title"), ""), mails.Item(i), Cell(g, r, "amicusid"), CB_Schema.ShowId("People", who.Item("PersonID")))
                     End If
                 End If
                 sheetRows.Add r

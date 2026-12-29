@@ -3,8 +3,8 @@ Attribute VB_Name = "CB_Apply"
 ' grids and reads them back.
 Option Explicit
 
-Private Const REVIEW_HEADINGS As String = "Sheet row|Read as|Action|Name|Matched|Reason|Category|Kind|Contact|Role|Email|Phone|Website|Outcome|Filing|Past cases|Notes|Other emails|Differences|Take changes"
-Private Const REVIEW_KEYS As String = "SheetRow|Kind|Action|Name|Matched|Reason|Category|AmicusKind|Contact|Role|Email|Phone|Website|Outcome|Filing|PastCases|Notes|ExtraEmails|Differences|TakeChanges"
+Private Const REVIEW_HEADINGS As String = "Sheet row|Read as|Action|Name|Matched|Reason|Category|Kind|Contact|Role|Email|Phone|Website|Outcome|Filing|Past cases|Notes|Other emails|Differences|Take changes|Amicus ID|Person ID"
+Private Const REVIEW_KEYS As String = "SheetRow|Kind|Action|Name|Matched|Reason|Category|AmicusKind|Contact|Role|Email|Phone|Website|Outcome|Filing|PastCases|Notes|ExtraEmails|Differences|TakeChanges|AmicusID|PersonID"
 
 Private mAddedAmici As Long
 Private mAddedPeople As Long

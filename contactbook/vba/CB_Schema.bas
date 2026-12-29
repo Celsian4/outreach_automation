@@ -329,6 +329,7 @@ Public Sub SeedNew(ByVal store As Object, ByVal fromVersion As Long)
     SeedSetting store, "review_off_words", "no;remove;delete;drop;cut;take off;exclude", "Words in Status on a returned attorney sheet that mean: take this one off the list"
     SeedSetting store, "counts_as_contacted", "sent", "sent = an amicus counts as Contacted when you press Mark as sent; generated = as soon as its email is generated"
     SeedList store, "StatusMap", "StatusText", "Outcome", "Drafted=Drafted"
+    SeedList store, "HeadingMap", "Heading", "FieldName", "Use=Ignore"
     Set found = store.RowsWith("Settings", "SettingName", OLD_EXPORT_SETTING)
     If found.Count > 0 Then store.Remove "Settings", found.Item(1).Item("SettingID")
 End Sub
