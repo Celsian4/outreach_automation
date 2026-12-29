@@ -9,6 +9,7 @@
   <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
+<p><a href="/record/compare">Compare settings side by side</a></p>
 <form method="post" action="/settings" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% for f in fields %}

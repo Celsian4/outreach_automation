@@ -146,6 +146,22 @@ def many_units(count: int = 30):
     return out
 
 
+def off_topic_units():
+    """Three debates with none of the wool tariff's words that the fake model still scores
+    above nothing for "wool tariff": a search by meaning lists them, one by exact words does not."""
+    from datetime import date, timedelta
+
+    from crecsearch.testing import factories as f
+
+    out = []
+    for i, text in enumerate(["a bridge over the river at the harbor", "pensions for the widows of soldiers",
+                              "the admission of a new State into the Union"]):
+        u = f.unit(f"X{i}", source="CRECB-digital", day=date(1881, 3, 1) + timedelta(days=i), edition="bound",
+                   chamber="house", congress=46, session=3, volume=11)
+        out.append(f.unit_with(u, [text]))
+    return out
+
+
 def globe_paddle_units():
     """The newly read Globe: a debate, and an index page that mentions the same words."""
     from datetime import date

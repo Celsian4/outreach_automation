@@ -121,7 +121,7 @@
       <input type="hidden" name="idx" value="0">
       <label class="tick"><input type="checkbox" name="idx" value="1"{% if form.hide_index %} checked{% endif %}> Hide index and table pages</label>
       {% endif %}
-      <a href="/record/compare{% if form.q %}?q={{ helpers.quote(form.q) }}{% endif %}">Compare settings</a>
+      <a href="{{ compare_href }}">Compare settings</a>
     </div>
   </div>
 </form>

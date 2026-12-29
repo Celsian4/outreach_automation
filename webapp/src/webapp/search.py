@@ -520,6 +520,39 @@ class RecordSearch:
         return out
 
     # ---- ranking and opening ----------------------------------------------------------------
+    def rank_each(self, ix: Index, q: str, jobs: list[tuple[str, SearchSettings, Filters]], *, keep: int,
+                  embed_on_each: bool = False) -> dict[str, Ranking]:
+        """Rank `q` once per job, {name: ranked list}. The model reads the words once for all of
+        them; that time goes on the first list (or on each that used it, with `embed_on_each`)."""
+        qvec, embed_ms = None, 0.0
+        by_meaning = any(settings.meaning_pct > 0 for _name, settings, _filters in jobs)
+        if by_meaning:
+            embedder = self._embedder(ix)
+        ranked: dict[str, Ranking] = {}
+        try:
+            if by_meaning:
+                started = time.perf_counter()
+                qvec = embedder.query(q[:MAX_QUERY])
+                embed_ms = (time.perf_counter() - started) * 1000
+            for name, settings, filters in jobs:
+                ranking = search_mod.rank(ix, None, q, settings=settings, keep=keep, qvec=qvec, filters=filters)
+                if embed_ms and settings.meaning_pct > 0 and (embed_on_each or not ranked):
+                    ranking = replace(ranking, timings=replace(ranking.timings, embed=embed_ms))
+                ranked[name] = ranking
+        except ValueError:  # model and index disagree (dims)
+            log.exception("Record search: model and index disagree")
+            self._model_problem = MODEL_MISMATCH
+            raise _Problem(MODEL_MISMATCH, 503) from None
+        except sqlite3.DatabaseError:
+            log.exception("Record search: the index is unreadable")
+            raise IndexMissing(NOT_INDEXED) from None
+        except Exception:
+            log.exception("Record search failed")
+            raise _Problem(SEARCH_FAILED, 500) from None
+        if qvec is not None:
+            self._model_problem = None  # the model read these words and the index took them
+        return ranked
+
     def lists(self, ix: Index, facts: Facts, ask: Ask, s: dict[str, str]) -> tuple[list[Group], dict[str, Ranking], bool]:
         """(groups, {tab slug: ranked list}, whether they were ranked just now)."""
         groups = self.groups(ask, s, facts)
@@ -534,36 +567,14 @@ class RecordSearch:
             return groups, kept, False
         settings = SearchSettings(meaning_pct=ask.mix, candidates=candidates, results=ask.per,
                                   focus_pct=focus, threshold_pct=cutoff)
-        qvec, embed_ms = None, 0.0
-        if ask.mix > 0 and groups:  # one reading of the words serves every list
-            embedder = self._embedder(ix)
-        ranked: dict[str, Ranking] = {}
-        try:
-            if ask.mix > 0 and groups:
-                started = time.perf_counter()
-                qvec = embedder.query(ask.q[:MAX_QUERY])
-                embed_ms = (time.perf_counter() - started) * 1000
-            for group in groups:
-                ranking = search_mod.rank(
-                    ix, None, ask.q, settings=settings, keep=keep, qvec=qvec,
-                    filters=Filters(ask.year_from, ask.year_to, group.chambers, group.sources))
-                if not ranked and embed_ms:
-                    ranking = replace(ranking, timings=replace(ranking.timings, embed=embed_ms))
-                ranked[tab_slug(group.title)] = ranking
-        except ValueError:  # model and index disagree (dims)
-            log.exception("Record search: model and index disagree")
-            self._model_problem = MODEL_MISMATCH
-            raise _Problem(MODEL_MISMATCH, 503) from None
-        except sqlite3.DatabaseError:
-            log.exception("Record search: the index is unreadable")
-            raise IndexMissing(NOT_INDEXED) from None
-        except Exception:
-            log.exception("Record search failed")
-            raise _Problem(SEARCH_FAILED, 500) from None
-        if qvec is not None:
-            self._model_problem = None  # the model read these words and the index took them
+        ranked = self.rank_each(ix, ask.q, [(tab_slug(g.title), settings, self.filters(ask, g)) for g in groups],
+                                keep=keep)
         self.kept.put(key, ranked)
         return groups, ranked, True
+
+    @staticmethod
+    def filters(ask: Ask, group: Group) -> Filters:
+        return Filters(ask.year_from, ask.year_to, group.chambers, group.sources)
 
     def answer(self, params, *, start: int | None = None, count: int | None = None) -> "Answer":
         """Run (or find kept) the search in the address and open the open tab's results:
@@ -621,6 +632,14 @@ def address(path: str, params, **changes) -> str:
     pairs = [(k, v) for k, v in params.multi_items() if k not in changes]
     pairs += [(k, str(v)) for k, v in changes.items() if v is not None]
     return f"{path}?{urlencode(pairs)}" if pairs else path
+
+
+def compare_href(params) -> str:
+    """The Compare settings page for the search in the address: its words and what it was
+    narrowed to, without what the comparison sets for itself."""
+    if not params.get("q", "").strip():
+        return "/record/compare"
+    return address("/record/compare", params, shown=None, start=None, mix=None, tab=None)
 
 
 def count_text(n: int) -> str:
@@ -831,7 +850,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
             problem, status = search.missing_text, 200
         ask = search.ask(request.query_params, s, facts)
         return render(request, "record.html", {"form": form_view(search, ask, s, facts), "problem": problem,
-                                               "results": None, "q": ask.q, "helpers": _Helpers}, status)
+                                               "results": None, "q": ask.q, "helpers": _Helpers,
+                                               "compare_href": compare_href(request.query_params)}, status)
 
     def fragment_message(text: str, status: int = 200) -> Response:
         return Response(f'<p class="message error">{escape(text)}</p>', status_code=status, media_type="text/html")
@@ -852,7 +872,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         return render(request, "record.html", {
             "form": form_view(search, answer.ask, answer.settings, answer.facts), "problem": None,
             "results": results_view(search, request.query_params, answer), "q": answer.ask.q,
-            "helpers": _Helpers})
+            "helpers": _Helpers, "compare_href": compare_href(request.query_params)})
 
     @app.get("/record/more")
     def record_more(request: Request):
