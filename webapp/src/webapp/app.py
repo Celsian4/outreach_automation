@@ -210,11 +210,13 @@ class _RateLimiter:
 
 
 class _Site:
-    def __init__(self, data_dir: Path, secret: str, clock, trusted):
+    def __init__(self, data_dir: Path, secret: str, clock, trusted, local: bool = False):
         self.data_dir = Path(data_dir)
         self.secret = secret
         self.clock = clock
         self.trusted = trusted
+        self.local = local  # the search site on one computer: no sign-in, this computer only
+        self.local_token = secrets.token_urlsafe(32)  # stands in for a session; new at each start
         self.store = BatchStore(self.data_dir / BATCHES)
         self.limiter = _RateLimiter()
         self._locks: dict[str, threading.Lock] = {}
@@ -268,6 +270,32 @@ class _TooLarge(Exception):
     pass
 
 
+LOCAL_ONLY_MESSAGE = "This site only answers on this computer."
+_LOOPBACK = (ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1"))
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+def _local_refusal(scope) -> Response | None:
+    """Local mode's answer to a request it will not serve, or None to go on. It serves this
+    computer's own browser only: the caller's address and the name it asked for must both be
+    this computer's (the name check stops another site's address being pointed here), and
+    another site's page may link here but not fetch from here in the background."""
+    headers = {k.lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+    host = headers.get(b"host", "").strip().lower()
+    name = host[:host.index("]") + 1] if host.startswith("[") and "]" in host else host.split(":")[0]
+    peer = _ip((scope.get("client") or ("", 0))[0] or "")
+    background = (headers.get(b"sec-fetch-site") == "cross-site"
+                  and headers.get(b"sec-fetch-mode", "navigate") != "navigate")
+    if peer not in _LOOPBACK or name not in _LOCAL_HOSTS or background:
+        return Response(LOCAL_ONLY_MESSAGE, status_code=403, media_type="text/plain")
+    path = scope["path"]
+    if path == "/":
+        return RedirectResponse("/record", status_code=303)
+    if not (path in ("/record", "/settings") or path.startswith(("/record/", "/static/"))):
+        return Response(_ERROR_TEXT[404], status_code=404, media_type="text/plain")
+    return None
+
+
 class _Guard:
     """Security headers on every response, sign-in before any route, request body caps."""
 
@@ -289,7 +317,14 @@ class _Guard:
                     headers["Cache-Control"] = "no-store"
             await send(message)
 
-        if not (path == "/login" or path.startswith("/static/")):
+        if self.site.local:
+            refusal = _local_refusal(scope)
+            if refusal is not None:
+                return await refusal(scope, receive, send_secure)
+            scope.setdefault("state", {})
+            scope["state"]["user"] = "local"
+            scope["state"]["token"] = self.site.local_token
+        elif not (path == "/login" or path.startswith("/static/")):
             cookies = Request(scope).cookies
             token = cookies.get(SESSION_COOKIE)
             user = await run_in_threadpool(self.site.session_user, token)
@@ -469,7 +504,7 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
 
 def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, clock=datetime.now,
                trusted_proxies: str | None = None, record_home: Path | None = None,
-               embedder_factory=None) -> FastAPI:
+               embedder_factory=None, local: bool = False) -> FastAPI:
     """Build the website. Refuses to start without a server secret of at least 16 characters.
 
     ``trusted_proxies``: comma-separated addresses/networks whose X-Forwarded-For is believed
@@ -477,11 +512,13 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     ``record_home``: the Record index folder (default: ``<data_dir>/record/current``).
     ``embedder_factory(model, dims)``: builds the query embedder, lazily, once (default: the
     real model; tests pass a fake).
+    ``local``: the search site on one computer (see ``webapp.local``): no sign-in, answers only
+    this computer's own browser, and only the Record search and its settings exist.
     """
     secret = auth.server_secret(secret)
     if trusted_proxies is None:
         trusted_proxies = os.environ.get(TRUSTED_PROXIES_ENV, DEFAULT_TRUSTED_PROXIES)
-    site = _Site(Path(data_dir), secret, clock, _parse_networks(trusted_proxies))
+    site = _Site(Path(data_dir), secret, clock, _parse_networks(trusted_proxies), local=local)
     site.connect().close()  # create the database now, not on the first request
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -491,10 +528,12 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     app.add_middleware(_Guard, site=site)
     record_dir = Path(record_home) if record_home is not None else site.data_dir / "record" / "current"
+    app.state.record_home = record_dir
+    shown_settings = [n for n in db.DEFAULTS if not local or n.startswith("search_")]
 
     def render(request: Request, name: str, context: dict | None = None, status_code: int = 200):
         token = getattr(request.state, "token", None)
-        ctx = {"user": getattr(request.state, "user", None),
+        ctx = {"user": getattr(request.state, "user", None), "local": local,
                "csrf": auth.csrf_token(token, secret=secret) if token else None}
         ctx.update(context or {})
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -815,7 +854,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
                    "kind": "flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT else "number",
-                   "max": SETTING_MAX.get(n), "min": SETTING_MIN.get(n, 1)} for n in db.DEFAULTS]
+                   "max": SETTING_MAX.get(n), "min": SETTING_MIN.get(n, 1)} for n in shown_settings]
         index_settings = record_search.index_settings(record_dir)
         return render(request, "settings.html",
                       {"fields": fields, "errors": list(errors), "index_settings": index_settings,
@@ -825,7 +864,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     def settings_get(request: Request):
         conn = site.connect()
         try:
-            values = {n: db.get_setting(conn, n) for n in db.DEFAULTS}
+            values = {n: db.get_setting(conn, n) for n in shown_settings}
         finally:
             conn.close()
         return settings_page(request, values)
@@ -834,9 +873,9 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     async def settings_post(request: Request):
         form = await request.form()
         require_csrf(request, form.get("csrf") if isinstance(form.get("csrf"), str) else "")
-        values, errors = _validate_settings(form)
+        values, errors = _validate_settings(form, names=set(shown_settings))
         if errors:
-            shown = {n: form.get(n) if isinstance(form.get(n), str) else "" for n in db.DEFAULTS}
+            shown = {n: form.get(n) if isinstance(form.get(n), str) else "" for n in shown_settings}
             return settings_page(request, shown, errors=errors, status_code=400)
 
         def store():

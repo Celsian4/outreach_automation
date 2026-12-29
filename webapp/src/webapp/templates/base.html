@@ -3,13 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}TemplateMerge{% endblock %}</title>
+<title>{% block title %}{{ "Record search" if local else "TemplateMerge" }}{% endblock %}</title>
 <link rel="stylesheet" href="/static/site.css">
 </head>
 <body>
 <header class="top">
+  {% if local %}
+  <a class="brand" href="/record">Record search</a>
+  <nav>
+    <a href="/record">Search</a>
+    <a href="/settings">Settings</a>
+  </nav>
+  {% else %}
   <a class="brand" href="/">TemplateMerge</a>
-  {% if user %}
+  {% endif %}
+  {% if user and not local %}
   <nav>
     <a href="/">Batches</a>
     <a href="/record">Record search</a>
@@ -26,7 +34,7 @@
 <main>
 {% block content %}
   <p class="message error">{{ error }}</p>
-  <p><a href="/">Back to your batches</a></p>
+  {% if local %}<p><a href="/record">Back to the search page</a></p>{% else %}<p><a href="/">Back to your batches</a></p>{% endif %}
 {% endblock %}
 </main>
 {% block scripts %}{% endblock %}

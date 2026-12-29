@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Settings - TemplateMerge{% endblock %}
+{% block title %}Settings - {{ "Record search" if local else "TemplateMerge" }}{% endblock %}
 {% block content %}
-<h1>Site settings</h1>
-<p class="muted">These apply to everyone who uses the site.</p>
+<h1>{{ "Search settings" if local else "Site settings" }}</h1>
+{% if not local %}<p class="muted">These apply to everyone who uses the site.</p>{% endif %}
 {% if errors %}
 <div class="message error">
   <p>Nothing was saved:</p>
@@ -26,7 +26,7 @@
   {% endfor %}
   <button type="submit">Save settings</button>
 </form>
-<h2>Record index (change with crecsearch config on the Mac)</h2>
+<h2>{% if local %}Record index (set when the index was built){% else %}Record index (change with crecsearch config on the Mac){% endif %}</h2>
 {% if index_settings is none %}
 <p class="muted">{{ not_indexed }}</p>
 {% else %}
