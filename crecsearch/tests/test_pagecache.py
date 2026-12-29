@@ -81,6 +81,9 @@ def test_only_one_thread_is_ever_inside_pdfium(tmp_path, monkeypatch):
         def get_height(self):
             return 100.0
 
+        def get_bbox(self):
+            return (0.0, 0.0, 100.0, 100.0)
+
         def render(self, **kw):
             time.sleep(0.005)
             return Bitmap()

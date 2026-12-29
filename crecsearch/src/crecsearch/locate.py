@@ -102,6 +102,9 @@ def page_words(pdf: bytes, page: int) -> list[Word]:
 
 def _words(sheet, chars) -> list[Word]:
     width, height = sheet.get_width(), sheet.get_height()
+    # The picture shows the page's crop box, and a letter's box is measured from the corner of the
+    # whole scan: many bound-Record PDFs are trimmed a few points in from each edge.
+    shown_left, shown_bottom = sheet.get_bbox()[:2]
     count = chars.count_chars()
     text = chars.get_text_range(0, count) if count else ""
     if len(text) != count:      # the two disagree on some PDFs: ask for each character by itself
@@ -129,6 +132,7 @@ def _words(sheet, chars) -> list[Word]:
             # a letter with no drawn shape (the hidden text layer of a scan): the font's own box
             left, bottom, right, top = chars.get_charbox(i, loose=True)
         if right > left and top > bottom and width > 0 and height > 0:
+            left, right, bottom, top = left - shown_left, right - shown_left, bottom - shown_bottom, top - shown_bottom
             x0, y0, x1, y1 = left / width, 1 - top / height, right / width, 1 - bottom / height
             box[:] = [min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1)] if box else [x0, y0, x1, y1]
     close()

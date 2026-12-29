@@ -8,6 +8,7 @@ import pytest
 from crecsearch.locate import (EDGE, MIN_RUN, MIN_SHARE, MIN_WORDS, WHOLE_SHARE, Box, Placement, Word, page_count,
                                page_words, place)
 from crecsearch.pagecache import can_render
+from crecsearch.testing.fakes import make_pdf
 
 FIXTURES = Path(__file__).parent / "fixtures"
 HEAD = ["1873.", "CONGRESSIONAL", "RECORD.", "5"]
@@ -165,6 +166,60 @@ def test_real_page_words_and_placement():
     assert place(passage, [], page_words(pdf, 0)[:300]) is None  # the top of the page alone: not there
     with pytest.raises(IndexError):
         page_words(pdf, 1)
+
+
+def _ink_inside(pdf: bytes, tmp_path, words: list[Word], points: float = 612) -> tuple[float, float]:
+    """(share of the page's ink that lies inside the words' boxes, share of the boxes' left and
+    right edges that touch ink), on the picture the site draws of a page `points` wide."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from crecsearch.pagecache import PdfCache
+
+    (tmp_path / "pdfs").mkdir(exist_ok=True)
+    (tmp_path / "pdfs" / "page.pdf").write_bytes(pdf)
+    png = PdfCache(tmp_path / "cache", local=tmp_path / "pdfs").local_png("page", 0, width=1100)
+    dark = np.asarray(Image.open(io.BytesIO(png)).convert("L")) < 128
+    high, wide = dark.shape
+    inside = np.zeros_like(dark)
+    edges = 0
+    slack = int(np.ceil(1.2 * wide / points))    # a letter's ink starts within 1.2 points of its box's edge
+    for w in words:
+        x0, x1 = int(w.x0 * wide), int(np.ceil(w.x1 * wide))
+        y0, y1 = int(w.y0 * high), int(np.ceil(w.y1 * high))
+        inside[y0:y1, x0:x1] = True
+        ink = dark[y0:y1, x0:x1]
+        edges += bool(ink[:, :slack].any()) + bool(ink[:, -slack:].any())
+    return float((dark & inside).sum() / dark.sum()), edges / (2 * len(words))
+
+
+PRINTED = "The tariff on imported wool\nwas debated at length by Senators\nfrom the manufacturing States"
+
+
+@pytest.mark.skipif(not can_render(), reason="needs pypdfium2 and pillow")
+def test_words_sit_on_their_ink_in_the_picture_of_the_page(tmp_path):
+    words = page_words(make_pdf([PRINTED]), 0)
+    assert [w.text for w in words][:5] == ["The", "tariff", "on", "imported", "wool"]
+    covered, edges = _ink_inside(make_pdf([PRINTED]), tmp_path, words)
+    assert covered > 0.99 and edges > 0.9
+
+
+@pytest.mark.skipif(not can_render(), reason="needs pypdfium2 and pillow")
+def test_words_sit_on_their_ink_when_the_page_was_trimmed_after_scanning(tmp_path):
+    """Many bound-Record PDFs show a little less than the whole scan (a crop box a few points in
+    from each edge: 4.1 and 3.2 points on a 1933 page). The picture is of the part shown, so the
+    words are measured from its corner, not from the corner of the whole scan: without that the
+    highlight sat to the right of and above the passage."""
+    pdf = make_pdf([PRINTED], crop=(60, 100, 500, 760))     # far more than a real one, to be plain
+    words = page_words(pdf, 0)
+    covered, edges = _ink_inside(pdf, tmp_path, words, points=440)
+    assert covered > 0.99 and edges > 0.9
+    plain = {w.text: w for w in page_words(make_pdf([PRINTED]), 0)}
+    the = words[0]
+    assert the.x0 == pytest.approx((plain["The"].x0 * 612 - 60) / 440, abs=0.0002)
+    assert the.y0 == pytest.approx((plain["The"].y0 * 792 - (792 - 760)) / 660, abs=0.0002)
 
 
 # ---- a part of a passage is believed only where a page break explains the rest ----------------
