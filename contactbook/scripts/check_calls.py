@@ -87,6 +87,7 @@ def main() -> int:
     lines: dict[str, list[tuple[int, str]]] = {}
     paths: dict[str, Path] = {}
     classes = set()
+    private: set[tuple[str, str]] = set()
     for name in sys.argv[1:]:
         path = Path(name)
         module = path.stem
@@ -103,6 +104,8 @@ def main() -> int:
             least = sum(1 for p in params if not re.match(r"\s*(Optional|ParamArray)\b", p, re.I))
             most = 999 if any(re.match(r"\s*ParamArray\b", p, re.I) for p in params) else len(params)
             defs[m.group(3)] = (least, most)
+            if (m.group(1) or "").lower() == "private":
+                private.add((module, m.group(3).lower()))
     bad = checked = 0
     for module, code_lines in lines.items():
         for n, code in code_lines:
@@ -111,7 +114,7 @@ def main() -> int:
                     print(f"{paths[module]}:{n}: {made} is a word of the language, so nothing can be named that")
                     bad += 1
     # A name in a call that nothing declares: LibreOffice finds out only when that line runs.
-    offered = {name.lower() for m in modules if m not in classes for name in modules[m]}
+    offered = {name.lower() for m in modules if m not in classes for name in modules[m] if (m, name.lower()) not in private}
     for module, code_lines in lines.items():
         known = BUILT_IN | RESERVED | offered | {name.lower() for name in modules[module]}
         for _, code in code_lines:
@@ -147,6 +150,9 @@ def main() -> int:
                         continue
                     if who in modules and who not in classes:
                         want = modules[who].get(proc)
+                        if want is not None and who != module and (who, proc.lower()) in private:
+                            print(f"{paths[module]}:{n}: {who}.{proc} is private")
+                            bad += 1
                         if want is None:
                             if not re.search(rf"^\s*Public\s+(?:Const\s+|WithEvents\s+)?{proc}\b", "\n".join(c for _, c in lines[who]), re.M):
                                 print(f"{paths[module]}:{n}: {who} has no {proc}")

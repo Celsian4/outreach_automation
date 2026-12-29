@@ -4,7 +4,7 @@ Attribute VB_Name = "TM_Tests"
 Option Explicit
 
 ' Which cases.txt belongs to this version; tests/test_vba_cases.py says when to change it.
-Private Const CASES_MARK As String = "329113-8532355"
+Private Const CASES_MARK As String = "329771-13184206"
 
 Private mNotWired As Boolean
 Private mCasesFolder As String

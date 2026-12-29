@@ -432,7 +432,7 @@ Private Sub btnMergeAmicus_Click()
     End If
     Exit Sub
 Failed:
-    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description)
+    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description), True
 End Sub
 
 Private Sub btnMergePerson_Click()
@@ -455,7 +455,7 @@ Private Sub btnMergePerson_Click()
     End If
     Exit Sub
 Failed:
-    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description)
+    CB_Ask.Tell CB_Excel.Explain(Err.Number, Err.Description), True
 End Sub
 
 Private Sub btnDuplicates_Click()
@@ -467,7 +467,7 @@ End Sub
 Private Sub btnApplyMerges_Click()
     Dim said As String
     said = CB_Main.Press("Apply merges")
-    If Not CB_Main.Problem And said <> "Cancelled." Then
+    If CB_Main.Merged Then
         KeepFor 0, 0
         AfterMerge
     End If
@@ -485,7 +485,7 @@ End Sub
 Private Sub Answer(ByVal text As String)
     If Len(text) > 130 Then
         Say ""
-        CB_Ask.Tell text
+        CB_Ask.Tell text, CB_Main.Problem
     Else
         Say text
     End If

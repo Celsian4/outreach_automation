@@ -8,9 +8,9 @@ a file, so you can go back. Your contact book, workbooks and emails are not touc
 
 
 A. BEFORE YOU START
-1. If the Contact Book has an import waiting ("Import under review" isn't "none"),
-   finish it: check the Review sheet and press Apply import (Apply review in newer
-   versions).
+1. Finish what is waiting in the Contact Book. If "Under review" isn't "none", check the
+   Review sheet and press Apply import. If you have filled in a Duplicates or Merge people
+   sheet, press Apply merges or Apply people merge: this version can't apply an older one.
 2. Close the Contact Book window. Copy your .accdb file, and the "... sheets.xlsx"
    beside it, to a safe place.
 3. Right-click this ZIP, choose Properties, tick Unblock if it is there, press OK,
@@ -55,7 +55,7 @@ C. PUT THE CODE IN
 D. SELF-TESTS
 1. TemplateMerge: the title says version 2026-12-29.3. Press Self-test. When it asks
    for cases.txt, pick the one in this ZIP's "self-test" folder; it doesn't accept one from
-   an earlier version. You want "Passed 894 of 894;
+   an earlier version. You want "Passed 895 of 895;
    failed 0" and, further down, "Office checks: passed 2; failed 0".
 2. Contact Book: the title says version 2026-12-29.3. Press More, then Self-test. It takes a few
    minutes and Outlook doesn't respond while it runs. You want "failed 0" on the Tests
@@ -75,15 +75,16 @@ five windows, and the colors stay.
 
 
 F. YOUR CONTACT BOOK
-Press New or open book if it isn't already shown, and choose your .accdb as usual. The
+Your book should be shown at the top. If it isn't, press More, then New or open book, and
+choose your .accdb. The
 first time, the book is brought up to date for this version: a copy is made beside it
 first, and the window tells you its name. Everything in the book stays.
 
 What is new:
 - Merging is in Find or edit now: click the one to keep, Merge this amicus (or person),
   click its duplicate, and press the same button again. Find duplicates is there too.
-- The Contact Book window has fewer buttons. New or open book, Cases, tags, settings, Book
-  check and Self-test are behind More. Apply review shows only while an import waits.
+- The Contact Book window has fewer buttons. New or open book, Cases, tags, settings, Save
+  those sheets, Show sheets, Book check and Self-test are behind More. Apply review shows only while an import waits.
 - Each case keeps its list: Build list, Show list, Save list, and Add to this case in
   Find or edit.
 - Attorney sheet writes the sheet with sub-headers. Bring back a sheet reads their edits,

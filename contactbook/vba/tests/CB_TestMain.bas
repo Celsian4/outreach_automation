@@ -479,7 +479,9 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Has CB_Main.MergePeople(10001, id), "Nothing is merged yet"
     CB_T.Eq mStore.Dump(), before
     CB_TestScreens.TypeIn "Merge people", 8, 5, "ann@new.example"
-    CB_T.Has Press("Apply merges", ""), "P" & id & " is now part of P10001 Ann Poe"
+    CB_T.Has Press("Apply merges", "yes"), "P" & id & " is now part of P10001 Ann Poe"
+    CB_T.Has mAnswers.Asked, "Merge P" & id & " Anne Po into P10001 Ann Poe"
+    CB_T.Truth CB_Main.Merged, "something was merged"
     CB_T.Eq mStore.Find("People", 10001).GetText("Email"), "ann@new.example"
     mStore.Update "People", 10001, CB_Schema.RowOf("Email", "ann@example.org")
     CB_T.Has Press("Apply merges", ""), "There is nothing to merge yet"
@@ -487,15 +489,43 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Start "BothMergeSheets"
     id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Exmaple Rihgts League", "Kind", "Organization", "Status", "Active"))
     text = Press("Find duplicates", "")
-    CB_T.EqNote Press("Apply merges", ""), "Nothing under Merged into on the Duplicates sheet, so nothing was merged.", "and the sheet stays"
+    CB_T.EqNote Press("Apply merges", ""), "Nothing under Merged into on the Duplicates sheet is left to merge.", "and the sheet stays"
     text = CB_Main.MergePeople(10001, mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Annn", "LastName", "Poe", "Email", "annn@new.example")))
     CB_TestScreens.TypeIn "Duplicates", 2, 7, "A10001"
-    text = Press("Apply merges", "")
+    before = mStore.Dump()
+    CB_T.EqNote Press("Apply merges", ""), "Cancelled.", "asks first, since this sheet may have been forgotten"
+    CB_T.EqNote mStore.Dump() & CB_Main.Merged, before & False, "still there to apply"
+    text = Press("Apply merges", "yes")
     CB_T.Has text, "is now part of P10001"
     CB_T.EqNote mStore.Find("Amici", id).GetText("Status"), "Active", "one sheet at a time, the last one shown first"
-    CB_T.Has text, "The Duplicates sheet is still waiting"
+    CB_T.Has text, "The Duplicates sheet is waiting too"
     CB_T.Eq Press("Apply merges", ""), "Merged 1."
     CB_T.Eq mStore.Find("Amici", id).GetText("Status"), "Merged"
+
+    CB_T.Start "MergeSheetsPutAside"
+    id = mStore.Insert("People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Anm", "LastName", "Poe", "Email", "anm@new.example"))
+    text = CB_Main.MergePeople(10001, id)
+    text = Press("Find duplicates", "")
+    CB_T.Has text, "Merged into"
+    text = Press("Apply merges", "")
+    CB_T.Has text, "Nothing under Merged into on the Duplicates sheet"
+    CB_T.EqNote CB_Main.Merged, False, "nothing to show again"
+    CB_T.Has text, "The Merge people sheet is waiting too. Press Apply merges again"
+    before = mStore.Dump()
+    text = Press("Apply merges", "no")
+    CB_T.Has text, "Nothing was merged, and the Merge people sheet is cleared."
+    CB_T.Has text, "The Duplicates sheet is waiting too"
+    CB_T.Eq mStore.Dump(), before
+    CB_T.Has Press("Apply merges", ""), "Nothing under Merged into"
+    text = CB_Main.MergePeople(10001, id)
+    mStore.Update "People", id, CB_Schema.RowOf("Status", "Merged", "MergedInto", 10001)
+    CB_T.Has Press("Apply merges", "yes"), "was merged into P10001 already"
+    CB_T.Has Press("Apply merges", "no"), "is cleared"
+    text = CB_Main.MergePeople(10001, 10002)
+    CB_Screens.Wipe "Merge people"
+    CB_T.Has Press("Apply merges", ""), "The Merge people sheet is empty"
+    CB_T.Has Press("Apply merges", ""), "Nothing under Merged into"
+    CB_Main.FakeState.Add "MergeSheets", ""
 
     CB_T.Start "TwoAmici"
     id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "E.R. League", "Kind", "Organization", "Status", "Do not contact", "DncReason", "Asked"))
@@ -515,7 +545,7 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     id = mStore.Insert("Amici", CB_Schema.RowOf("AmicusName", "Prof. D. Lane", "Kind", "Individual", "Status", "Active"))
     before = "P" & mStore.Insert("People", CB_Schema.RowOf("AmicusID", id, "FirstName", "D.", "LastName", "Lane", "Email", "d@example.edu"))
     CB_T.Has CB_Main.MergeAmici(10002, id), "Nothing is merged yet"
-    CB_T.Has Press("Apply merges", ""), before & " is now part of P10002"
+    CB_T.Has Press("Apply merges", "yes"), before & " is now part of P" & mStore.RowsWith("People", "AmicusID", 10002).Item(1).GetText("PersonID")
     CB_T.EqNote mStore.Find("Amici", id).GetText("Status"), "Merged", "the person and the amicus in one go"
 
     CB_T.Start "BuildAndSaveList"

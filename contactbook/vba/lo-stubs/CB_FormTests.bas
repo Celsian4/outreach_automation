@@ -205,8 +205,9 @@ Private Sub MergingPeople()
     Pick "lstFound", "A" & two
     Pick "lstPeople", "P" & id
     mForm.btnMergePerson_Click
-    CB_T.Has Said() & mAnswers.Told, "Nothing is merged yet"
+    CB_T.EqNote Said(), "Nothing is merged yet. In Excel, type what to keep under Keep, then press Apply merges here.", "with no message box behind Excel"
     CB_T.EqNote mForm.Ctl("btnMergePerson").Caption, "Merge this person", "the sheet has both now"
+    mAnswers.Give "yes"
     mForm.btnApplyMerges_Click
     CB_T.Has Said() & mAnswers.Told, "P" & id & " is now part of P10001 Ann Poe"
     CB_T.Eq mStore.Find("People", id).GetText("Status"), "Merged"
@@ -223,6 +224,10 @@ Private Sub Duplicates()
     TypeText "zed"
     shownNow = mForm.Ctl("txtAmicusName").Text
     mForm.btnDuplicates_Click
-    CB_T.Has Said() & mAnswers.Told, "Merged into"
+    CB_T.EqNote Said(), "In Excel, type the ID to keep under Merged into, or Not the same. Then press Apply merges here.", "with no message box behind Excel"
     CB_T.EqNote mForm.Ctl("txtAmicusName").Text, shownNow, "what is shown stays"
+    mForm.Ctl("txtNotes").Text = "half typed"
+    mForm.btnApplyMerges_Click
+    CB_T.Has Said(), "Nothing under Merged into"
+    CB_T.EqNote mForm.Ctl("txtNotes").Text, "half typed", "nothing was merged, so nothing is read again"
 End Sub

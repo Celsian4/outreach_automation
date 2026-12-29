@@ -85,7 +85,7 @@ signature when the code changes.
    An empty Excel window comes to the front with the file picker on top; it closes by itself
    afterwards.
 3. Expected in the report box, at the top:
-   `Passed 894 of 894; failed 0; not wired 0` (the number may differ by version; what matters
+   `Passed 895 of 895; failed 0; not wired 0` (the number may differ by version; what matters
    is `failed 0`) and further down `Office checks: passed 2; failed 0`.
    The full text is also in `vba\tests\results.txt`. If anything failed, send that file back.
 

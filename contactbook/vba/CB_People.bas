@@ -178,7 +178,24 @@ Private Function ConfirmedOn(ByVal stays As TMMap, ByVal goes As TMMap, ByVal em
     End If
 End Function
 
-' What to ask before saving the sheet, or "": the person would leave an amicus that asked not to be
+' "Merge P10044 Anne Po into P10001 Ann Poe", from the names in the book.
+Public Function PairText(ByVal store As Object, ByVal g As CBGrid) As String
+    Dim staysId As Long, goesId As Long
+    staysId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 2)))
+    goesId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 3)))
+    PairText = "Merge " & NameOf(store, goesId) & " into " & NameOf(store, staysId)
+End Function
+
+Private Function NameOf(ByVal store As Object, ByVal id As Long) As String
+    Dim p As TMMap
+    NameOf = "someone"
+    If id = 0 Then Exit Function
+    NameOf = CB_Schema.ShowId("People", id)
+    Set p = store.Find("People", id)
+    If Not p Is Nothing Then NameOf = Trim$(NameOf & " " & CB_Text.FullName(p))
+End Function
+
+' What else to ask before saving the sheet, or "": the person would leave an amicus that asked not to be
 ' contacted, and lists warn only about people who are under it.
 Public Function Question(ByVal store As Object, ByVal g As CBGrid) As String
     Dim staysId As Long, goesId As Long, stays As TMMap, goes As TMMap, keep As TMMap, target As Long, other As Long, a As TMMap

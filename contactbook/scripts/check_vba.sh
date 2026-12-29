@@ -22,12 +22,6 @@ cp vba/*.bas vba/*.cls vba/tests/*.bas vba/tests/*.cls $merge/*.bas $merge/*.cls
 cp $merge/lo-stubs/TM_Win.bas $merge/tests/TMFakeOutlook.cls $merge/tests/TMFakeProgress.cls "$work/vba"
 rm "$work/vba/CB_Start.bas" "$work/vba/TM_Start.bas"        # they name windows, which this run lacks
 count="$(sed -n 's/.*MODULE_COUNT As Long = \([0-9]*\).*/\1/p' vba/tests/CB_Tests.bas)"
-run_one() {
-  timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" \
-    --entry CB_Tests.RunSome --arg "$1" >"$work/out/$1" 2>/dev/null || true
-}
-export -f run_one
-seq "$count" | xargs -P "$(nproc)" -I{} bash -c 'run_one {}'
 # The window's own code, on templatemerge's stand-in controls, with every module of both tools.
 cp -r "$work/vba" "$work/window"
 cp $merge/tests/*.bas $merge/tests/*.cls $merge/lo-stubs/*.bas $merge/lo-stubs/*.cls "$work/window"
@@ -35,12 +29,19 @@ cp vba/lo-stubs/*.bas "$work/window"
 python3 ../templatemerge/scripts/vba_forms_for_lo.py "$work/window" vba/CBHome.txt vba/CBForm.txt vba/CBGenerate.txt
 # LibreOffice has no default members and no properties with arguments on an object.
 sed -i -E 's/Host\.Controls\(/Host.Controls.Named(/g; s/\.List\((.*), ([0-9])\) = (.*)$/.SetCell \1, \2, \3/; s/\.List\(/.Cell(/g' "$work/window/CBForm.cls"
-timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_HomeTests.RunHome \
-  >"$work/out/window" 2>/dev/null || true
-timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_FormTests.RunForm \
-  >"$work/out/findwindow" 2>/dev/null || true
-timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_GenerateTests.RunGenerate \
-  >"$work/out/generatewindow" 2>/dev/null || true
+# One process per test module and window, as many at a time as there are processors; the windows first,
+# since they take longest.
+run_one() {
+  case "$1" in
+  window) set -- "$1" window --entry CB_HomeTests.RunHome ;;
+  findwindow) set -- "$1" window --entry CB_FormTests.RunForm ;;
+  generatewindow) set -- "$1" window --entry CB_GenerateTests.RunGenerate ;;
+  *) set -- "$1" vba --entry CB_Tests.RunSome --arg "$1" ;;
+  esac
+  timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/$2" "${@:3}" >"$work/out/$1" 2>/dev/null || true
+}
+export -f run_one
+{ printf '%s\n' window findwindow generatewindow; seq "$count"; } | xargs -P "$(nproc)" -I{} bash -c 'run_one {}'
 passed=0 bad=0
 for n in $(seq "$count") window findwindow generatewindow; do
   first="$(head -1 "$work/out/$n")"

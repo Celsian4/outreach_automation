@@ -161,6 +161,7 @@ Public Sub Run()
     g.SetCell 2, 7, "a10001"
     g.SetCell 3, 7, "P10003"
     CB_T.Eq Try("duplicates", s, g), "Merged 2."
+    CB_T.EqNote Try("duplicates", s, g), "Nothing to merge.", "pairs that are one already are passed over"
     CB_T.Eq s.Find("People", 10003).GetText("PreviousEmails"), "cy@other.example"
     CB_T.Eq CB_Flow.DuplicatesGrid(s).RowCount(), 1
     s.Insert "Amici", CB_Schema.RowOf("AmicusName", "Example Rights Leage", "Status", "Active")

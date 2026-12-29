@@ -157,6 +157,14 @@ Private Function PersonCell(ByVal store As Object, ByVal id As Long) As String
     PersonCell = Trim$(CB_Text.FullName(p) & " " & p.GetText("Email"))
 End Function
 
+Private Function SameNow(ByVal store As Object, ByVal table As String, ByVal a As Long, ByVal b As Long) As Boolean
+    If table = "People" Then
+        SameNow = (CB_People.Survivor(store, a) = CB_People.Survivor(store, b))
+    Else
+        SameNow = (CB_Merge.Survivor(store, a) = CB_Merge.Survivor(store, b))
+    End If
+End Function
+
 ' "Merged into" holds the ID to keep (one of the pair), "Not the same", or nothing.
 Public Function ApplyDuplicates(ByVal store As Object, ByVal g As CBGrid) As String
     Dim r As Long, choice As String, merges As Collection, table As String, a As Long, b As Long, keep As Long, row As TMMap
@@ -184,7 +192,8 @@ Public Function ApplyDuplicates(ByVal store As Object, ByVal g As CBGrid) As Str
                 row.Add "FromID", IIf(keep = a, b, a)
                 row.Add "IntoID", keep
             End If
-            merges.Add row
+            ' Two that were made one since, with the buttons or a row above, need nothing more.
+            If row.GetText("Kind") = "not same" Or Not SameNow(store, table, a, b) Then merges.Add row
         End If
     Next r
     ApplyDuplicates = CB_Merge.ApplyMerges(store, merges)

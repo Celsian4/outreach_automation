@@ -39,9 +39,9 @@ Public Function YesNoCancel(ByVal question As String) As String
 End Function
 
 ' Something to read, with only OK to press.
-Public Sub Tell(ByVal text As String)
+Public Sub Tell(ByVal text As String, Optional ByVal problem As Boolean = False)
     If Fake Is Nothing Then
-        MsgBox text, vbInformation, TITLE
+        MsgBox text, IIf(problem, vbExclamation, vbInformation), TITLE
     Else
         Fake.Told = text
     End If

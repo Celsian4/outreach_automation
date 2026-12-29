@@ -96,6 +96,7 @@ End Sub
 
 ' Shows or hides a button together with its frame.
 Public Sub SetShown(ByVal b As Object, ByVal shown As Boolean)
+    On Error Resume Next
     b.Visible = shown
     If InStr(b.Tag, "/framed") > 0 Then b.Parent.Visible = shown
 End Sub

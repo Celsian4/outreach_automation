@@ -11,6 +11,7 @@ Private Const RETURN_NEXT As String = "Nothing is saved yet. In Excel, check the
 Private Const EDITED As String = "Edit the sheets in Excel, then press Save those sheets."
 
 Public Problem As Boolean        ' the last answer from Press was an error
+Public Merged As Boolean         ' the last Apply merges merged something
 Public FakeState As TMMap        ' tests keep the settings here instead of in Windows
 Public FakeStore As Object       ' and the book here, a CBFakeStore
 Public FakeOutlook As Object     ' and Outlook here, a TMFakeOutlook
@@ -545,16 +546,18 @@ Private Function FindDuplicates() As String
     Dim g As CBGrid
     Set g = CB_Flow.DuplicatesGrid(Book())
     If g.RowCount() < 2 Then
+        KeepWaiting "Duplicates", False
         FindDuplicates = "No likely duplicates."
         Exit Function
     End If
-    CB_Screens.Show "Duplicates", g, MarkFor(0), "fill in Merged into, then press Apply merges in the Find or edit window."
+    CB_Screens.Show "Duplicates", g, MarkFor(0), "fill in Merged into (blank decides later), then press Apply merges in the Find or edit window."
     KeepWaiting "Duplicates", True
-    FindDuplicates = "In Excel, for each pair on the Duplicates sheet, type the ID to keep under Merged into, or Not the same. Leave it blank to decide later. Then press Apply merges here. To choose which name, email and other details to keep for two people, use Merge this person instead."
+    FindDuplicates = "In Excel, type the ID to keep under Merged into, or Not the same. Then press Apply merges here."
 End Function
 
 Private Function ApplyMerges() As String
-    Dim name As String, rest As String
+    Dim name As String, rest As String, g As CBGrid
+    Merged = False
     CB_Main.Book
     name = State("MergeSheets")
     If Len(name) = 0 Then Fail "There is nothing to merge yet. Press Find duplicates, or choose an entry and press Merge this amicus or Merge this person."
@@ -562,38 +565,60 @@ Private Function ApplyMerges() As String
         rest = Mid$(name, InStr(name, "|") + 1)
         name = Left$(name, InStr(name, "|") - 1)
     End If
+    Set g = WaitingSheet(name)
     If name = "Duplicates" Then
-        ApplyMerges = CB_Flow.ApplyDuplicates(Book(), SheetFor(name, 0))
-        If ApplyMerges = "Nothing to merge." Then
-            ApplyMerges = "Nothing under Merged into on the Duplicates sheet, so nothing was merged."
-            Exit Function
+        ApplyMerges = CB_Flow.ApplyDuplicates(Book(), g)
+        Merged = (ApplyMerges <> "Nothing to merge.")
+        If Not Merged Then
+            ApplyMerges = "Nothing under Merged into on the Duplicates sheet is left to merge."
+            If Len(rest) > 0 Then KeepWaiting rest, True      ' its turn
         End If
     Else
-        ApplyMerges = ApplyPeople(SheetFor(name, 0))
+        ApplyMerges = ApplyPeople(g)
         If ApplyMerges = CANCELLED Then Exit Function
     End If
-    KeepWaiting name, False
-    ApplyMerges = ApplyMerges & Cleared(name)
-    If Len(rest) > 0 Then ApplyMerges = ApplyMerges & vbLf & vbLf & "The " & rest & " sheet is still waiting. Press Apply merges again for that one."
+    If Merged Or name <> "Duplicates" Then
+        KeepWaiting name, False
+        ApplyMerges = ApplyMerges & Cleared(name)
+    End If
+    If Len(rest) > 0 Then ApplyMerges = ApplyMerges & vbLf & vbLf & "The " & rest & " sheet is waiting too. Press Apply merges again for that one."
 End Function
 
+' A sheet that was deleted or emptied by hand no longer waits, or it would be in the way for good.
+Private Function WaitingSheet(ByVal name As String) As CBGrid
+    Dim number As Long, text As String
+    On Error GoTo Failed
+    Set WaitingSheet = SheetFor(name, 0)
+    Exit Function
+Failed:
+    number = Err.Number
+    text = Err.Description
+    If InStr(text, "There is no " & name & " sheet") > 0 Or InStr(text, name & " sheet is empty") > 0 Then KeepWaiting name, False
+    Err.Raise number, "CB_Main", text
+End Function
+
+' Always asks: the sheet may have been left there days ago. No puts it aside.
 Private Function ApplyPeople(ByVal g As CBGrid) As String
     Dim question As String
-    question = CB_People.Question(Book(), g)
-    If Len(question) > 0 Then
-        If Not CB_Ask.Confirm(question) Then
-            ApplyPeople = CANCELLED
-            Exit Function
+    ApplyPeople = CANCELLED
+    Select Case CB_Ask.YesNoCancel(CB_People.PairText(Book(), g) & ", with what is under Keep on the Merge people sheet?" & vbLf & vbLf & "Yes = merge them" & vbLf & "No = don't, and clear the sheet" & vbLf & "Cancel = leave the sheet for later")
+    Case "yes"
+        question = CB_People.Question(Book(), g)
+        If Len(question) > 0 Then
+            If Not CB_Ask.Confirm(question) Then Exit Function
         End If
-    End If
-    ApplyPeople = CB_People.Apply(Book(), g)
+        ApplyPeople = CB_People.Apply(Book(), g)
+        Merged = True
+    Case "no"
+        ApplyPeople = "Nothing was merged, and the Merge people sheet is cleared."
+    End Select
 End Function
 
 ' Puts two people side by side on the Merge people sheet.
 Public Function MergePeople(ByVal staysId As Long, ByVal goesId As Long) As String
-    CB_Screens.Show "Merge people", CB_People.MergeGrid(Book(), staysId, goesId), MarkFor(0), "set what to keep in the Keep column, then press Apply merges in the Find or edit window."
+    CB_Screens.Show "Merge people", CB_People.MergeGrid(Book(), staysId, goesId), MarkFor(0), "the details that differ are bold; type what to keep under Keep, then press Apply merges in the Find or edit window."
     KeepWaiting "Merge people", True
-    MergePeople = "Nothing is merged yet. In Excel, the Merge people sheet shows both side by side, with the details that differ in bold. Type what to keep under Keep, then press Apply merges here."
+    MergePeople = "Nothing is merged yet. In Excel, type what to keep under Keep, then press Apply merges here."
 End Function
 
 ' Makes two amici one, after asking. Two individuals are one person twice, so they go on the Merge

@@ -118,13 +118,16 @@ sheet: the usual headings, on the HeadingMap sheet of **Cases, tags, settings**,
   and case history of both. Press the button on the first one again to stop.
 - *Two people.* The same with **Merge this person**. The two can be under different amici. Excel shows
   both side by side on the **Merge people** sheet, with the details that differ in bold. Under **Keep**,
-  type any text, or a P ID to take that person's detail, then press **Apply merges** in the window. The
-  case history of both goes to the one that stays, and emails you don't keep are remembered as earlier
+  type any text, or a P ID to take that person's detail, then press **Apply merges** in the window and
+  **Yes** (**No** clears the sheet and merges nothing). The case history of both goes to the one that stays, and emails you don't keep are remembered as earlier
   emails. If they are under different amici, choose the amicus, and say whether the amici should be
   merged too. Two individuals each with one person go this way as well, and become one in one go.
 - **Find duplicates** lists pairs that look alike, both amici and people, on the **Duplicates** sheet.
   Type the ID to keep, or *Not the same*, then press **Apply merges**. If both sheets are waiting, the
-  one you opened last is applied first, and the window says the other is still waiting.
+  one you opened last is applied first, and the window says the other is waiting too.
+
+Outlook itself waits while Find or edit is open. You can close it in the middle of filling in a merge
+sheet: open it again later and press **Apply merges**.
 
 **On the Review sheet**, the Action column decides each row:
 
