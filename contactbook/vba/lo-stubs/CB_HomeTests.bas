@@ -98,7 +98,7 @@ Private Sub Look()
         CB_T.Truth b.Left < 0 And b.Top < 0 And b.Left + b.Width > b.Parent.Width And b.Top + b.Height > b.Parent.Height, names(i) & " hides its edge"
     Next i
     Set b = mHome.Ctl("btnList").Parent
-    CB_T.EqNote b.Left & " " & b.Top & " " & b.Width & " " & b.Height, "142 162 122 24", "in its row"
+    CB_T.EqNote b.Left & " " & b.Top & " " & b.Width & " " & b.Height, "141 162 121 24", "in its row"
     CB_T.Eq Hex$(mHome.Ctl("btnList").BackColor) & " " & Hex$(mHome.Ctl("btnRules").BackColor), "4F3116 FFFFFF"
     CB_T.Eq Hex$(mHome.Host.BackColor) & " " & Hex$(mHome.Ctl("lblBand").BackColor) & " " & mHome.Ctl("lblBand").Height, "FFFFFF 4F3116 84"
     CB_T.EqNote Hex$(mHome.Ctl("lblBook").ForeColor) & " " & Hex$(mHome.Ctl("lblBook").BackColor), "FFFFFF 4F3116", "readable on the band"

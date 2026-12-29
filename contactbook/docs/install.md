@@ -53,7 +53,7 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt`,
 
 ## 3. Check it
 
-Click **Contact Book**, then **Self-test**. It takes a few minutes, works only in a new folder in Temp,
+Click **Contact Book**, then **Self-test** (behind **More** once a book is open). It takes a few minutes, works only in a new folder in Temp,
 and starts Excel out of sight. Outlook doesn't respond while it runs. The results open in Notepad: you
 want `failed 0` on the Tests line and `same as expected` on both the Access file and the Upgrade line. Copy all of it and send it back.
 
@@ -74,19 +74,19 @@ them again and does nothing else, so you can check them before you press it a se
 
 ## The buttons
 
+**Use these columns** and **Apply review** are there only while a sheet is being imported or has come
+back. **More** shows the buttons used less often: New or open book, Cases, tags, settings, Save those
+sheets, Show sheets, Book check and Self-test.
+
 | Button | What it does |
 | --- | --- |
 | New or open book | Makes or opens the `.accdb`. It is remembered |
 | Choose case | The case that imports and lists are for. A new name adds the case, and asks when its amicus brief is due (you can leave that blank) |
-| Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people |
+| Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people; merge duplicates (below) |
 | Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets |
 | Use these columns | Reads that past sheet again with the columns as you set them on the **Columns** sheet |
 | Apply review | Backs up the book, then saves what the Review sheet says, for an import and for a sheet that came back |
 | Show sheets | Brings the sheets forward in Excel |
-| Find duplicates | Lists pairs that look alike. Type the ID to keep, or *Not the same* |
-| Apply merges | Backs up the book, then merges those pairs |
-| Merge two people | Asks for two P IDs and shows both people side by side on the **Merge people** sheet |
-| Apply people merge | Backs up the book, then makes them one person with what is under **Keep** |
 | List rules | The case's rules for who to approach |
 | Build list | Applies the rules and writes the **List** sheet, where you pick contacts with an x. Nothing is saved yet |
 | Show list | The case's saved list on the List sheet |
@@ -110,12 +110,21 @@ a few examples, and under **Goes to** where the book puts it. Type another field
 to Organization. *Ignore* leaves a column out, and *Notes* keeps it as a note. This is for that one
 sheet: the usual headings, on the HeadingMap sheet of **Cases, tags, settings**, stay as they are.
 
-**Merging two people.** Type the P ID that stays first (Find or edit shows the IDs). On the Merge
-people sheet the details that differ are bold. Under **Keep**, type any text, or a P ID to take that
-person's detail. The case history of both goes to the one that stays, and emails you don't keep are
-remembered as earlier emails. If the two are listed under different amici, choose the amicus, and say
-whether the amici should be merged too. **Find duplicates** also offers people of one amicus whose
-names are spelled nearly the same.
+**Merging** is in the **Find or edit** window.
+
+- *Two amici.* Click the one to keep and press **Merge this amicus**. The button now says, for example,
+  **Merge into A10001**. Search for its duplicate, click it, and press that button. After you say Yes
+  the book is backed up and the two are one: the one you kept has the people, tags, notes, other names
+  and case history of both. Press the button on the first one again to stop.
+- *Two people.* The same with **Merge this person**. The two can be under different amici. Excel shows
+  both side by side on the **Merge people** sheet, with the details that differ in bold. Under **Keep**,
+  type any text, or a P ID to take that person's detail, then press **Apply merges** in the window. The
+  case history of both goes to the one that stays, and emails you don't keep are remembered as earlier
+  emails. If they are under different amici, choose the amicus, and say whether the amici should be
+  merged too. Two individuals each with one person go this way as well, and become one in one go.
+- **Find duplicates** lists pairs that look alike, both amici and people, on the **Duplicates** sheet.
+  Type the ID to keep, or *Not the same*, then press **Apply merges**. If both sheets are waiting, the
+  one you opened last is applied first, and the window says the other is still waiting.
 
 **On the Review sheet**, the Action column decides each row:
 

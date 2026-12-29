@@ -57,7 +57,7 @@ D. SELF-TESTS
    for cases.txt, pick the one in this ZIP's "self-test" folder; it doesn't accept one from
    an earlier version. You want "Passed 894 of 894;
    failed 0" and, further down, "Office checks: passed 2; failed 0".
-2. Contact Book: the title says version 2026-12-29.3. Press Self-test. It takes a few
+2. Contact Book: the title says version 2026-12-29.3. Press More, then Self-test. It takes a few
    minutes and Outlook doesn't respond while it runs. You want "failed 0" on the Tests
    line and "same as expected" on both the Access file line and the Upgrade line. Copy the text and send it to me.
 
@@ -80,6 +80,10 @@ first time, the book is brought up to date for this version: a copy is made besi
 first, and the window tells you its name. Everything in the book stays.
 
 What is new:
+- Merging is in Find or edit now: click the one to keep, Merge this amicus (or person),
+  click its duplicate, and press the same button again. Find duplicates is there too.
+- The Contact Book window has fewer buttons. New or open book, Cases, tags, settings, Book
+  check and Self-test are behind More. Apply review shows only while an import waits.
 - Each case keeps its list: Build list, Show list, Save list, and Add to this case in
   Find or edit.
 - Attorney sheet writes the sheet with sub-headers. Bring back a sheet reads their edits,

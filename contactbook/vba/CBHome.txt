@@ -43,7 +43,7 @@ End Function
 
 ' A button in a row of four: place 1 to 4.
 Private Function InRow(ByVal controlName As String, ByVal text As String, ByVal y As Single, ByVal place As Long, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
-    Set InRow = AddButton(controlName, text, 12 + (place - 1) * 130, y, 122, kind)
+    Set InRow = AddButton(controlName, text, 12 + (place - 1) * 129, y, 121, kind)
 End Function
 
 Private Function AddLabel(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.Label
@@ -71,7 +71,7 @@ Private Sub UserForm_Initialize()
     AddLabel "lblListName", "List sheet is for", 12, 64, 100
     Set lblList = AddLabel("lblList", "", 116, 64, 400)
 
-    Set btnChooseCase = TM_Look.AddButton(Me.Controls, "btnChooseCase", "Choose case", 432, 25, 92, 20, "band")
+    Set btnChooseCase = TM_Look.AddButton(Me.Controls, "btnChooseCase", "Choose case", 428, 25, 92, 20, "band")
 
     Set contacts = AddLabel("lblContacts", "Contacts", 12, 92, 508)
     Set btnFind = InRow("btnFind", "Find or edit", 110, 1)
@@ -79,7 +79,7 @@ Private Sub UserForm_Initialize()
     Set btnColumns = InRow("btnColumns", "Use these columns", 110, 3)
     Set btnApplyReview = InRow("btnApplyReview", "Apply review", 110, 4, "main")
 
-    Set thisCase = AddLabel("lblThisCase", "The case's list", 12, 144, 508)
+    Set thisCase = AddLabel("lblThisCase", "List for the case", 12, 144, 508)
     Set btnRules = InRow("btnRules", "List rules", 162, 1)
     Set btnList = InRow("btnList", "Build list", 162, 2, "main")
     Set btnShowList = InRow("btnShowList", "Show list", 162, 3)

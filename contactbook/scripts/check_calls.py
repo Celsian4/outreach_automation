@@ -3,7 +3,7 @@ or too few pass; Outlook refuses to compile it.
 
 Usage: python3 scripts/check_calls.py FILE...   (exit 1 and one line per wrong call)
 Calls to standard modules and to a file's own procedures are checked, not calls on objects.
-It also refuses names that are words of the language (Put, Get, Input...), which LibreOffice allows.
+It also refuses calls to a name nothing declares, and names that are words of the language (Put, Get, Input...), which LibreOffice allows.
 """
 from __future__ import annotations
 
@@ -21,6 +21,17 @@ global gosub goto if imp implements in input inputb int integer is lbound len le
 longptr loop lset me mod new next not nothing null on open option optional or paramarray preserve print private
 pset public put raiseevent redim rem resume return rset scale seek select set sgn shared single spc static stop
 string sub tab then to true type typeof ubound unlock until variant wend while with withevents write xor""".split())
+
+
+# What VBA itself offers to call without a module's name in front.
+BUILT_IN = set("""abs array asc ascw atn cbool cbyte ccur cdate cdbl cdec choose chr chrw cint clng clnglng cos createobject
+csng cstr curdir cvar cverr dateadd datediff datepart dateserial datevalue day dir environ eof exp fileattr filecopy
+filedatetime filelen filter fix format formatnumber freefile getattr getobject getsetting hex hour iif inputbox instr
+instrrev int isarray isdate isempty iserror ismissing isnull isnumeric isobject join lbound lcase left len lenb loc lof
+log ltrim mid minute month monthname msgbox now oct partition replace rgb right rnd round rtrim second sgn shell sin
+space spc split sqr str strcomp strconv string strptr strreverse switch tab tan timer timeserial timevalue trim typename
+ubound ucase val varptr vartype weekday weekdayname year callbyname savesetting deletesetting doevents beep kill mkdir
+rmdir chdir chdrive name randomize load unload sendkeys setattr appactivate objptr line""".split())
 
 
 def names_made(code: str) -> list[str]:
@@ -98,6 +109,24 @@ def main() -> int:
             for made in names_made(code):
                 if made.lower() in RESERVED:
                     print(f"{paths[module]}:{n}: {made} is a word of the language, so nothing can be named that")
+                    bad += 1
+    # A name in a call that nothing declares: LibreOffice finds out only when that line runs.
+    offered = {name.lower() for m in modules if m not in classes for name in modules[m]}
+    for module, code_lines in lines.items():
+        known = BUILT_IN | RESERVED | offered | {name.lower() for name in modules[module]}
+        for _, code in code_lines:
+            known.update(made.lower() for made in names_made(code))
+            known.update(n.lower() for n in re.findall(r"\bDeclare\s+(?:PtrSafe\s+)?(?:Sub|Function)\s+(\w+)", code))
+            for more in re.findall(r"\bDim\s+(.*)", code):                  # after a colon or Then
+                known.update(n.lower() for n in re.findall(r"(\w+)\s*(?:\([^)]*\))?\s*(?:As\b|,|$)", more))
+        for n, code in code_lines:
+            if re.match(r"\s*(Attribute|Option|(?:Public |Private )?Declare|#|VERSION|BEGIN|END$)", code):
+                continue
+            called = re.findall(r"(?<![\w.!])([A-Za-z]\w*)\$?\(", code)
+            called += re.findall(r"(?:^|\bThen|\bElse|:)\s*([A-Za-z]\w*)(?=\s+[\w\"-]|\s*$)(?!\s+As\b)(?!:)", code)
+            for name in called:
+                if name.lower() not in known:
+                    print(f"{paths[module]}:{n}: there is no {name}")
                     bad += 1
     call = re.compile(r"(?:\b(\w+)\s*\.\s*)?\b(\w+)\b")
     for module, code_lines in lines.items():
