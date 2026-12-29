@@ -33,7 +33,7 @@ from crecsearch.config import DEFAULTS as INDEX_DEFAULTS
 from crecsearch.embed import ModelNotInstalled
 from crecsearch.groups import RECORD_CHAMBERS, RECORD_GROUP, Group, search_groups, source_info
 from crecsearch.index import DB_NAME, Index, IndexMissing
-from crecsearch.search import Filters, Ranking, SearchSettings, Timings, query_words
+from crecsearch.search import Filters, Ranking, SearchSettings, Timings
 from crecsearch.sources import DEFAULT_REGISTRY
 
 from . import db, history
@@ -51,6 +51,8 @@ LOADING_MODEL = "Loading the search model"
 WARM_UP_WORDS = "warm up"
 NO_TOPIC = "Enter a topic to search for."
 NOTHING_MATCHED = "Nothing matched. Try other words, more sources or wider years."
+PHRASES_NOWHERE = "Nothing matched with {phrases} required. Take the quotes off, or widen what is searched."
+PHRASES_REQUIRED = "Every passage has {phrases}."
 MODEL_RETRY_SECONDS = 60
 log = logging.getLogger("webapp")
 MAX_QUERY = search_mod.MAX_QUERY_CHARS
@@ -108,13 +110,21 @@ def marked(text: str, spans) -> Markup:
     return Markup("").join(out)
 
 
-def excerpt(text: str, spans, width: int) -> tuple[str, list[tuple[int, int]], bool, bool]:
-    """At most `width` characters of `text` around its first marked word, cut at word ends:
+def phrases_text(phrases) -> str:
+    """Quoted phrases as a sentence names them: \u201cfree silver\u201d, \u201cgold\u201d and \u201cspecie\u201d."""
+    named = [f"\u201c{phrase}\u201d" for phrase in phrases]
+    return " and ".join(filter(None, [", ".join(named[:-1]), named[-1]])) if named else ""
+
+
+def excerpt(text: str, spans, width: int, at: tuple[int, int] | None = None
+            ) -> tuple[str, list[tuple[int, int]], bool, bool]:
+    """At most `width` characters of `text` around its first marked word, or around `at`, cut at
+    word ends:
     (the cut text, the spans moved with it, whether the start was cut, whether the end was)."""
     spans = sorted(spans)
     if len(text) <= width:
         return text, list(spans), False, False
-    first, first_end = spans[0] if spans else (0, 0)
+    first, first_end = at or (spans[0] if spans else (0, 0))
     start = min(max(first - width // 4, 0), len(text) - width)
     end = start + width
     if start > 0:  # begin at a word, unless that would pass the marked one
@@ -540,7 +550,8 @@ class RecordSearch:
         `present`: the chambers each source has (`Facts.chambers`). A job that asks for chambers
         none of its sources has gets an empty list without a search."""
         qvec, embed_ms = None, 0.0
-        empty = {name: Ranking(query=q[:MAX_QUERY], words=tuple(search_mod.query_words(q[:MAX_QUERY])), debates=(), found=0)
+        empty = {name: Ranking(query=q[:MAX_QUERY], words=tuple(search_mod.loose_words(q)), debates=(), found=0,
+                               phrases=tuple(search_mod.query_phrases(q)))
                  for name, _settings, filters in jobs if _nothing_there(filters, present)}
         jobs = [job for job in jobs if job[0] not in empty]
         by_meaning = any(settings.meaning_pct > 0 for _name, settings, _filters in jobs)
@@ -811,7 +822,8 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
         info = source_info(search.registry, hit.debate.source)
         passages = []
         for ph in hit.passages[:count]:
-            text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width)
+            text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width,
+                                                 ph.phrases[0] if ph.phrases else None)
             passages.append({"passage": ph.passage,
                              "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
         cards.append({
@@ -841,6 +853,7 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
                 "href": address("/record/results", params, tab=answer.tab, shown=shown + ask.per),
                 "fragment": address("/record/more", params, tab=answer.tab, shown=None, start=None)}
     took = answer.timings.total
+    quoted = phrases_text(ranking.phrases) if ranking else ""
     return {
         "tabs": tabs, "tab": answer.tab, "cards": cards, "kept": kept, "shown": shown, "per": ask.per,
         "line": results_line(shown, kept, ranking.found) if kept else None,
@@ -849,7 +862,8 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
                       if answer.fresh and took > int(answer.settings["search_slow_ms"]) else None),
         "more": more, "export": address("/record/export.xlsx", params, tab=answer.tab),
         "citations": [p["passage"].citation for card in cards for p in card["passages"]],
-        "nothing": NOTHING_MATCHED,
+        "nothing": PHRASES_NOWHERE.format(phrases=quoted) if quoted else NOTHING_MATCHED,
+        "required": PHRASES_REQUIRED.format(phrases=quoted) if quoted else None,
     }
 
 
@@ -968,8 +982,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
                 return form_page(request, search.missing_text)
         finally:
             ix.close()
-        words = query_words(q[:MAX_QUERY])
-        spans = search_mod.highlights([p.text for p in passages], words) if words else [[] for _ in passages]
+        spans = search_mod.highlights([p.text for p in passages], search_mod.highlight_terms(q))
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),

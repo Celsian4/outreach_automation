@@ -155,14 +155,24 @@ def _passage(row) -> Passage:
                    pdf_url=pdf_url, scanned=bool(scanned))
 
 
-def _match_expression(terms: Iterable[str]) -> str:
-    """Plain words to an FTS5 expression: each word a quoted string, OR-joined."""
+def _match_expression(terms: Iterable[str], phrases: Iterable[str] = ()) -> str:
+    """Plain words to an FTS5 expression: each word a quoted string, OR-joined. `phrases`: words
+    in a row that a match must have, every one of them; the terms then only add to its score."""
+    phrases = list(phrases)
+    required, either = _joined(phrases, " AND "), _joined(terms, " OR ")
+    if required and either:
+        # a phrase stands beside the terms too: a match need not have any of them
+        return f"{required} AND ({_joined(phrases[:1], '')} OR {either})"
+    return required or either
+
+
+def _joined(terms: Iterable[str], joint: str) -> str:
     seen: dict[str, None] = {}
     for term in terms:
         term = term.strip()
         if term:
             seen.setdefault(term, None)
-    return " OR ".join('"' + t.replace('"', '""') + '"' for t in seen)
+    return joint.join('"' + t.replace('"', '""') + '"' for t in seen)
 
 
 def _passes(meta: tuple[str, int, str], f: "IndexFilters") -> bool:
@@ -612,9 +622,10 @@ class Index:
                              order="F" if fortran else "C")
 
     def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int, *,
-            table: table_mod.PassageTable | None = None) -> list[tuple[int, float]]:
+            table: table_mod.PassageTable | None = None, phrases: Sequence[str] = ()) -> list[tuple[int, float]]:
         """Keyword search: (passage rowid, BM25 score, higher is better), best first. `table`: the
-        passage table the caller already holds (a ranking uses one for all its steps).
+        passage table the caller already holds (a ranking uses one for all its steps). `phrases`:
+        only passages that have every one of them (the terms then need not be there).
 
         Which passages pass the filters comes from the passage table in memory, never from the
         rows of `passages`. The matches are ranked inside the keyword index, and only in the
@@ -623,7 +634,7 @@ class Index:
         stretch where every passage passes, the best `limit` matches are the answer. In a mixed
         one, a longer ranked look is tried first; if too few of its rows pass, every match of the
         stretch is taken once, unranked, and the filter and the ranking are done here."""
-        expr = _match_expression(query_terms)
+        expr = _match_expression(query_terms, phrases)
         if not expr or limit <= 0:
             return []
         f = filters or IndexFilters()
@@ -644,6 +655,15 @@ class Index:
         if len(passing.stretches) > 1:
             found.sort(key=lambda row: (row[1], row[0]))  # bm25: lower is better; ties by rowid
         return [(rowid, -score) for rowid, score in found[:limit]]
+
+    def phrase_rows(self, phrases: Sequence[str]) -> np.ndarray:
+        """The rowids of all passages that have every one of `phrases`, ascending. Words match as
+        they do in `fts`: case, accents and endings aside (tariff finds tariffs)."""
+        expr = _match_expression((), phrases)
+        if not expr:
+            return np.zeros(0, dtype=np.int64)
+        found = self.conn.execute("SELECT rowid FROM passages_fts WHERE passages_fts MATCH ? ORDER BY rowid", [expr])
+        return np.fromiter((rowid for rowid, in found), dtype=np.int64)
 
     @staticmethod
     def _passing_rows(rows: list[tuple[int, float]], passing: table_mod.Passing) -> list[tuple[int, float]]:
