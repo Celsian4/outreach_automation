@@ -10,7 +10,7 @@ or {"item": id, "skip": [leaves], "first": n, "last": n, "images": true}; "image
 images one at a time instead of the item's PDF (for items whose PDF is a reduced copy).
 
 Writes PDFS/<name>.pdf, one gray image a page, --width pixels wide, with the black film border and
-the strip of the facing page cut off, and PDFS/<name>.sources.json, which says where each page's
+the strip of the facing page cut off (empty, black frames are left out), and PDFS/<name>.sources.json, which says where each page's
 scan is (the search results link there). Downloads are kept in --cache and checked (size and md5,
 or a whole JPEG), so a stopped run carries on; a PDF already written is skipped. Uses curl, one
 request at a time with a pause between them. Needs pypdfium2, pillow and numpy.
@@ -106,6 +106,13 @@ def page_box(image) -> tuple[int, int, int, int]:
     return (round(left * k), round(top * k), min(w, round(right * k)), min(h, round(bottom * k)))
 
 
+def unexposed(image) -> bool:
+    """A frame with no page on it: the black end of a reel or the gap between two issues."""
+    w, h = image.size
+    small = image.convert("L").resize((150, max(1, round(h * 150 / w))))
+    return bool(np.percentile(np.asarray(small, dtype=float), 90) < 90)
+
+
 def _entry(item) -> dict:
     return {"item": item} if isinstance(item, str) else item
 
@@ -150,9 +157,12 @@ def build(name: str, items: list, out: Path, cache: Path, *, width: int, quality
     """Write one PDF and its list of scans; returns its pages."""
     import pypdfium2 as pdfium
 
-    doc, links = pdfium.PdfDocument.new(), []
+    doc, links, dark = pdfium.PdfDocument.new(), [], []
     for entry in map(_entry, items):
         for n, image in leaves(entry, cache):
+            if unexposed(image):
+                dark.append(f"{entry['item']} n{n}")
+                continue
             image = image.crop(page_box(image))
             if image.width > width:
                 image = image.resize((width, round(image.height * width / image.width)))
@@ -174,7 +184,9 @@ def build(name: str, items: list, out: Path, cache: Path, *, width: int, quality
     tmp = out / f"{name}.pdf.tmp"
     doc.save(str(tmp))
     doc.close()
-    (out / f"{name}.sources.json").write_text(json.dumps({"pages": links}, indent=0))
+    (out / f"{name}.sources.json").write_text(json.dumps({"pages": links, "left_out_dark": dark}, indent=0))
+    if dark:
+        print(f"{name}: left out {len(dark)} empty frames of film", flush=True)
     tmp.replace(out / f"{name}.pdf")  # last: a PDF there is a PDF finished
     return len(links)
 

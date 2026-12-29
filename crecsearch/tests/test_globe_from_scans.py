@@ -88,9 +88,9 @@ class Archive:
             self.cut = max(0, self.cut - 1)
 
 
-def _pdf(pages):
+def _pdf(pages, dark=()):
     buf = io.BytesIO()
-    ims = [film(mark=k)[0] for k in range(pages)]
+    ims = [Image.new("L", (1000, 1300), 8) if k in dark else film(mark=k)[0] for k in range(pages)]
     ims[0].save(buf, "PDF", save_all=True, append_images=ims[1:])
     return buf.getvalue()
 
@@ -121,6 +121,17 @@ def test_issues_become_one_pdf_the_ocr_reads_at_full_size(archive, tmp_path):
     assert im.width == 700 and im.mode == "L" and im.getpixel((3, 300)) > 150  # no film left
     asked = len(archive.asked)
     assert gs.main(argv) == 0 and len(archive.asked) == asked  # done already
+
+
+def test_an_empty_frame_of_film_is_left_out(archive, tmp_path):
+    archive.items["issue_3"] = {"pdf": _pdf(4, dark={3}), "n": 4}  # the reel's black end after the issue
+    (tmp_path / "plan.json").write_text(json.dumps({"congress-30-session-1-debates": ["issue_3"]}))
+    out = tmp_path / "pdfs"
+    assert gs.main([str(tmp_path / "plan.json"), str(out), "--cache", str(tmp_path / "c"), "--width", "700"]) == 0
+    got = json.loads((out / "congress-30-session-1-debates.sources.json").read_text())
+    assert [x.rsplit("n", 1)[1] for x in got["pages"]] == ["0", "1", "2"]
+    assert got["left_out_dark"] == ["issue_3 n3"]
+    assert ocr.page_count(out / "congress-30-session-1-debates.pdf") == 3
 
 
 def test_a_bound_volume_is_taken_page_by_page(archive, tmp_path):
