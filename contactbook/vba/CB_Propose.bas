@@ -205,25 +205,57 @@ End Sub
 ' The book's person this row's contact is: same email and a name that fits, else same name.
 ' Nothing when new; two people can share an office address.
 Public Function FindPerson(ByVal store As Object, ByVal amicusId As Long, ByVal contact As String, ByVal email As String) As TMMap
-    Dim people As Collection, i As Long, name As String
+    Dim people As Collection, i As Long, name As String, p As TMMap, hit As TMMap
     Set FindPerson = Nothing
     Set people = store.RowsWith("People", "AmicusID", amicusId)
-    If Len(email) > 0 Then
-        For i = 1 To people.Count
-            If LCase$(people.Item(i).GetText("Email")) = LCase$(email) And people.Item(i).GetText("Status") <> "Merged" And CB_Text.SamePerson(contact, CB_Text.FullName(people.Item(i))) Then
-                Set FindPerson = people.Item(i)
-                Exit Function
-            End If
-        Next i
-    End If
     name = CB_Text.NormalPerson(contact)
-    If Len(name) = 0 Then Exit Function
     For i = 1 To people.Count
-        If CB_Text.NormalPerson(CB_Text.FullName(people.Item(i))) = name And people.Item(i).GetText("Status") <> "Merged" Then
-            Set FindPerson = people.Item(i)
+        Set p = people.Item(i)
+        If p.GetText("Status") <> "Merged" And IsTheirs(p, contact, email, False) Then
+            Set FindPerson = p
             Exit Function
         End If
     Next i
+    For i = 1 To people.Count
+        Set p = people.Item(i)
+        If p.GetText("Status") <> "Merged" And Len(name) > 0 And CB_Text.NormalPerson(CB_Text.FullName(p)) = name Then
+            Set FindPerson = p
+            Exit Function
+        End If
+    Next i
+    ' An address they used to have, and then whoever was merged into someone: a misspelled name in
+    ' an old sheet leads to the person it was merged into, and isn't added again.
+    For i = 1 To people.Count
+        Set p = people.Item(i)
+        If p.GetText("Status") <> "Merged" And IsTheirs(p, contact, email, True) Then
+            Set FindPerson = p
+            Exit Function
+        End If
+    Next i
+    For i = 1 To people.Count
+        Set p = people.Item(i)
+        If p.GetText("Status") = "Merged" Then
+            If IsTheirs(p, contact, email, True) Or (Len(name) > 0 And CB_Text.NormalPerson(CB_Text.FullName(p)) = name) Then
+                Set hit = store.Find("People", CB_People.Survivor(store, p.Item("PersonID")))
+                If Not hit Is Nothing Then
+                    If hit.GetText("Status") <> "Merged" Then
+                        Set FindPerson = hit
+                        Exit Function
+                    End If
+                End If
+            End If
+        End If
+    Next i
+End Function
+
+' The address is the person's (with earlier, also one they had before), and the names don't say otherwise.
+Private Function IsTheirs(ByVal p As TMMap, ByVal contact As String, ByVal email As String, ByVal earlier As Boolean) As Boolean
+    If Len(email) = 0 Then Exit Function
+    If LCase$(p.GetText("Email")) <> LCase$(email) Then
+        If Not earlier Then Exit Function
+        If Not CB_Apply.IsEarlier(p, email) Then Exit Function
+    End If
+    IsTheirs = CB_Text.SamePerson(contact, CB_Text.FullName(p))
 End Function
 
 ' What the sheet says about a known contact that the book doesn't. An older case's details
@@ -238,7 +270,8 @@ Private Sub CompareContact(ByVal store As Object, ByVal m As CBMatcher, ByVal ro
         If Not p Is Nothing Then row.Add "Differences", "New contact (that email is also " & CB_Text.FullName(p) & "'s)"
         Exit Sub
     End If
-    d = Difference("Email", p.GetText("Email"), row.GetText("Email")) & _
+    If Not CB_Apply.IsEarlier(p, row.GetText("Email")) Then d = Difference("Email", p.GetText("Email"), row.GetText("Email"))
+    d = d & _
         Difference("Role", p.GetText("Title"), row.GetText("Role")) & _
         Difference("Phone", p.GetText("Phone"), row.GetText("Phone"))
     If Len(d) = 0 Then Exit Sub

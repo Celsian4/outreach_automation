@@ -18,7 +18,7 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | **Import a sheet**, **Yes**, pick `Past sheet.xlsx` | Excel comes to the front with the Review sheet and the next step in the bar at its bottom. Review: Category, New, With row 3, Category, New. Past cases on row 3 lists both cases |
 | **Apply import**, then **Cases, tags, settings** | Cases also has Smith v. Example (Supreme Court, 2019) and Roe v. Sample (9th Cir., 2020). The import said `Added 2 amici and 4 people; matched 0; 2 newly listed ...` and a dated backup beside the book |
 | **Import a sheet** again, then **Apply import** | `Added 0 amici and 0 people; matched 2; 0 newly listed ..., 2 already there` |
-| **Find or edit**, search `poe` | A10001 Example Rights League with three people |
+| **Find or edit**, type `poe` slowly | The list on the left changes at every letter and ends with A10001 Example Rights League. Click it: three people |
 | Change Ann's title, **Save person**; add a new amicus `Exmaple Rights League` | `Saved P10001`, `Saved A10003` |
 | **Find duplicates**, type `A10001` under Merged into, **Apply merges** | `Merged 1.` |
 | **Find or edit**: add a person `Anne Po`, `ann@new.example` to A10001 and note the P ID; **Merge two people**, type `P10001` and that ID | The Merge people sheet, with first name, last name and email in bold |

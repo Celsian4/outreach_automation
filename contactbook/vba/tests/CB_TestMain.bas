@@ -158,12 +158,15 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"
     CB_T.Has Press("Import a sheet", "yes|" & odd), "type Organization under Goes to"
     CB_T.Truth Not CB_Main.Problem, "not a problem, a question"
-    CB_T.Has Press("Apply import", ""), "There is no import to apply"
+    CB_T.Has Press("Apply import", ""), "Say what the columns of odd.xlsx are first"
     CB_T.Has Press("Use these columns", ""), "exactly one column"
     CB_TestScreens.TypeIn "Columns", 2, 4, "Organization"
     CB_T.Has Press("Use these columns", ""), "Read again with your columns"
     CB_TestScreens.TypeIn "Columns", 4, 4, "Email"
     Same "keep the review", "Use these columns", "no"
+    before = mStore.Dump()
+    CB_T.Has Press("Apply import", ""), "The Columns sheet was changed after Review was made"
+    CB_T.Eq mStore.Dump(), before
     CB_T.Has Press("Use these columns", "yes"), "then press Apply import"
     CB_T.Has Press("Apply import", ""), "matched 2"
     CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"

@@ -330,6 +330,9 @@ Private Sub MovePeople(ByVal store As Object, ByVal a As Long, ByVal b As Long)
         Set twin = Nothing
         If p.GetText("Status") <> "Merged" And Len(p.GetText("Email")) > 0 Then
             Set twin = CB_Propose.FindPerson(store, b, CB_Text.FullName(p), p.GetText("Email"))
+            If Not twin Is Nothing Then
+                If twin.Item("AmicusID") <> b Or twin.Item("PersonID") = p.Item("PersonID") Then Set twin = Nothing
+            End If
         End If
         store.Update "People", p.Item("PersonID"), CB_Schema.RowOf("AmicusID", b)
         If Not twin Is Nothing Then

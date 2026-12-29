@@ -31,7 +31,7 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
    second form named `CBForm`, with `CBForm.txt`. Leave both empty in the designer.
 3. **The modules.** Drag every file in the `modules` folder onto `Project1` in the Project pane. If
    dragging doesn't work, use **File > Import File...** once per file. There should then be
-   10 class modules and 38 modules whose names start with `CB`.
+   11 class modules and 38 modules whose names start with `CB`.
 4. Choose **Debug > Compile Project1**. No message means no errors. *User-defined type not defined*
    means a piece is missing or misnamed; the word after `As` on the highlighted line says which:
 
@@ -77,7 +77,7 @@ them again and does nothing else, so you can check them before you press it a se
 | --- | --- |
 | New or open book | Makes or opens the `.accdb`. It is remembered |
 | Choose case | The case that imports and lists are for. A new name adds the case, and asks when its amicus brief is due (you can leave that blank) |
-| Find or edit | Search by name, other name, tag, person, email or ID; edit one amicus and its people |
+| Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people |
 | Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets |
 | Use these columns | Reads that past sheet again with the columns as you set them on the **Columns** sheet |
 | Apply import | Backs up the book, then saves what the Review sheet says |

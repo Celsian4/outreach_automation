@@ -57,7 +57,7 @@ Private Sub Keep(ByVal g As CBGrid, ByVal detail As String, ByVal text As String
 End Sub
 
 Public Sub Run()
-    Dim s As CBFakeStore, g As CBGrid, p As TMMap, before As String, said As String
+    Dim s As CBFakeStore, g As CBGrid, p As TMMap, before As String, said As String, none As Boolean
     CB_T.Start "WhichTwo"
     Set s = TwoAnns(10001)
     CB_T.Eq PairError(s, "P10001 P10003"), "10001+10003"
@@ -131,6 +131,38 @@ Public Sub Run()
     s.Update "People", 10001, CB_Schema.RowOf("Status", "Bounced")
     Set g = CB_People.MergeGrid(s, 10001, 10003)
     CB_T.EqNote Keeps(g, "Email") & "|" & Keeps(g, "Status"), "ann@new.example|Current", "the address that works"
+    s.Update "People", 10003, CB_Schema.RowOf("Email", "")
+    Set g = CB_People.MergeGrid(s, 10001, 10003)
+    CB_T.EqNote Keeps(g, "Email") & "|" & Keeps(g, "Status") & "|" & g.FormatKey(RowFor(g, "Email")), "|Current|bold", "a bounced address doesn't come back as current"
+    Set g = CB_People.MergeGrid(s, 10003, 10001)
+    CB_T.Eq Keeps(g, "Email") & "|" & Keeps(g, "Status") & "|" & g.FormatKey(RowFor(g, "Email")), "|Current|bold"
+    CB_T.Has g.Text(RowFor(g, "Email"), 6), "marked Bounced"
+    CB_T.Has Applied(s, g), "is now part of"
+    CB_T.Eq s.Find("People", 10003).GetText("Email") & "|" & s.Find("People", 10003).GetText("PreviousEmails"), "|ann@older.example; ann@example.org"
+
+    CB_T.Start "ThirdValues"
+    Set s = TwoAnns(10001)
+    Set g = CB_People.MergeGrid(s, 10001, 10003)
+    Keep g, "First name", "P10002"
+    CB_T.Has Applied(s, g), "neither of these two"
+    Keep g, "First name", "Ann"
+    Keep g, "Email", "ann@third.example"
+    CB_T.Has Applied(s, g), "is now part of"
+    CB_T.EqNote s.Find("People", 10001).GetText("LastConfirmed"), "", "nobody has confirmed the new address"
+
+    CB_T.Start "ImportedAgain"
+    Set s = TwoAnns(10001)
+    CB_T.Has Applied(s, CB_People.MergeGrid(s, 10001, 10003)), "is now part of"
+    CB_T.EqNote CB_Propose.FindPerson(s, 10001, "Anne Po", "").Item("PersonID"), 10001, "the misspelled name"
+    CB_T.EqNote CB_Propose.FindPerson(s, 10001, "Anne Po", "ann@new.example").Item("PersonID"), 10001, "with its address"
+    CB_T.EqNote CB_Propose.FindPerson(s, 10001, "", "ANN@new.example").Item("PersonID"), 10001, "the address alone"
+    none = CB_Propose.FindPerson(s, 10001, "Cy Dunn", "ann@new.example") Is Nothing
+    CB_T.EqNote none, True, "someone else with that address"
+    CB_T.Truth CB_Apply.IsEarlier(s.Find("People", 10001), "Ann@New.example"), "an earlier address isn't a change"
+    Set g = CB_People.MergeGrid(s, 10002, 10001)
+    Keep g, "Merge the amici too", "no"
+    CB_T.Has Applied(s, g), "is now part of P10002"
+    CB_T.Has PairError(s, "P10003 P10002"), "P10003 was merged into P10002"
 
     CB_T.Start "TwoAmici"
     Set s = TwoAnns(10002)
@@ -139,17 +171,31 @@ Public Sub Run()
     Set g = CB_People.MergeGrid(s, 10001, 10003)
     CB_T.Eq g.Text(RowFor(g, "Amicus"), 3), "A10002 Prof. Dee Lane (Do not contact)"
     CB_T.Eq Keeps(g, "Amicus") & "|" & Keeps(g, "Merge the amici too"), "A10001 Example Rights League|no"
+    CB_T.EqNote Keeps(g, "Main contact"), "yes", "Ann's own"
+    CB_T.Has CB_People.Question(s, g), "A10002 Prof. Dee Lane (Do not contact) asked not to be contacted"
+    Keep g, "Merge the amici too", "yes"
+    CB_T.EqNote CB_People.Question(s, g), "", "the request goes along"
+    Keep g, "Merge the amici too", "no"
     Keep g, "Amicus", "P10003"
-    CB_T.Has Applied(s, g), "A10001 Example Rights League has no other contact"
+    CB_T.EqNote CB_People.Question(s, g), "", "still under the one that asked"
+    said = Applied(s, g)
+    CB_T.Has said, "A10001 Example Rights League has no other contact"
+    CB_T.Has said, "P10002 Dee Lane is no longer the main contact of A10002"
     CB_T.Eq s.Find("People", 10001).GetText("AmicusID"), "10002"
     CB_T.EqNote s.Find("People", 10002).GetText("IsPrimary"), "no", "one main contact"
     CB_T.EqNote CB_Apply.FindListing(s, 1001, 10001, "Listed by us").GetText("PersonIDs"), "10001", "the case stays with its amicus"
     CB_T.Eq s.Find("Amici", 10001).GetText("Status"), "Active"
 
+    CB_T.Start "MainContactStays"
+    Set s = TwoAnns(10002)
+    s.Update "People", 10003, CB_Schema.RowOf("IsPrimary", "yes")
+    s.Insert "People", CB_Schema.RowOf("AmicusID", 10001, "FirstName", "Anne", "LastName", "Po")
+    CB_T.EqNote Keeps(CB_People.MergeGrid(s, 10004, 10003), "Main contact"), "no", "P10001 is the main contact there"
+
     CB_T.Start "TwoAmiciMerged"
     Set s = CB_TestPropose.SmallBook()
     s.Insert "Amici", CB_Schema.RowOf("AmicusName", "Dee Lain", "Kind", "Individual", "Status", "Active")
-    s.Insert "People", CB_Schema.RowOf("AmicusID", 10003, "FirstName", "Dee", "LastName", "Lain", "Email", "dee@other.example", "Status", "Current")
+    s.Insert "People", CB_Schema.RowOf("AmicusID", 10003, "FirstName", "Dee", "LastName", "Lain", "Email", "dee@other.example")
     s.Insert "Listings", CB_Schema.RowOf("CaseID", 1001, "AmicusID", 10003, "Role", "Listed by us", "PersonIDs", "10003")
     Set g = CB_People.MergeGrid(s, 10002, 10003)
     CB_T.EqNote Keeps(g, "Merge the amici too"), "yes", "both are individuals"

@@ -93,7 +93,7 @@ End Function
 
 ' ---------------------------------------------------------------- what is remembered
 
-' Book, Case, ImportFile, ImportPath, ImportTab, ImportCase, ListCase and TablesSaved, kept in Windows'
+' Book, Case, ImportFile, ImportPath, ImportTab, ImportChoices, ImportCase, ListCase and TablesSaved, kept in Windows'
 ' settings for this user, so an import under review outlasts a restart. ImportFile is only set once
 ' there is a Review sheet; ImportPath as soon as there is a Columns sheet.
 Public Function State(ByVal name As String) As String
@@ -287,27 +287,59 @@ Private Function ImportSheet() As String
         ImportSheet = "None of the headings in row 1 is one the book knows for the organization. In Excel, on the Columns sheet, type Organization under Goes to beside the column that names the amicus, check the others, then press Use these columns."
         Exit Function
     End If
-    PutReview both, path, caseId
+    PutReview both, path, caseId, ChoicesOn(CB_Import.ColumnsGrid(g, fields))
     ImportSheet = REVIEW_NEXT
     unknown = CB_Import.UnknownHeadings(g, fields)
     If Len(unknown) > 0 Then ImportSheet = ImportSheet & vbLf & vbLf & "The book doesn't know these headings, so what is under them went to Notes: " & unknown & "."
     ImportSheet = ImportSheet & vbLf & vbLf & "If a column went to the wrong place, change it on the Columns sheet and press Use these columns before you edit Review."
 End Function
 
-Private Sub PutReview(ByVal both As TMMap, ByVal path As String, ByVal caseId As Long)
+' What is under Goes to on a Columns sheet, to see later whether it was changed.
+Private Function ChoicesOn(ByVal columns As CBGrid) As String
+    Dim r As Long, list As String
+    For r = 2 To columns.RowCount()
+        If Len(columns.Under(r, "Column")) > 0 Then list = list & columns.Under(r, "Column") & "=" & CB_Text.PlainWords(columns.Under(r, "Goes to")) & ";"
+    Next r
+    ChoicesOn = list
+End Function
+
+' Review is made with the columns as they were; a change made since would be lost without a word.
+Private Sub CheckColumns(ByVal caseId As Long)
+    Dim now0 As String
+    If Len(State("ImportChoices")) = 0 Then Exit Sub
+    On Error GoTo Unreadable
+    now0 = ChoicesOn(SheetFor("Columns", caseId))
+    On Error GoTo 0
+    If now0 <> State("ImportChoices") Then Fail "The Columns sheet was changed after Review was made, so nothing was saved. Press Use these columns to make Review again with the change, or put the Columns sheet back as it was."
+Unreadable:
+End Sub
+
+Private Sub PutReview(ByVal both As TMMap, ByVal path As String, ByVal caseId As Long, ByVal choices As String)
     CB_Screens.Fill "Categories", both.Item("Categories"), MarkFor(caseId)
     CB_Screens.Show "Review", both.Item("Review"), MarkFor(caseId), "check the Action column here and the Tags on the Categories sheet, then press Apply import in Outlook."
+    Remember "ImportChoices", choices
     Remember "ImportFile", TM_Util.PathName(path)
 End Sub
+
+Private Function HasTab(ByVal path As String, ByVal tabName As String) As Boolean
+    Dim names As Collection, i As Long
+    If Not TM_Util.FileExists(path) Then Exit Function
+    Set names = CB_Excel.SheetNames(Hidden(), path)
+    For i = 1 To names.Count
+        If names.Item(i) = tabName Then HasTab = True
+    Next i
+End Function
 
 ' Reads the past sheet again with the columns as the person set them on the Columns sheet.
 Private Function UseColumns() As String
     Dim caseId As Long, columns As CBGrid, g As CBGrid, path As String, fields As Variant
     CB_Main.Book
     path = State("ImportPath")
+    If Len(path) = 0 And Len(State("ImportFile")) > 0 Then Fail "The import of " & State("ImportFile") & " was started with an earlier version, which had no Columns sheet. Press Apply import to save it as it is, or Import a sheet to start it again."
     If Len(path) = 0 Then Fail "There is no sheet being imported. Press Import a sheet first."
     caseId = CaseIn(State("ImportCase"))
     Set columns = SheetFor("Columns", caseId)
+    If Not HasTab(path, State("ImportTab")) Then Fail TM_Util.PathName(path) & " was moved or its sheet was renamed. Press Import a sheet and choose it again."
     Set g = CB_Excel.ReadGrid(Hidden(), path, State("ImportTab"))
     fields = CB_Import.FieldsChosen(Book(), g, columns)
     If Len(State("ImportFile")) > 0 Then
@@ -316,7 +348,7 @@ Private Function UseColumns() As String
             Exit Function
         End If
     End If
-    PutReview CB_Flow.StartImport(Book(), g, caseId, fields), path, caseId
+    PutReview CB_Flow.StartImport(Book(), g, caseId, fields), path, caseId, ChoicesOn(columns)
     UseColumns = "Read again with your columns. The book's usual headings are as they were." & vbLf & vbLf & REVIEW_NEXT
 End Function
 
@@ -336,10 +368,12 @@ End Function
 Private Function ApplyImport() As String
     Dim caseId As Long, review As CBGrid, categories As CBGrid
     CB_Main.Book
+    If Len(State("ImportFile")) = 0 And Len(State("ImportPath")) > 0 Then Fail "Say what the columns of " & TM_Util.PathName(State("ImportPath")) & " are first: on the Columns sheet in Excel, then press Use these columns."
     If Len(State("ImportFile")) = 0 Then Fail "There is no import to apply. Press Import a sheet first."
     caseId = CaseIn(State("ImportCase"))
     Set review = SheetFor("Review", caseId)
     Set categories = SheetFor("Categories", caseId)
+    CheckColumns caseId
     ApplyImport = CB_Flow.ApplyImport(Book(), review, categories, caseId, State("ImportFile"))
     Remember "ImportFile", ""
     Remember "ImportPath", ""
@@ -377,8 +411,17 @@ Private Function MergeTwo() As String
 End Function
 
 Private Function ApplyPeople() As String
+    Dim g As CBGrid, question As String
     CB_Main.Book
-    ApplyPeople = CB_People.Apply(Book(), SheetFor("Merge people", 0))
+    Set g = SheetFor("Merge people", 0)
+    question = CB_People.Question(Book(), g)
+    If Len(question) > 0 Then
+        If Not CB_Ask.Confirm(question) Then
+            ApplyPeople = CANCELLED
+            Exit Function
+        End If
+    End If
+    ApplyPeople = CB_People.Apply(Book(), g)
     ApplyPeople = ApplyPeople & Cleared("Merge people")
 End Function
 

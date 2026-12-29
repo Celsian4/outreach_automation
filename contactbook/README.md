@@ -20,6 +20,7 @@ TemplateMerge, over an Access database file. Nothing needs installing, and it ne
 | `CB_Screens`, `CBSheetsFile` | The sheets you review, in a plain workbook beside the database |
 | `CB_Flow`, `CB_Edit` | What each button and the window do, without the screen |
 | `CB_Import`, `CB_Propose`, `CB_Apply`, `CBMatcher` | Reading a sheet, proposing, saving |
+| `CBFinder` | The search as you type |
 | `CB_People` | Merging two people, detail by detail |
 | `CB_Merge`, `CB_Lists`, `CB_Reports` | Duplicates, lists and exports, checks |
 | `CB_Schema`, `CB_Text`, `CBGrid` | Tables and settings, names and emails, a sheet in memory |
