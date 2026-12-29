@@ -470,20 +470,7 @@ class Index:
             removed = c.execute(f"DELETE FROM passages WHERE unit IN ({units})", params).rowcount
             c.execute(f"DELETE FROM debates WHERE unit IN ({units})", params)
             c.execute(f"DELETE FROM units WHERE {where}", params)
-            rewrite = []
-            for source, year in touched:
-                shard = self._shard_row(source, year)
-                if shard is None:
-                    continue
-                rows, gen = shard
-                ids = np.load(self._paths(source, year)[1])[:rows]
-                alive = self._alive(source, year)
-                keep = int(np.isin(ids, alive).sum())
-                if keep != rows:
-                    # odd gen: being rewritten; readers retry, a crash is finished on open
-                    c.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
-                              (keep, gen + 1, source, year))
-                    rewrite.append((source, year))
+            rewrite = self._mark_shrunk(touched)
             c.execute("COMMIT")
         except BaseException:
             c.execute("ROLLBACK")
@@ -491,6 +478,50 @@ class Index:
         for source, year in rewrite:
             self._rewrite(source, year)
         return removed
+
+    def remove_passages(self, rowids: Iterable[int]) -> int:
+        """Delete these passages with their keyword rows and vectors, and debates left with none.
+        Their units stay, so a build doesn't add them again. Returns passages removed."""
+        self._writable()
+        c = self.conn
+        c.execute("CREATE TEMP TABLE IF NOT EXISTS going(id INTEGER PRIMARY KEY)")
+        c.execute("DELETE FROM going")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO going VALUES (?)", ((int(r),) for r in rowids))
+            touched = c.execute("SELECT DISTINCT source, year FROM passages "
+                                "WHERE id IN (SELECT id FROM going)").fetchall()
+            debates = c.execute("SELECT DISTINCT debate FROM passages "
+                                "WHERE id IN (SELECT id FROM going)").fetchall()
+            c.execute("DELETE FROM pending_vectors WHERE passage IN (SELECT id FROM going)")
+            removed = c.execute("DELETE FROM passages WHERE id IN (SELECT id FROM going)").rowcount
+            c.executemany("DELETE FROM debates WHERE id=?1 AND NOT EXISTS "
+                          "(SELECT 1 FROM passages WHERE debate=?1)", debates)
+            rewrite = self._mark_shrunk(touched)
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        for source, year in rewrite:
+            self._rewrite(source, year)
+        return removed
+
+    def _mark_shrunk(self, touched: Iterable[tuple[str, int]]) -> list[tuple[str, int]]:
+        """Within a deletion: note the new size of each shard that lost rows; returns those to `_rewrite`."""
+        rewrite = []
+        for source, year in touched:
+            shard = self._shard_row(source, year)
+            if shard is None:
+                continue
+            rows, gen = shard
+            ids = np.load(self._paths(source, year)[1])[:rows]
+            keep = int(np.isin(ids, self._alive(source, year)).sum())
+            if keep != rows:
+                # odd gen: being rewritten; readers retry, a crash is finished on open
+                self.conn.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
+                                  (keep, gen + 1, source, year))
+                rewrite.append((source, year))
+        return rewrite
 
     def _alive(self, source: str, year: int) -> np.ndarray:
         """Rowids that belong in the committed shard: stored passages not still pending."""
