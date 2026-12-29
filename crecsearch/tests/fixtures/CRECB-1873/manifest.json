@@ -1,0 +1,22 @@
+{
+  "era": "CRECB-1873",
+  "extractors": {
+    "GPO-CRECB-1873-pt1-v1-2-1": "pypdf"
+  },
+  "granules": [
+    "GPO-CRECB-1873-pt1-v1-2-1"
+  ],
+  "link_keys": {
+    "GPO-CRECB-1873-pt1-v1-2-1": "pdfLink"
+  },
+  "ok": true,
+  "package": "GPO-CRECB-1873-pt1-v1",
+  "pdf_pages": {
+    "GPO-CRECB-1873-pt1-v1-2-1": 17
+  },
+  "pdf_saved": {
+    "GPO-CRECB-1873-pt1-v1-2-1": false
+  },
+  "recorded": "2026-12-15",
+  "warnings": []
+}

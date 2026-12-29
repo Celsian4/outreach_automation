@@ -1,0 +1,168 @@
+{% extends "record_base.html" %}
+{% block title %}Record search{% endblock %}
+{% block page %}
+<section class="band">
+<form method="get" action="/record/results" class="search" id="search-form">
+  <label for="q" class="ask">What are you looking for?</label>
+  <div class="ask-row">
+    <textarea id="q" name="q" rows="2" maxlength="{{ form.max_query }}" required>{{ form.q }}</textarea>
+    <button type="submit" class="primary go" id="go">Search</button>
+  </div>
+  {% if results is not none and results.tab %}<input type="hidden" name="tab" value="{{ results.tab }}">{% endif %}
+  <div class="filters">
+    <details class="menu" id="sources-menu" data-need="Choose at least one source to search in.">
+      <summary><span class="what">Search in</span> <span class="value" id="sources-summary">{{ form.source_summary }}</span></summary>
+      <div class="panel sources-panel">
+        <div class="source-list">
+          {% if form.sources %}
+          <label class="source-all js-only"><input type="checkbox" id="all-sources"{% if form.all_sources %} checked{% endif %}> All sources
+            <span class="count" id="sources-count"></span></label>
+          {% else %}
+          <p class="empty">No sources are indexed yet.</p>
+          {% endif %}
+          {% for src in form.sources %}
+          <div class="source-row">
+            <label><input type="checkbox" name="source" value="{{ src.name }}" data-label="{{ src.label }}"{% if src.group != "Congressional Record" %} data-kinds="1"{% endif %}{% if src.checked %} checked{% endif %}>
+              <span class="source-name"><strong>{{ src.label }}</strong>
+                <span class="sub">{{ src.years }}, {{ src.count_text }}</span></span></label>
+            <div class="source-note">
+              <h3>{{ src.label }}</h3>
+              <p>{{ src.about }}</p>
+              <p class="muted">{{ src.text_from }}</p>
+              <p><span class="muted">Cited as</span> <strong>{{ src.cite }}</strong></p>
+            </div>
+          </div>
+          {% endfor %}
+          <p class="need" hidden></p>
+        </div>
+        <div class="source-side js-only">
+          <p class="hint" id="source-hint">Point at a source to see what it is and where its text comes from.</p>
+          <div id="source-slot" class="source-slot" aria-live="polite"></div>
+          <button type="button" class="primary done">Done</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="menu" id="years-menu">
+      <summary><span class="what">Years</span> <span class="value" id="years-summary">{{ form.year_summary }}</span></summary>
+      <div class="panel years-panel">
+        <div class="years-row">
+          <label>From <input name="from" id="year-from" inputmode="numeric" maxlength="4" autocomplete="off"{% if form.span %} placeholder="{{ form.span[0] }}"{% endif %} value="{{ form['from'] }}"></label>
+          <label>To <input name="to" id="year-to" inputmode="numeric" maxlength="4" autocomplete="off"{% if form.span %} placeholder="{{ form.span[1] }}"{% endif %} value="{{ form.to }}"></label>
+          <button type="button" class="primary done js-only">Done</button>
+        </div>
+        {% if form.sources %}
+        <div class="picks">
+          {% for pick in form.picks %}
+          <button type="button" class="pick js-only" data-from="{{ pick['from'] }}" data-to="{{ pick.to }}">{{ pick.label }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if form.strip %}
+        <div class="strip" id="strip" data-first="{{ form.strip.first }}" data-last="{{ form.strip.last }}">
+          <p class="strip-says">What each source covers. Yellow is the range you picked.</p>
+          {% for bar in form.strip.bars %}
+          <div class="strip-row"><span>{{ bar.label }}</span>
+            <svg class="strip-bar" width="100%" height="20" role="img" aria-label="{{ bar.label }}: {{ bar.years }}">
+              <rect class="track" x="0" y="3" width="100%" height="14" rx="3"></rect>
+              <rect class="covers" x="{{ bar.x }}" y="3" width="{{ bar.w }}" height="14" rx="3"></rect>
+              <rect class="chosen" x="{{ form.strip.band_x }}" y="0" width="{{ form.strip.band_w }}" height="20"></rect>
+            </svg></div>
+          {% endfor %}
+          <div class="strip-row strip-axis" aria-hidden="true"><span></span>
+            <svg width="100%" height="18">{% for tick in form.strip.axis %}<text x="{{ tick.x }}" y="13" text-anchor="{{ tick.anchor }}">{{ tick.year }}</text>{% endfor %}</svg></div>
+        </div>
+        {% endif %}
+      </div>
+    </details>
+
+    <div class="choice" role="radiogroup" aria-labelledby="chamber-label">
+      <span id="chamber-label" class="choice-label">Chamber</span>
+      <div class="seg">
+        {% for value, label in form.chambers %}
+        <label><input type="radio" name="chamber" value="{{ value }}"{% if form.chamber == value %} checked{% endif %}><span>{{ label }}</span></label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <button type="button" class="menu-button js-only" id="more-toggle" aria-controls="more-options" aria-expanded="{{ 'true' if form.more_open else 'false' }}"><span class="when-closed">More options</span><span class="when-open">Fewer options</span></button>
+  </div>
+
+  <div id="more-options" class="more-options{% if form.more_open %} open{% endif %}">
+    <div class="match">
+      <div class="match-head"><label for="mix">How to match</label>
+        <output id="mix-text" for="mix">{{ form.mix_text }}</output></div>
+      <input id="mix" type="range" name="mix" min="0" max="100" step="5" value="{{ form.mix }}" aria-valuetext="{{ form.mix_text }}">
+      <span class="ticks" aria-hidden="true">{% for n in range(21) %}<i></i>{% endfor %}</span>
+      <div class="match-ends" aria-hidden="true"><span>Exact words only</span><span>Even</span><span>Meaning only</span></div>
+    </div>
+    <div class="choice stacked" role="radiogroup" aria-labelledby="per-label">
+      <span id="per-label" class="choice-label">Results at a time</span>
+      <div class="seg">
+        {% for n in form.per_choices %}
+        <label><input type="radio" name="per" value="{{ n }}"{% if form.per == n %} checked{% endif %}><span>{{ n }}</span></label>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="more-side">
+      {% if form.kinds %}
+      <details class="menu" id="kinds-menu" data-need="Choose at least one kind of statute.">
+        <summary><span class="what">Kinds of statute</span> <span class="value" id="kinds-summary">{{ form.kind_summary }}</span></summary>
+        <div class="panel kinds-panel">
+          {% for kind in form.kinds %}
+          <label class="tick"><input type="checkbox" name="kind" value="{{ kind.value }}"{% if kind.checked %} checked{% endif %}> {{ kind.label }}</label>
+          {% endfor %}
+          <p class="need" hidden></p>
+          <div class="panel-foot js-only"><button type="button" class="primary done">Done</button></div>
+        </div>
+      </details>
+      {% endif %}
+      {% if form.has_index_pages %}
+      <input type="hidden" name="idx" value="0">
+      <label class="tick"><input type="checkbox" name="idx" value="1"{% if form.hide_index %} checked{% endif %}> Hide index and table pages</label>
+      {% endif %}
+      <a href="{{ compare_href }}">Compare settings</a>
+    </div>
+  </div>
+</form>
+</section>
+
+<main class="results-layout">
+<div class="results-main" id="results">
+  {% if problem %}
+  <p class="message error">{{ problem }}</p>
+  {% endif %}
+  {% if results is not none %}
+  {% if results.tabs %}
+  <nav role="tablist" class="tabs" aria-label="Result lists">
+    {% for tab in results.tabs %}
+    <a role="tab" href="{{ tab.href }}" aria-selected="{{ 'true' if tab.selected else 'false' }}">{{ tab.label }} <span class="count">{{ tab.count }}</span></a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% if results.slow_note %}<p class="muted">{{ results.slow_note }}</p>{% endif %}
+  {% if not results.cards %}
+  <p class="nothing">{{ results.nothing }}</p>
+  <p class="muted steps">{{ results.steps }}</p>
+  {% else %}
+  <div class="results-head">
+    <p class="results-line"><strong id="results-line">{{ results.line }}</strong>. <span class="steps">{{ results.steps }}</span></p>
+    <p class="actions">
+      <button type="button" class="linklike js-only" id="copy-citations">Copy all citations</button>
+      <a id="export" href="{{ results.export }}">Export to Excel</a>
+    </p>
+  </div>
+  <div id="cards" class="cards">
+  {% with cards = results.cards %}{% include "_record_results.html" %}{% endwith %}
+  </div>
+  {% if results.more %}
+  <a class="more" id="more" href="{{ results.more.href }}" data-fragment="{{ results.more.fragment }}" data-shown="{{ results.shown }}" data-per="{{ results.per }}" data-kept="{{ results.kept }}">Show the next {{ results.more.count }}</a>
+  {% endif %}
+  <pre id="citations" hidden>{% for c in results.citations %}{{ c }}
+{% endfor %}</pre>
+  {% endif %}
+  {% endif %}
+</div>
+<aside id="pane" class="pane" aria-label="The page" data-q="{{ q }}" hidden></aside>
+</main>
+{% endblock %}

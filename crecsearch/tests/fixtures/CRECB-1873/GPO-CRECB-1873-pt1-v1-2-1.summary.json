@@ -1,0 +1,31 @@
+{
+  "agencies": [
+    {
+      "name": "Congress"
+    }
+  ],
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "GPO",
+  "collectionName": "Additional Government Publications",
+  "dateIssued": "1873-03-26",
+  "detailsLink": "https://www.govinfo.gov/app/details/GPO-CRECB-1873-pt1-v1/GPO-CRECB-1873-pt1-v1-2-1",
+  "docClass": "CRECB",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/granules/GPO-CRECB-1873-pt1-v1-2-1/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/granules/GPO-CRECB-1873-pt1-v1-2-1/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/premis",
+    "zipLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/zip"
+  },
+  "fields": {
+    "name": "CRECBgranuleClass",
+    "value": "SENATE"
+  },
+  "granuleClass": "CONTENT",
+  "granuleId": "GPO-CRECB-1873-pt1-v1-2-1",
+  "granulesLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T08:29:01Z",
+  "packageId": "GPO-CRECB-1873-pt1-v1",
+  "packageLink": "https://api.govinfo.gov/packages/GPO-CRECB-1873-pt1-v1/summary",
+  "relatedLink": "https://api.govinfo.gov/related/GPO-CRECB-1873-pt1-v1-2-1",
+  "title": "Senate: March 6, 1873"
+}

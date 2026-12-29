@@ -1,0 +1,76 @@
+{
+ "granules": [
+  {
+   "granuleId": "STATUTE-36-Pg2148",
+   "granuleClass": "TREATY"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2129",
+   "granuleClass": "HCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2130-4",
+   "granuleClass": "HCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2129-2",
+   "granuleClass": "SCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2129-3",
+   "granuleClass": "SCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2130",
+   "granuleClass": "SCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2130-2",
+   "granuleClass": "SCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2130-3",
+   "granuleClass": "SCONRES"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg814",
+   "granuleClass": "PUBLICLAW"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg819",
+   "granuleClass": "PUBLICLAW"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1702",
+   "granuleClass": "PRIVATELAW"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1702-2",
+   "granuleClass": "PRIVATELAW"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1702-3",
+   "granuleClass": "PRIVATELAW"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1351",
+   "granuleClass": "PUBLICLAW"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1351-2",
+   "granuleClass": "?"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1351-3",
+   "granuleClass": "?"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg1351-4",
+   "granuleClass": "?"
+  },
+  {
+   "granuleId": "STATUTE-36-Pg2742",
+   "granuleClass": "?"
+  }
+ ]
+}

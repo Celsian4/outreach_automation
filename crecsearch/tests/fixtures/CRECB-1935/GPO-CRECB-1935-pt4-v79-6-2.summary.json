@@ -1,0 +1,31 @@
+{
+  "agencies": [
+    {
+      "name": "Congress"
+    }
+  ],
+  "category": "Proceedings of Congress and General Congressional Publications",
+  "collectionCode": "GPO",
+  "collectionName": "Additional Government Publications",
+  "dateIssued": "1935-03-28",
+  "detailsLink": "https://www.govinfo.gov/app/details/GPO-CRECB-1935-pt4-v79/GPO-CRECB-1935-pt4-v79-6-2",
+  "docClass": "CRECB",
+  "download": {
+    "modsLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/granules/GPO-CRECB-1935-pt4-v79-6-2/mods",
+    "pdfLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/granules/GPO-CRECB-1935-pt4-v79-6-2/pdf",
+    "premisLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/premis",
+    "zipLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/zip"
+  },
+  "fields": {
+    "name": "CRECBgranuleClass",
+    "value": "HOUSE"
+  },
+  "granuleClass": "CONTENT",
+  "granuleId": "GPO-CRECB-1935-pt4-v79-6-2",
+  "granulesLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/granules?offsetMark=*&pageSize=100",
+  "lastModified": "2026-12-02T08:49:34Z",
+  "packageId": "GPO-CRECB-1935-pt4-v79",
+  "packageLink": "https://api.govinfo.gov/packages/GPO-CRECB-1935-pt4-v79/summary",
+  "relatedLink": "https://api.govinfo.gov/related/GPO-CRECB-1935-pt4-v79-6-2",
+  "title": "House of Representatives: March 19, 1935"
+}

@@ -1,0 +1,29 @@
+{
+ "granules": [
+  {
+   "granuleId": "STATUTE-125-FrontMatter-1-Pgi",
+   "granuleClass": "FRONTMATTER",
+   "title": "Front Matter (Cover & Lists)"
+  },
+  {
+   "granuleId": "STATUTE-125-Pg3",
+   "granuleClass": "PUBLICLAW",
+   "title": "An act to provide for an additional temporary extension of programs under the Small Busine"
+  },
+  {
+   "granuleId": "STATUTE-125-Pg4",
+   "granuleClass": "PUBLICLAW",
+   "title": "An act to designate the United States courthouse under construction at 98 West First Stree"
+  },
+  {
+   "granuleId": "STATUTE-125-Pg5",
+   "granuleClass": "PUBLICLAW",
+   "title": "An act to extend expiring provisions of the USA PATRIOT Improvement and Reauthorization Ac"
+  },
+  {
+   "granuleId": "STATUTE-125-Pg6",
+   "granuleClass": "PUBLICLAW",
+   "title": "Joint resolution making further continuing appropriations for fiscal year 2011, and for ot"
+  }
+ ]
+}

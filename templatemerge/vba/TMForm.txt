@@ -1,0 +1,215 @@
+' TMForm: the TemplateMerge window. Paste all of this into the code of a UserForm named TMForm
+' (see docs/vba-install.md). Every control is created here, so the form needs no designer file.
+' The window is also the build's progress object: the engine calls Update and Cancelled.
+Option Explicit
+
+Private WithEvents btnBrowse As MSForms.CommandButton
+Private WithEvents btnCheck As MSForms.CommandButton
+Private WithEvents btnBuild As MSForms.CommandButton
+Private WithEvents btnOpenFolder As MSForms.CommandButton
+Private WithEvents btnNewWorkbook As MSForms.CommandButton
+Private WithEvents btnStop As MSForms.CommandButton
+Private WithEvents btnSelfTest As MSForms.CommandButton
+Private WithEvents btnClose As MSForms.CommandButton
+Private txtWorkbook As MSForms.TextBox
+Private txtReport As MSForms.TextBox
+Private lblStatus As MSForms.Label
+
+Private mRunning As Boolean
+Private mCancel As Boolean
+Private mLastFolder As String
+
+' ---------------------------------------------------------------- layout
+
+Private Function AddButton(ByVal controlName As String, ByVal text As String, ByVal x As Single, _
+                           ByVal y As Single, ByVal w As Single) As MSForms.CommandButton
+    Dim b As MSForms.CommandButton
+    Set b = Me.Controls.Add("Forms.CommandButton.1", controlName, True)
+    b.Caption = text
+    b.Left = x
+    b.Top = y
+    b.Width = w
+    b.Height = 24
+    Set AddButton = b
+End Function
+
+Private Sub UserForm_Initialize()
+    Dim lbl As MSForms.Label
+    Me.Caption = "TemplateMerge"
+    Me.Width = 540
+    Me.Height = 420
+
+    Set lbl = Me.Controls.Add("Forms.Label.1", "lblWorkbook", True)
+    lbl.Caption = "Workbook"
+    lbl.Left = 12
+    lbl.Top = 10
+    lbl.Width = 200
+    lbl.Height = 14
+
+    Set txtWorkbook = Me.Controls.Add("Forms.TextBox.1", "txtWorkbook", True)
+    txtWorkbook.Left = 12
+    txtWorkbook.Top = 26
+    txtWorkbook.Width = 410
+    txtWorkbook.Height = 22
+    txtWorkbook.Text = TM_Main.Remembered("Workbook")
+    Set btnBrowse = AddButton("btnBrowse", "Browse...", 430, 25, 86)
+
+    Set btnCheck = AddButton("btnCheck", "Check", 12, 60, 80)
+    Set btnBuild = AddButton("btnBuild", "Build", 98, 60, 80)
+    Set btnOpenFolder = AddButton("btnOpenFolder", "Open output folder", 184, 60, 120)
+    Set btnNewWorkbook = AddButton("btnNewWorkbook", "New workbook...", 310, 60, 110)
+    Set btnStop = AddButton("btnStop", "Stop", 436, 60, 80)
+
+    Set lblStatus = Me.Controls.Add("Forms.Label.1", "lblStatus", True)
+    lblStatus.Left = 12
+    lblStatus.Top = 94
+    lblStatus.Width = 504
+    lblStatus.Height = 14
+    lblStatus.Caption = "Check the workbook first; Build writes the emails into a new dated folder. Nothing is sent."
+
+    Set txtReport = Me.Controls.Add("Forms.TextBox.1", "txtReport", True)
+    txtReport.Left = 12
+    txtReport.Top = 112
+    txtReport.Width = 504
+    txtReport.Height = 230
+    txtReport.MultiLine = True
+    txtReport.WordWrap = True
+    txtReport.ScrollBars = 2              ' fmScrollBarsVertical
+    txtReport.Locked = True
+    txtReport.Font.Name = "Consolas"
+    txtReport.Font.Size = 9
+
+    Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 352, 80)
+    Set btnClose = AddButton("btnClose", "Close", 436, 352, 80)
+    SetRunning False
+End Sub
+
+' Buttons greyed during a run; only Stop works then.
+Private Sub SetRunning(ByVal running As Boolean)
+    mRunning = running
+    If running Then mCancel = False
+    btnBrowse.Enabled = Not running
+    btnCheck.Enabled = Not running
+    btnBuild.Enabled = Not running
+    btnNewWorkbook.Enabled = Not running
+    btnSelfTest.Enabled = Not running
+    btnOpenFolder.Enabled = (Not running) And Len(mLastFolder) > 0
+    btnStop.Enabled = running
+    txtWorkbook.Enabled = Not running
+    DoEvents
+End Sub
+
+' ---------------------------------------------------------------- progress (called by the engine)
+
+Public Sub Update(ByVal done As Long, ByVal total As Long)
+    lblStatus.Caption = "Building email " & done & " of " & total & "..."
+    DoEvents
+End Sub
+
+Public Function Cancelled() As Boolean
+    DoEvents
+    Cancelled = mCancel
+End Function
+
+' ---------------------------------------------------------------- buttons
+
+Private Sub btnBrowse_Click()
+    Dim path As String
+    path = TM_Main.BrowseForWorkbook(txtWorkbook.Text)
+    If Len(path) > 0 Then
+        txtWorkbook.Text = path
+        TM_Main.Remember "Workbook", path
+    End If
+End Sub
+
+Private Sub btnCheck_Click()
+    RunAction "check"
+End Sub
+
+Private Sub btnBuild_Click()
+    RunAction "build"
+End Sub
+
+Private Sub RunAction(ByVal mode As String)
+    Dim path As String, report As TMReport, lines As Variant
+    path = Trim$(txtWorkbook.Text)
+    If Len(path) = 0 Then
+        lblStatus.Caption = "Choose the workbook first (Browse...)."
+        Exit Sub
+    End If
+    TM_Main.Remember "Workbook", path
+    txtReport.Text = ""
+    If mode = "check" Then lblStatus.Caption = "Checking..." Else lblStatus.Caption = "Checking, then building..."
+    SetRunning True
+    On Error GoTo Failed
+    If mode = "check" Then
+        Set report = TM_Main.CheckWorkbook(path, TM_Main.OutlookAdapter(), Nothing)
+    Else
+        Set report = TM_Main.BuildWorkbook(path, TM_Main.OutlookAdapter(), Nothing, Now, Me)
+        If Len(report.Folder) > 0 Then mLastFolder = report.Folder
+    End If
+    On Error GoTo 0
+    txtReport.Text = TM_Main.ReportForDisplay(report)
+    lines = Split(report.ToText(), vbLf)
+    lblStatus.Caption = lines(1)
+    SetRunning False
+    Exit Sub
+Failed:
+    txtReport.Text = "Something went wrong: " & Err.Description & " (error " & Err.Number & ")." & vbCrLf & _
+                     "Nothing was sent. If a build had started, the emails saved so far are in the output folder."
+    lblStatus.Caption = "Stopped by an error."
+    SetRunning False
+End Sub
+
+Private Sub btnStop_Click()
+    mCancel = True
+    lblStatus.Caption = "Stopping after this email..."
+End Sub
+
+Private Sub btnOpenFolder_Click()
+    TM_Main.OpenFolder mLastFolder
+End Sub
+
+Private Sub btnNewWorkbook_Click()
+    Dim errMsg As String, path As String, startFolder As String
+    If Len(txtWorkbook.Text) > 0 Then startFolder = TM_Util.PathParent(txtWorkbook.Text)
+    path = TM_Main.NewWorkbook(startFolder, errMsg)
+    If Len(errMsg) > 0 Then
+        lblStatus.Caption = "No new workbook made."
+        txtReport.Text = errMsg
+    ElseIf Len(path) > 0 Then
+        txtWorkbook.Text = path
+        TM_Main.Remember "Workbook", path
+        lblStatus.Caption = "New workbook saved. Fill in its tabs in Excel, save it, then Check."
+        TM_Main.OpenFolder path           ' opens the workbook in Excel
+    End If
+End Sub
+
+Private Sub btnSelfTest_Click()
+    lblStatus.Caption = "Running the self-test (about a minute)..."
+    SetRunning True
+    On Error GoTo Failed
+    txtReport.Text = Replace(TM_Main.RunSelfTest(), vbLf, vbCrLf)
+    lblStatus.Caption = "Self-test finished; the first lines show the totals."
+    SetRunning False
+    Exit Sub
+Failed:
+    txtReport.Text = "The self-test stopped with an error: " & Err.Description & " (error " & Err.Number & ")."
+    lblStatus.Caption = "Self-test stopped by an error."
+    SetRunning False
+End Sub
+
+Private Sub btnClose_Click()
+    If mRunning Then
+        mCancel = True
+    Else
+        Unload Me
+    End If
+End Sub
+
+Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
+    If mRunning Then
+        Cancel = True
+        mCancel = True
+    End If
+End Sub

@@ -1,0 +1,17 @@
+# Only what the Dockerfile copies is needed; keep secrets, data and history out of the build.
+*
+!Dockerfile
+!deploy/requirements.lock
+!deploy/requirements-search.txt
+!deploy/fetch-model.py
+!templatemerge/pyproject.toml
+!templatemerge/README.md
+!templatemerge/src/
+!crecsearch/pyproject.toml
+!crecsearch/README.md
+!crecsearch/src/
+!webapp/pyproject.toml
+!webapp/src/
+**/__pycache__
+**/*.pyc
+**/*.egg-info

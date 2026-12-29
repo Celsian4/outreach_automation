@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Batches - TemplateMerge{% endblock %}
+{% block content %}
+<h1>Your batches</h1>
+{% if message %}<p class="message error">{{ message }}</p>{% endif %}
+<section class="card">
+  <h2>New batch</h2>
+  <p>Upload the workbook. The next page lists every template and attachment it names, so you can upload them.
+     No workbook yet? <a href="/starter.xlsx">Download the starter workbook</a>.</p>
+  <form method="post" action="/batches" enctype="multipart/form-data" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="workbook" accept=".xlsx,.xlsm" required>
+    <button type="submit">Start batch</button>
+  </form>
+</section>
+{% if batches %}
+<table>
+  <thead><tr><th>Workbook</th><th>Started</th><th>Last used</th></tr></thead>
+  <tbody>
+  {% for b in batches %}
+    <tr>
+      <td><a href="/batches/{{ b.id }}">{{ b.workbook }}</a></td>
+      <td>{{ b.created.strftime("%Y-%m-%d %H:%M") }}</td>
+      <td>{{ b.last_used.strftime("%Y-%m-%d %H:%M") }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No batches yet.</p>
+{% endif %}
+{% endblock %}

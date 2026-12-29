@@ -1,0 +1,10 @@
+# Real topic queries with the debates they must find (Task 9 step 6, filled in on the Mac
+# with Carter after the first real index of at least one decade). Tuning rule: choose
+# search_focus_pct and search_match_threshold_pct so every expected debate is in the top 10.
+# Nothing reads this file in the test suite yet.
+#
+# [[query]]
+# text = "tariff duties on imported wool"
+# years = [1890, 1899]            # optional search filters
+# chambers = ["senate"]           # optional
+# expect = ["<debate_id>", "..."] # debate ids that must appear in the top 10

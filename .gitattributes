@@ -1,0 +1,5 @@
+templatemerge/vba/** text eol=crlf
+templatemerge/vba/**/*.xlsx binary
+templatemerge/vba/**/*.xlsm binary
+templatemerge/vba/**/*.frx binary
+templatemerge/vba/tests/cases.txt binary
