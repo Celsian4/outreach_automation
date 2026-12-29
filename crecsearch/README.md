@@ -421,6 +421,10 @@ PDFs found later go through `crecsearch/notebooks/globe_ocr_index_colab.ipynb`: 
 embeds them in one go. Then unpack `globe-added/index` to a folder of its own and add it the same
 way; `add_source_index.py` leaves what is already there alone.
 
+For some sessions Congress.gov has only the debates or only the Appendix. `globe_from_scans.py`
+makes PDFs of the other half from the Internet Archive's scans (`congress-30-session-1-debates.pdf`,
+with a `.sources.json` that names each page's scan); both files go in `globe-added/pdfs`.
+
 Every page is kept. Roman-numbered pages (indexes, appropriations lists) have the chamber `index`
 and pages with no readable number `unnumbered`; `search --no-index-pages` leaves both out.
 `globe` (Internet Archive's scans) holds the same debates, so searching both sources shows many twice:

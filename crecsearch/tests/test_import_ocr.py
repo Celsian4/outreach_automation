@@ -29,6 +29,7 @@ SPEECH = ("Mr. SMITH said that the bill for the relief of the settlers upon the 
     ("congress-33-session-1-appendix", (33, 1, None, True)),
     ("congress-33-session-1-appendix-part-2", (33, 1, 2, True)),
     ("congress-33-session-1-part-3-appendix", (33, 1, 3, True)),
+    ("congress-30-session-1-debates", (30, 1, None, False)),  # where the plain name is the Appendix
     ("congress-35-special-session", (35, 0, None, False)),
     ("congress-35-senate-special-session-1", (35, 0, None, False)),
     # Congress.gov's own names, as downloaded; the 41st and 42d sat after their first sessions

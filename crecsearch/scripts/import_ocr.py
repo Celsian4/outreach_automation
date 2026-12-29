@@ -87,7 +87,7 @@ READERS = 32  # page files read at once (Google Drive answers slowly, but many a
 L4_UNITS_PER_HOUR = 4.82  # Colab units an hour for an L4 (mccormickml.com, 2024); pass --units-per-hour for another
 
 _NAME = re.compile(r"congress-(\d{1,2})-(?:session-(\d)|(?:senate-?)?special-?session-?(\d)?)"
-                   r"(?:-(appendix))?(?:-part-(\d{1,2}))?(?:-(appendix))?", re.IGNORECASE)
+                   r"(?:-debates|-(appendix))?(?:-part-(\d{1,2}))?(?:-(appendix))?", re.IGNORECASE)
 _LEADER = re.compile(r"[ \t]*(?:[-–—.·…_][ \t\n]*){6,}")
 _SUPPLEMENT = re.compile(r"\bSUPPLEMENT\s+TO\b")
 _DAY_LINE = re.compile(r"\b(?:MON|TUES|WEDNES|THURS|FRI|SATUR)DAY,\s+([A-Z]{3})[A-Z]*\.?\s+(\d{1,2}),\s+(18\d\d)",
@@ -274,7 +274,7 @@ def build_unit(stem: str, engine: str, pages: dict[int, dict], last: int,
     start = (_supplement_day(texts, span) if supplement else None) or span[0]
     name = (f"Congressional Globe, {congress}th Congress, "
             + (f"session {session}" if session else "special session")
-            + (f", part {part}" if part else "") + (", Appendix" if appendix else "")
+            + (", debates" if "-debates" in stem else "") + (f", part {part}" if part else "") + (", Appendix" if appendix else "")
             + (", Supplement" if supplement else ""))
     summary = {"identifier": stem, "title": name, "date": start.isoformat(),
                "year": str(start.year), "volume": "", "pages": info,
