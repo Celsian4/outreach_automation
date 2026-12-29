@@ -33,7 +33,7 @@ from crecsearch.config import DEFAULTS as INDEX_DEFAULTS
 from crecsearch.embed import ModelNotInstalled
 from crecsearch.groups import RECORD_CHAMBERS, RECORD_GROUP, Group, search_groups, source_info
 from crecsearch.index import DB_NAME, Index, IndexMissing
-from crecsearch.search import Filters, Ranking, SearchSettings, Timings, query_words
+from crecsearch.search import Filters, Ranking, SearchSettings, Timings
 from crecsearch.sources import DEFAULT_REGISTRY
 
 from . import db, history
@@ -51,6 +51,8 @@ LOADING_MODEL = "Loading the search model"
 WARM_UP_WORDS = "warm up"
 NO_TOPIC = "Enter a topic to search for."
 NOTHING_MATCHED = "Nothing matched. Try other words, more sources or wider years."
+PHRASES_NOWHERE = "Nothing matched with {phrases} required. Take the quotes off, or widen what is searched."
+PHRASES_REQUIRED = "Every passage has {phrases}."
 MODEL_RETRY_SECONDS = 60
 log = logging.getLogger("webapp")
 MAX_QUERY = search_mod.MAX_QUERY_CHARS
@@ -108,13 +110,21 @@ def marked(text: str, spans) -> Markup:
     return Markup("").join(out)
 
 
-def excerpt(text: str, spans, width: int) -> tuple[str, list[tuple[int, int]], bool, bool]:
-    """At most `width` characters of `text` around its first marked word, cut at word ends:
+def phrases_text(phrases) -> str:
+    """Quoted phrases as a sentence names them: \u201cfree silver\u201d, \u201cgold\u201d and \u201cspecie\u201d."""
+    named = [f"\u201c{phrase}\u201d" for phrase in phrases]
+    return " and ".join(filter(None, [", ".join(named[:-1]), named[-1]])) if named else ""
+
+
+def excerpt(text: str, spans, width: int, at: tuple[int, int] | None = None
+            ) -> tuple[str, list[tuple[int, int]], bool, bool]:
+    """At most `width` characters of `text` around its first marked word, or around `at`, cut at
+    word ends:
     (the cut text, the spans moved with it, whether the start was cut, whether the end was)."""
     spans = sorted(spans)
     if len(text) <= width:
         return text, list(spans), False, False
-    first, first_end = spans[0] if spans else (0, 0)
+    first, first_end = at or (spans[0] if spans else (0, 0))
     start = min(max(first - width // 4, 0), len(text) - width)
     end = start + width
     if start > 0:  # begin at a word, unless that would pass the marked one
@@ -234,6 +244,7 @@ class Facts:
     stamp: tuple
     coverage: dict[str, dict[int, int]]   # passages per source and year
     chambers: dict[str, frozenset[str]]   # the chambers (or kinds of statute) each source has
+    table: object = None                  # the passage table of that index state, if it was in memory
 
     @property
     def passages(self) -> int:
@@ -296,6 +307,10 @@ class _Locked:
         with self._lock:
             return self._embedder.query(text)
 
+    def documents(self, texts):
+        with self._lock:
+            return self._embedder.documents(texts)
+
     def __getattr__(self, name):
         return getattr(self._embedder, name)
 
@@ -348,6 +363,7 @@ class RecordSearch:
         self._facts_lock = threading.Lock()
         self.warm_thread: threading.Thread | None = None   # the warm-up, when one was started
         self._warming = False
+        self.corrections = None                            # webapp.corrections.Corrections, once the site has one
         self._model_problem: str | None = None             # what the last try at the model said, until one works
 
     # ---- settings and the index -------------------------------------------------------------
@@ -378,18 +394,37 @@ class RecordSearch:
         raise IndexMissing(NOT_INDEXED)  # not reached
 
     def facts(self, ix: Index, stamp: tuple) -> Facts:
+        table = self._table_of(ix, stamp)
         with self._facts_lock:
-            if self._facts is not None and self._facts.stamp == stamp:
-                return self._facts
+            kept = self._facts
+            if kept is not None and (kept.stamp == stamp or (table is not None and kept.table is table)):
+                # the same table under another stamp: a correction changed texts, which these are not about
+                if kept.stamp != stamp or kept.table is None:
+                    kept = self._facts = replace(kept, stamp=stamp, table=table)
+                return kept
         try:
             coverage = ix.coverage()
             chambers = {name: frozenset(found) for name, found in ix.chambers().items()}
         except sqlite3.DatabaseError:
             raise IndexMissing(NOT_INDEXED) from None
-        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers)
+        facts = Facts(stamp=stamp, coverage=coverage, chambers=chambers,
+                      table=table if self._table_of(ix, stamp) is table else None)
         with self._facts_lock:
             self._facts = facts
         return facts
+
+    def _table_of(self, ix: Index, stamp: tuple):
+        """The passage table in memory for the index state `stamp`; None if there is none, or if the
+        index has moved on since."""
+        table = ix.held_table()
+        try:
+            return table if index_stamp(self.home) == stamp else None
+        except IndexMissing:
+            return None
+
+    def corrected_labels(self, passages) -> dict[str, str]:
+        """{passage id: "Corrected by Ann, Dec. 29, 2026"} for those of `passages` that were."""
+        return self.corrections.labels(passages) if self.corrections else {}
 
     # ---- the status line and the warm-up ----------------------------------------------------
     def status(self) -> dict[str, str]:
@@ -426,6 +461,7 @@ class RecordSearch:
                 self.facts(ix, stamp)
                 try:
                     ix.table()   # each passage's debate, source, year and chamber: read here, so no search waits for it
+                    self.facts(ix, stamp)   # tied to the table: a correction leaves both as they are
                 except (sqlite3.DatabaseError, OSError):
                     log.exception("Record search: the passage table could not be read")
                 embedder = self._embedder(ix)
@@ -540,7 +576,8 @@ class RecordSearch:
         `present`: the chambers each source has (`Facts.chambers`). A job that asks for chambers
         none of its sources has gets an empty list without a search."""
         qvec, embed_ms = None, 0.0
-        empty = {name: Ranking(query=q[:MAX_QUERY], words=tuple(search_mod.query_words(q[:MAX_QUERY])), debates=(), found=0)
+        empty = {name: Ranking(query=q[:MAX_QUERY], words=tuple(search_mod.loose_words(q)), debates=(), found=0,
+                               phrases=tuple(search_mod.query_phrases(q)))
                  for name, _settings, filters in jobs if _nothing_there(filters, present)}
         jobs = [job for job in jobs if job[0] not in empty]
         by_meaning = any(settings.meaning_pct > 0 for _name, settings, _filters in jobs)
@@ -807,12 +844,14 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     count = int(answer.settings["search_passages"])
     width = int(answer.settings["search_excerpt_chars"])
     cards = []
+    corrected = search.corrected_labels([ph.passage for hit in answer.hits for ph in hit.passages[:count]])
     for number, hit in enumerate(answer.hits, answer.first + 1):
         info = source_info(search.registry, hit.debate.source)
         passages = []
         for ph in hit.passages[:count]:
-            text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width)
-            passages.append({"passage": ph.passage,
+            text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width,
+                                                 ph.phrases[0] if ph.phrases else None)
+            passages.append({"passage": ph.passage, "corrected": corrected.get(ph.passage.passage_id),
                              "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
         cards.append({
             "number": number, "hit": hit, "passages": passages, "source": info.label,
@@ -841,6 +880,7 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
                 "href": address("/record/results", params, tab=answer.tab, shown=shown + ask.per),
                 "fragment": address("/record/more", params, tab=answer.tab, shown=None, start=None)}
     took = answer.timings.total
+    quoted = phrases_text(ranking.phrases) if ranking else ""
     return {
         "tabs": tabs, "tab": answer.tab, "cards": cards, "kept": kept, "shown": shown, "per": ask.per,
         "line": results_line(shown, kept, ranking.found) if kept else None,
@@ -849,7 +889,8 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
                       if answer.fresh and took > int(answer.settings["search_slow_ms"]) else None),
         "more": more, "export": address("/record/export.xlsx", params, tab=answer.tab),
         "citations": [p["passage"].citation for card in cards for p in card["passages"]],
-        "nothing": NOTHING_MATCHED,
+        "nothing": PHRASES_NOWHERE.format(phrases=quoted) if quoted else NOTHING_MATCHED,
+        "required": PHRASES_REQUIRED.format(phrases=quoted) if quoted else None,
     }
 
 
@@ -968,12 +1009,14 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
                 return form_page(request, search.missing_text)
         finally:
             ix.close()
-        words = query_words(q[:MAX_QUERY])
-        spans = search_mod.highlights([p.text for p in passages], words) if words else [[] for _ in passages]
+        labels = search.corrected_labels(passages)
+        if search.corrections:                       # one still on its way into the index reads right here already
+            passages = search.corrections.as_corrected(passages)
+        spans = search_mod.highlights([p.text for p in passages], search_mod.highlight_terms(q))
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
-                       "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                       "corrected": labels, "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
                        "record": info.group == RECORD_GROUP})
 

@@ -607,7 +607,12 @@ def main(argv=None) -> int:
                    "the same every time), for N copies of this script on one server")
     p.add_argument("--watch", action="store_true", help="only show an overall progress bar of the "
                    "pages written so far, until all are done (for shards running elsewhere)")
+    p.add_argument("--left", action="store_true", help="only print how many pages aren't written yet")
     a = p.parse_args(argv)
+    if a.left:
+        done, total = status(a.pdfs, a.out, a.engine, a.pages)
+        print(total - done)
+        return 0
     if a.watch:
         watch(a.pdfs, a.out, a.engine, a.pages)
         return 0

@@ -13,7 +13,7 @@ needs_renderer = pytest.mark.skipif(not can_render(), reason="needs pypdfium2 an
 UNPLACED = "Couldn't place this passage on the page."
 NO_IMAGE = "The page image couldn't be loaded, so here is the text."
 KEYS = {"kind", "citation", "pdf_url", "text", "page", "pages", "image", "bands", "marks", "note",
-        "starts_before", "continues", "scanned", "pending"}
+        "starts_before", "continues", "scanned", "pending", "corrected", "correct"}
 
 
 @pytest.fixture

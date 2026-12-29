@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 
@@ -29,11 +30,11 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
 from crecsearch import search as search_mod
+from crecsearch.corrections import fingerprint
 from crecsearch.index import IndexMissing
 from crecsearch.locate import page_count, page_words, place
 from crecsearch.model import Passage
 from crecsearch.pagecache import PageLink, PdfCache, can_render, page_link
-from crecsearch.search import query_words
 
 from webapp.search import MAX_QUERY, RecordSearch, marked
 
@@ -93,12 +94,13 @@ class PagePane:
             raise HTTPException(404)
         return found
 
-    def answer(self, passage: Passage, q: str, page: str, quick: bool = False) -> dict:
+    def answer(self, passage: Passage, q: str, page: str, quick: bool = False, original: str | None = None) -> dict:
         """What the pane shows. `quick`: don't download anything; when the page isn't kept yet,
         answer the text with `pending` naming who the page will be asked of (the pane shows the
-        text, then asks again without `quick`)."""
-        words = query_words(q[:MAX_QUERY])
-        spans = search_mod.highlights([passage.text], words)[0] if words else []
+        text, then asks again without `quick`). `original`: the text as it was misread, when
+        `passage` holds the corrected one: the PDF's own words have the same misreadings, so the
+        passage is looked for on the page by them."""
+        spans = search_mod.highlights([passage.text], search_mod.highlight_terms(q))[0]
         link = passage.pdf_url if passage.pdf_url.startswith("https://") else None
         out = {"kind": "text", "citation": passage.citation, "pdf_url": link, "text": str(marked(passage.text, spans)),
                "page": None, "pages": None, "image": None, "bands": [], "marks": [], "note": None,
@@ -131,7 +133,10 @@ class PagePane:
             pages = page_count(pdf)
             if not 0 <= shown < pages:
                 return {**out, "note": NO_IMAGE}
-            placed = place(passage.text, spans, page_words(pdf, shown))
+            on_page, placed = page_words(pdf, shown), None
+            if original is not None and original != passage.text:
+                placed = place(original, search_mod.highlights([original], search_mod.highlight_terms(q))[0], on_page)
+            placed = placed or place(passage.text, spans, on_page)
         except Exception as exc:  # not a PDF the renderer can read: don't keep it
             log.info("PDF for %s not read: %s", passage.passage_id, exc)
             self._forget(where.url)
@@ -168,12 +173,24 @@ class PagePane:
             raise HTTPException(404) from None
 
 
-def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetch=None) -> PagePane:
+def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetch=None, corrections=None,
+               csrf=None) -> PagePane:
+    """`corrections` (webapp.corrections.Corrections) and `csrf(request)`, the token its form
+    sends: with them, the pane says what was corrected and offers to correct the text."""
     pane = PagePane(search, data_dir, download, fetch)
 
     @app.get("/record/pane")
     def record_pane(request: Request, p: str = "", q: str = "", page: str = "", quick: str = ""):
-        return JSONResponse(pane.answer(pane.passage(p), q, page, quick == "1"))
+        passage = pane.passage(p)
+        if corrections is None:
+            return JSONResponse(pane.answer(passage, q, page, quick == "1"))
+        now = corrections.effective(passage)
+        out = pane.answer(replace(passage, text=now.text), q, page, quick == "1", now.original)
+        out["corrected"] = corrections.label(now)
+        out["correct"] = None
+        if passage.scanned and corrections.allowed(request):
+            out["correct"] = {"text": now.text, "base": fingerprint(now.text), "csrf": csrf(request)}
+        return JSONResponse(out)
 
     @app.get("/record/page.png")
     def record_page(request: Request, p: str = "", page: str = ""):

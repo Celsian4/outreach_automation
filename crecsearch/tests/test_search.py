@@ -475,3 +475,84 @@ def test_empty_query_ranks_nothing(tmp_path, emb):
         assert r.debates == () and r.found == 0 and open_page(ix, r, 0, 5)[0] == []
     finally:
         ix.close()
+
+
+# ---- words in quotes: every result must have them ------------------------------------------------
+@pytest.mark.parametrize("query, phrases, words", [
+    ('"free silver" coinage', ["free silver"], ["coinage"]),
+    ("\u201cfree silver\u201d and \u201cgold standard\u201d", ["free silver", "gold standard"], []),  # as a Mac types them
+    ('"to be or not to be"', ["to be or not to be"], []),     # common words count inside quotes
+    ('"tariff" wool', ["tariff"], ["wool"]),
+    ('"Free  Silver" "free silver"', ["Free Silver"], []),    # said twice
+    ('silver "coinage', [], ["silver", "coinage"]),           # a quote never closed
+    ('"" "*" "_" wool', [], ["wool"]),                        # nothing to look for between them
+    ('5" and 8" guns "free silver"', ["free silver"], ["guns"]),              # inches
+    ('"foo \u201cfree silver\u201d baz" wool', ["foo \u201cfree silver\u201d baz"], ["wool"]),   # quotes in quotes
+    ('\u201cfree silver" wool', ["free silver"], ["wool"]),   # one of each
+    ('"wool\0tariff"', ["wool tariff"], []),
+    ("Lincoln's 'free silver'", [], ["Lincoln", "free", "silver"]),
+])
+def test_quoted_phrases_are_read_from_the_query(query, phrases, words):
+    assert search_mod.query_phrases(query) == phrases
+    assert search_mod.loose_words(query) == words
+
+
+@pytest.mark.parametrize("meaning_pct", [0, 70, 100])
+def test_a_quoted_phrase_is_required_at_every_balance(tmp_path, meaning_pct):
+    emb = FakeEmbedder(DIMS)
+    s = SearchSettings(meaning_pct, 500, 25, 50, 60)
+    ix = build(tmp_path / "h", [
+        (f.unit("HAS"), [["the free silver coinage question", "silver coinage"]]),
+        (f.unit("APART"), [["silver coinage is free"]]),
+        (f.unit("BOTH"), [["free silver coinage against the gold standard"]])], emb)
+    try:
+        def found(query, flt=ALL):
+            return search(ix, emb, query, filters=flt, settings=s).debates
+
+        assert {h.debate.debate_id for h in found("free silver coinage")} == {"HAS-d0", "APART-d0", "BOTH-d0"}
+        hits = found('"free silver" coinage')
+        assert {h.debate.debate_id for h in hits} == {"HAS-d0", "BOTH-d0"}
+        assert all("free silver" in p.passage.text for h in hits for p in h.passages)
+        assert [h.debate.debate_id for h in found('"free silver" "gold standard"')] == ["BOTH-d0"]
+        assert found('"silver gold" coinage') == []
+        assert found('"free silver" coinage', Filters(None, None, {"house"}, None)) == []
+    finally:
+        ix.close()
+
+
+def test_a_required_passage_is_found_however_far_down_the_meaning_list(tmp_path):
+    emb = AxisEmbedder(DIMS)
+    units = [(f.unit(f"N{i}"), [[f"s90 {filler('n', i, 3)}"]]) for i in range(30)]
+    units.append((f.unit("RARE"), [["s20 a stray habeas corpus mention"]]))
+    ix = build(tmp_path / "h", units, emb)
+    try:
+        s = SearchSettings(100, 5, 25, 50, 60)
+        assert ids(search(ix, emb, '"habeas corpus" topic', filters=ALL, settings=s)) == ["RARE-d0"]
+    finally:
+        ix.close()
+
+
+def test_a_phrase_nowhere_in_the_index_skips_the_model(tmp_path, emb):
+    ix = build(tmp_path / "h", [(f.unit("A"), [["wool tariff"]])], emb)
+
+    class NoQuery(FakeEmbedder):
+        def query(self, text):
+            raise AssertionError("not needed")
+
+    try:
+        r = rank(ix, NoQuery(DIMS), '"wool subsidy" tariff', filters=ALL, settings=SETTINGS)
+        assert r.debates == () and r.found == 0 and r.phrases == ("wool subsidy",)
+    finally:
+        ix.close()
+
+
+def test_a_phrase_lights_up_whole_and_its_words_alone_do_not(tmp_path, emb):
+    text = "silver was free then; the Free Silver men wanted coinage"
+    ix = build(tmp_path / "h", [(f.unit("A"), [[text]])], emb)
+    try:
+        p = search(ix, emb, '"free silver" coinage', filters=ALL, settings=SETTINGS).debates[0].passages[0]
+        assert [text[a:b] for a, b in p.highlight] == ["Free Silver", "coinage"]
+        assert [text[a:b] for a, b in p.phrases] == ["Free Silver"]
+        assert search(ix, emb, "coinage", filters=ALL, settings=SETTINGS).debates[0].passages[0].phrases == []
+    finally:
+        ix.close()

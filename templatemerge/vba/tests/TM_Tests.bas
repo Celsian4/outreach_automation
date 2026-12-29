@@ -570,7 +570,7 @@ Private Sub RunUnitTests(ByRef passed As Long, ByRef failed As Long, ByRef failu
     UnitStarterRefusesToOverwrite passed, failed, failures
     UnitPickerShowsExcel passed, failed, failures
     TM_ViewTests.RunViewTests passed, failed, failures
-    Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-28)", _
+    Check "WindowTitleNamesVersion", TM_Main.WindowTitle() = "TemplateMerge (version 2026-12-29)", _
           TM_Main.WindowTitle(), passed, failed, failures
 End Sub
 

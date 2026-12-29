@@ -23,15 +23,8 @@ Private mLastFolder As String
 ' ---------------------------------------------------------------- layout
 
 Private Function AddButton(ByVal controlName As String, ByVal text As String, ByVal x As Single, _
-                           ByVal y As Single, ByVal w As Single) As MSForms.CommandButton
-    Dim b As MSForms.CommandButton
-    Set b = Me.Controls.Add("Forms.CommandButton.1", controlName, True)
-    b.Caption = text
-    b.Left = x
-    b.Top = y
-    b.Width = w
-    b.Height = 24
-    Set AddButton = b
+                           ByVal y As Single, ByVal w As Single, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
+    Set AddButton = TM_Look.AddButton(Me.Controls, controlName, text, x, y, w, 24, kind)
 End Function
 
 Private Sub UserForm_Initialize()
@@ -53,10 +46,10 @@ Private Sub UserForm_Initialize()
     txtWorkbook.Width = 410
     txtWorkbook.Height = 22
     txtWorkbook.Text = TM_Main.Remembered("Workbook")
-    Set btnBrowse = AddButton("btnBrowse", "Browse...", 430, 25, 86)
+    Set btnBrowse = AddButton("btnBrowse", "Browse...", 430, 25, 86, "bandmain")
 
     Set btnCheck = AddButton("btnCheck", "Check", 12, 60, 62)
-    Set btnBuild = AddButton("btnBuild", "Build", 78, 60, 62)
+    Set btnBuild = AddButton("btnBuild", "Build", 78, 60, 62, "main")
     Set btnView = AddButton("btnView", "View emails", 144, 60, 78)
     Set btnOpenFolder = AddButton("btnOpenFolder", "Open output folder", 226, 60, 106)
     Set btnNewWorkbook = AddButton("btnNewWorkbook", "New workbook...", 336, 60, 96)
@@ -83,6 +76,9 @@ Private Sub UserForm_Initialize()
 
     Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 352, 80)
     Set btnClose = AddButton("btnClose", "Close", 436, 352, 80)
+    Me.BackColor = TM_Look.White()
+    TM_Look.Dress Me.Controls, Me.InsideWidth, 54
+    TM_Look.Strong lbl
     SetRunning False
 End Sub
 
@@ -90,14 +86,14 @@ End Sub
 Private Sub SetRunning(ByVal running As Boolean)
     mRunning = running
     If running Then mCancel = False
-    btnBrowse.Enabled = Not running
-    btnCheck.Enabled = Not running
-    btnBuild.Enabled = Not running
-    btnNewWorkbook.Enabled = Not running
-    btnView.Enabled = Not running
-    btnSelfTest.Enabled = Not running
-    btnOpenFolder.Enabled = (Not running) And Len(mLastFolder) > 0
-    btnStop.Enabled = running
+    TM_Look.SetEnabled btnBrowse, Not running
+    TM_Look.SetEnabled btnCheck, Not running
+    TM_Look.SetEnabled btnBuild, Not running
+    TM_Look.SetEnabled btnNewWorkbook, Not running
+    TM_Look.SetEnabled btnView, Not running
+    TM_Look.SetEnabled btnSelfTest, Not running
+    TM_Look.SetEnabled btnOpenFolder, (Not running) And Len(mLastFolder) > 0
+    TM_Look.SetEnabled btnStop, running
     txtWorkbook.Enabled = Not running
     DoEvents
 End Sub

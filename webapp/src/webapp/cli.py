@@ -3,6 +3,8 @@
     python -m webapp.cli [--data DIR] add-user NAME [--no-totp]
     python -m webapp.cli [--data DIR] reset-password NAME
     python -m webapp.cli [--data DIR] set-totp NAME on|off
+    python -m webapp.cli [--data DIR] set-correct NAME on|off   (may correct misread text)
+    python -m webapp.cli [--data DIR] list-users
     python -m webapp.cli [--data DIR] remove-user NAME   (account, sessions, batches and past searches)
     python -m webapp.cli [--data DIR] cleanup    (expired sessions, batches idle > batch_hours,
                                                   audit log entries older than audit_days)
@@ -39,6 +41,10 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("state", choices=["on", "off"])
     t.add_argument("--uri-file", help="write the otpauth:// URI to this file (mode 600) "
                    "instead of printing it")
+    k = sub.add_parser("set-correct", help="allow an account to correct misread text on the search site, or stop it")
+    k.add_argument("name")
+    k.add_argument("state", choices=["on", "off"])
+    sub.add_parser("list-users", help="the accounts, and which may correct text")
     d = sub.add_parser("remove-user", help="delete an account, its sessions, its batches and its past searches")
     d.add_argument("name")
     sub.add_parser("cleanup", help="delete expired sessions, batches idle longer than the "
@@ -92,6 +98,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Authenticator code {args.state} for {auth.normalise_username(args.name)}.")
             if uri:
                 _print_uri(uri, args.uri_file)
+        elif args.command == "set-correct":
+            auth.set_correct(conn, args.name, args.state == "on")
+            print(f"{auth.normalise_username(args.name)} {'may now' if args.state == 'on' else 'can no longer'} correct text.")
+        elif args.command == "list-users":
+            for row in conn.execute("SELECT username, can_correct FROM users ORDER BY username"):
+                print(row["username"] + (" (may correct text)" if row["can_correct"] else ""))
         elif args.command == "remove-user":
             name = auth.remove_user(conn, args.name)
             batches = BatchStore(Path(args.data) / BATCHES).delete_owner(name)

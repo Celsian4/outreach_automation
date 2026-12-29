@@ -27,6 +27,8 @@ Public Function RunFormTests() As String
     Guarded "NoWebView"
     Guarded "Switch"
     Guarded "MergeWindow"
+    Guarded "Look"
+    Guarded "LookWithoutFrames"
     RunFormTests = "Window checks: passed " & mPassed & "; failed " & mFailed & vbLf & mFailures
 End Function
 
@@ -44,6 +46,8 @@ Private Sub Guarded(ByVal group As String)
     Case "NoWebView": TestNoWebView
     Case "Switch": TestSwitch
     Case "MergeWindow": TestMergeWindow
+    Case "Look": TestLook
+    Case "LookWithoutFrames": TestLookWithoutFrames
     End Select
     RemoveScratch
     Set TM_View.FakeChoices = Nothing
@@ -118,9 +122,30 @@ Private Function ReadNames(ByVal ol As TMFakeViewOutlook) As String
 End Function
 
 ' "web" or "text", whichever shows, then the switch's caption.
+Private Function HasControl(ByVal host As TMFakeFormHost, ByVal controlName As String) As Boolean
+    Dim c As TMFakeControl
+    For Each c In host.Controls.Items
+        If c.Name = controlName Then HasControl = True
+    Next c
+End Function
+
+' The controls that came with the window's layout: not the colored band, nor the frames that hold
+' the buttons.
+Private Function OwnCount(ByVal host As TMFakeFormHost) As Long
+    Dim c As TMFakeControl
+    For Each c In host.Controls.Items
+        If c.Name <> "lblBand" And Left$(c.Name, 3) <> "fra" Then OwnCount = OwnCount + 1
+    Next c
+End Function
+
+' On a frame, which is checked in its place; or the band, which lies behind others on purpose.
+Private Function NotInLayout(ByVal c As TMFakeControl) As Boolean
+    NotInLayout = (c.Name = "lblBand") Or Not (c.Parent.Controls.Window Is Nothing)
+End Function
+
 Private Function BodyState(ByVal f As TMViewForm) As String
     If f.Ctl("txtBody").Visible Then BodyState = "text" Else BodyState = "web"
-    If f.Host.Controls.Items.Count = 12 Then
+    If HasControl(f.Host, "webBody") Then
         If f.Ctl("webBody").Visible = f.Ctl("txtBody").Visible Then BodyState = "both or neither"
     End If
     BodyState = BodyState & " / " & f.Ctl("btnMode").Caption
@@ -133,25 +158,27 @@ End Function
 ' ---------------------------------------------------------------- the viewer's layout
 
 ' Every control inside the window, and none over another (the text body and the web view share
-' one place on purpose).
+' one place on purpose). A button in a frame counts as its frame.
 Private Function LayoutFaults(ByVal host As TMFakeFormHost) As String
     Dim a As TMFakeControl, b As TMFakeControl, i As Long, j As Long, n As Long
     n = host.Controls.Items.Count
     For i = 1 To n
         Set a = host.Controls.Items.Item(i)
+        If NotInLayout(a) Then GoTo NextControl
         If a.Left < 0 Or a.Top < 0 Or a.Width <= 0 Or a.Height <= 0 Or a.Left + a.Width > host.InsideWidth() + 0.01 Or _
            a.Top + a.Height > host.InsideHeight() + 0.01 Then
             LayoutFaults = LayoutFaults & a.Name & " is outside the window; "
         End If
         For j = i + 1 To n
             Set b = host.Controls.Items.Item(j)
-            If a.Left < b.Left + b.Width And b.Left < a.Left + a.Width And a.Top < b.Top + b.Height And _
-               b.Top < a.Top + a.Height Then
+            If Not NotInLayout(b) And a.Left < b.Left + b.Width And b.Left < a.Left + a.Width And _
+               a.Top < b.Top + b.Height And b.Top < a.Top + a.Height Then
                 If Not ((a.Name = "txtBody" And b.Name = "webBody") Or (a.Name = "webBody" And b.Name = "txtBody")) Then
                     LayoutFaults = LayoutFaults & a.Name & " overlaps " & b.Name & "; "
                 End If
             End If
         Next j
+NextControl:
     Next i
 End Function
 
@@ -162,7 +189,7 @@ Private Sub LayoutAt(ByVal name As String, ByVal screenW As Single, ByVal screen
     TM_Win.StubScreenH = screenH
     Set f = New TMViewForm
     faults = LayoutFaults(f.Host)
-    T "ViewerLayout" & name, Len(faults) = 0 And f.Host.Controls.Items.Count = 12, faults & f.Host.Controls.Items.Count & " controls"
+    T "ViewerLayout" & name, Len(faults) = 0 And OwnCount(f.Host) = 12, faults & OwnCount(f.Host) & " controls"
     T "ViewerSize" & name, Abs(f.Host.Width - wantW) < 0.5 And Abs(f.Host.Height - wantH) < 0.5, _
       f.Host.Width & " x " & f.Host.Height
     T "ViewerFieldsPanelWidth" & name, f.Ctl("txtFields").Width >= 200 And f.Ctl("txtFields").Width <= 340, _
@@ -222,7 +249,7 @@ Private Sub TestBrowse()
     ' differs from one window to the next, so the web view never shows an older window's copy.
     T "ViewerPageNames", Left$(Prefix(ol, 1), 4) = "view" And Right$(Prefix(ol, 1), 2) = "-1" And Len(Prefix(ol, 1)) > 6 And _
       IsNumeric(Mid$(Prefix(ol, 1), 5, Len(Prefix(ol, 1)) - 6)), Prefix(ol, 1)
-    T "ViewerFocusOnNext", f.Ctl("btnNext").FocusCount = 1, "focus set " & f.Ctl("btnNext").FocusCount
+    T "ViewerFocusOnNext", f.Ctl("btnNext").FocusCount = 1 And f.Ctl("btnNext").Parent.FocusCount = 1, "focus set " & f.Ctl("btnNext").FocusCount
     f.Started
     T "ViewerStartsOnce", web.Navigated.Count = 1, "navigated " & web.Navigated.Count
 
@@ -332,7 +359,7 @@ Private Sub TestNoWebView()
     RefuseControl = "Shell.Explorer.2"
     Set f = Viewer(folder, ol)
     f.UserForm_Activate
-    T "ViewerWithoutWebView", f.Ctl("txtBody").Text = "Plain body of a.msg" And f.Host.Controls.Items.Count = 11 And _
+    T "ViewerWithoutWebView", f.Ctl("txtBody").Text = "Plain body of a.msg" And OwnCount(f.Host) = 11 And _
       BodyState(f) = "text / Plain text only" And Not f.Ctl("btnMode").Enabled, BodyState(f) & ": " & f.Ctl("txtBody").Text
     f.btnMode_Click
     T "ViewerWithoutWebViewSwitchDoesNothing", BodyState(f) = "text / Plain text only" And _
@@ -432,11 +459,91 @@ Private Sub TestMergeWindow()
     faults = LayoutFaults(f.Host)
     T "MergeWindowLayout", Len(faults) = 0, faults
     Set view = f.Ctl("btnView")
-    T "MergeWindowHasViewEmails", view.Caption = "View emails" And view.Enabled And view.Top = f.Ctl("btnBuild").Top And _
-      view.Left > f.Ctl("btnBuild").Left, view.Caption & " enabled " & view.Enabled
+    T "MergeWindowHasViewEmails", view.Caption = "View emails" And view.Enabled And view.Parent.Top = f.Ctl("btnBuild").Parent.Top And _
+      view.Parent.Left > f.Ctl("btnBuild").Parent.Left, view.Caption & " enabled " & view.Enabled
     ' Nothing built yet, nothing remembered and no folder picked (there is no Excel here to ask).
     TM_View.NextFolder = ""
     f.btnView_Click
     T "MergeWindowViewWithoutBatch", Not f.Host.Hidden And Len(TM_View.NextFolder) = 0 And _
       Left$(f.Ctl("lblStatus").Caption, 16) = "No batch chosen.", f.Ctl("lblStatus").Caption
+End Sub
+
+' ---------------------------------------------------------------- the look (TM_Look)
+
+' A flat button: the real one lies in a frame at the layout's place and size, and reaches past the
+' frame on every side, so its raised edge doesn't show.
+Private Function FlatFault(ByVal b As TMFakeControl, ByVal x As Single, ByVal y As Single, ByVal w As Single) As String
+    Dim fr As TMFakeControl
+    If b.Parent.Controls.Window Is Nothing Then
+        FlatFault = b.Name & " isn't in a frame; "
+        Exit Function
+    End If
+    Set fr = b.Parent
+    If fr.Left <> x Or fr.Top <> y Or fr.Width <> w Or fr.Height <> 24 Then FlatFault = b.Name & " has moved; "
+    If fr.BorderStyle <> 1 Or fr.SpecialEffect <> 0 Or Len(fr.Caption) > 0 Then FlatFault = FlatFault & fr.Name & " isn't a plain line; "
+    If b.Left >= 0 Or b.Top >= 0 Or b.Left + b.Width <= fr.InsideWidth() Or b.Top + b.Height <= fr.InsideHeight() Then
+        FlatFault = FlatFault & b.Name & " shows its edge; "
+    End If
+End Function
+
+Private Function Colors(ByVal b As TMFakeControl) As String
+    Colors = Hex$(b.BackColor) & " " & Hex$(b.ForeColor) & " " & Hex$(b.Parent.BorderColor)
+End Function
+
+Private Sub TestLook()
+    Dim f As New TMForm, v As New TMViewForm, faults As String, band As TMFakeControl, box As TMFakeControl, quiet As String
+    Const NAVY As String = "4F3116"          ' #16314F, which VBA writes blue first
+    faults = FlatFault(f.Ctl("btnBrowse"), 430, 25, 86) & FlatFault(f.Ctl("btnCheck"), 12, 60, 62) & _
+             FlatFault(f.Ctl("btnBuild"), 78, 60, 62) & FlatFault(f.Ctl("btnView"), 144, 60, 78) & _
+             FlatFault(f.Ctl("btnOpenFolder"), 226, 60, 106) & FlatFault(f.Ctl("btnNewWorkbook"), 336, 60, 96) & _
+             FlatFault(f.Ctl("btnStop"), 436, 60, 80) & FlatFault(f.Ctl("btnSelfTest"), 12, 352, 80) & _
+             FlatFault(f.Ctl("btnClose"), 436, 352, 80) & FlatFault(v.Ctl("btnPrev"), 8, 8, 70) & FlatFault(v.Ctl("btnNext"), 82, 8, 70)
+    faults = faults & FlatFault(v.Ctl("btnMode"), v.Ctl("txtHeader").Width - 80, 8, 88) & FlatFault(v.Ctl("btnOpen"), v.Ctl("txtFields").Left, 8, 100) & _
+             FlatFault(v.Ctl("btnOther"), v.Ctl("txtFields").Left + 104, 8, 90)
+    T "LookButtonsFlatInPlace", Len(faults) = 0, faults
+
+    Set band = f.Ctl("lblBand")
+    T "LookBandBehindTopRow", f.Host.BackColor = 16777215 And Hex$(band.BackColor) = NAVY And band.ZOrdered = 1 And band.Left = 0 And _
+      band.Top = 0 And band.Width >= f.Host.InsideWidth() And band.Height = 54, Hex$(band.BackColor) & ", " & band.Width & " x " & band.Height
+    T "LookViewerBand", v.Host.BackColor = 16777215 And v.Ctl("lblBand").Height = 36 And v.Ctl("lblBand").ZOrdered = 1, "height " & v.Ctl("lblBand").Height
+
+    Set box = f.Ctl("txtReport")
+    T "LookBoxesFlat", box.SpecialEffect = 0 And box.BorderStyle = 1 And Hex$(box.BorderColor) = "B09B8A" And box.Font.Name = "Consolas" And _
+      box.Font.Size = 9 And v.Ctl("cboJump").SpecialEffect = 0 And v.Ctl("cboJump").BorderStyle = 1, box.Font.Name & " " & box.Font.Size
+    T "LookFonts", f.Ctl("txtWorkbook").Font.Name = "Segoe UI" And f.Ctl("txtWorkbook").Font.Size = 9 And f.Ctl("btnCheck").Font.Name = "Segoe UI" And _
+      v.Ctl("txtFields").Font.Size = 10 And v.Ctl("cboJump").Font.Size = 9 And v.Ctl("lblFields").Font.Name = "Georgia" And v.Ctl("lblFields").Font.Bold, _
+      f.Ctl("txtWorkbook").Font.Name & ", " & v.Ctl("txtFields").Font.Size & ", " & v.Ctl("lblFields").Font.Name
+    ' A label's own background has to match what is behind it.
+    T "LookLabels", Hex$(f.Ctl("lblWorkbook").BackColor) = NAVY And f.Ctl("lblWorkbook").ForeColor = 16777215 And _
+      Hex$(v.Ctl("lblPosition").BackColor) = NAVY And v.Ctl("lblPosition").ForeColor = 16777215 And f.Ctl("lblStatus").BackColor = 16777215 And _
+      v.Ctl("lblFields").BackColor = 16777215 And Hex$(v.Ctl("lblFields").ForeColor) = NAVY, Hex$(f.Ctl("lblWorkbook").BackColor)
+
+    quiet = "FFFFFF " & NAVY & " " & NAVY
+    T "LookMainButtons", Colors(f.Ctl("btnBuild")) = NAVY & " FFFFFF " & NAVY And Colors(f.Ctl("btnCheck")) = quiet And _
+      Colors(v.Ctl("btnNext")) = "FFFFFF " & NAVY & " FFFFFF" And Left$(Colors(v.Ctl("btnPrev")), 13) = NAVY & " FFFFFF", _
+      Colors(f.Ctl("btnBuild")) & " / " & Colors(v.Ctl("btnPrev"))
+    ' Stop and Open output folder start greyed; a run greys the others and lights Stop.
+    T "LookGreyedAtStart", Not f.Ctl("btnStop").Enabled And Colors(f.Ctl("btnStop")) <> quiet And _
+      Colors(f.Ctl("btnOpenFolder")) = Colors(f.Ctl("btnStop")), Colors(f.Ctl("btnStop"))
+    TM_Look.SetEnabled f.Ctl("btnBuild"), False
+    TM_Look.SetEnabled f.Ctl("btnStop"), True
+    T "LookFollowsEnabled", Not f.Ctl("btnBuild").Enabled And Colors(f.Ctl("btnBuild")) = Colors(f.Ctl("btnOpenFolder")) And _
+      f.Ctl("btnStop").Enabled And Colors(f.Ctl("btnStop")) = quiet, Colors(f.Ctl("btnBuild")) & " / " & Colors(f.Ctl("btnStop"))
+    ' A greyed button's frame is off too, or Tab would stop on it with nothing to show.
+    T "LookTabSkipsGreyed", Not f.Ctl("btnBuild").Parent.Enabled And f.Ctl("btnStop").Parent.Enabled And _
+      Not f.Ctl("btnOpenFolder").Parent.Enabled, "frame enabled " & f.Ctl("btnBuild").Parent.Enabled
+    TM_Look.SetEnabled f.Ctl("btnBuild"), True
+    T "LookComesBack", f.Ctl("btnBuild").Enabled And f.Ctl("btnBuild").Parent.Enabled And _
+      Colors(f.Ctl("btnBuild")) = NAVY & " FFFFFF " & NAVY, Colors(f.Ctl("btnBuild"))
+End Sub
+
+' A PC that won't make a frame still gets every button, colored, in its place on the window.
+Private Sub TestLookWithoutFrames()
+    Dim f As TMForm, b As TMFakeControl
+    RefuseControl = "Forms.Frame.1"
+    Set f = New TMForm
+    Set b = f.Ctl("btnBuild")
+    T "LookWithoutFrames", b.Left = 78 And b.Top = 60 And b.Width = 62 And b.Height = 24 And b.Enabled And b.Caption = "Build" And _
+      Hex$(b.BackColor) = "4F3116" And f.Host.BackColor = 16777215, b.Left & "," & b.Top & " " & Hex$(b.BackColor)
+    T "LookWithoutFramesLayout", Len(LayoutFaults(f.Host)) = 0, LayoutFaults(f.Host)
 End Sub

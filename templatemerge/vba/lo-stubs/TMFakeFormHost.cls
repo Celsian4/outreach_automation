@@ -15,6 +15,7 @@ Public Caption As String
 Public Width As Single
 Public Height As Single
 Public StartUpPosition As Long
+Public BackColor As Long
 Public Controls As TMFakeControls
 Public Hidden As Boolean
 Public ShownAs As Long           ' what Show was given: 0 not blocking, 1 blocking; -1 never shown
@@ -22,6 +23,7 @@ Public Unloaded As Boolean
 
 Private Sub Class_Initialize()
     Set Controls = New TMFakeControls
+    Set Controls.Owner = Me
     ShownAs = -1
     Width = 240
     Height = 180

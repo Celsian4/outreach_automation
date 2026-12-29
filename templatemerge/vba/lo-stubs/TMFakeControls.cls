@@ -11,6 +11,8 @@ Attribute VB_Exposed = False
 Option Explicit
 
 Public Items As Collection       ' of TMFakeControl, in the order added
+Public Owner As Object           ' the window or frame these are on
+Public Window As TMFakeControls  ' for a frame's: the window's, which lists them too, as the real one does
 
 Private Sub Class_Initialize()
     Set Items = New Collection
@@ -23,8 +25,24 @@ Public Function Add(ByVal progId As String, ByVal controlName As String, ByVal i
     c.ProgId = progId
     c.Name = controlName
     c.Visible = isVisible
+    Set c.Parent = Owner
+    If progId = "Forms.Frame.1" Then
+        Set c.Controls = New TMFakeControls
+        Set c.Controls.Owner = c
+        Set c.Controls.Window = Me
+    End If
     Items.Add c
+    If Not Window Is Nothing Then Window.Items.Add c
     Set Add = c
+End Function
+
+Public Function Count() As Long
+    Count = Items.Count
+End Function
+
+' Counts from 0, as the real one does.
+Public Function Item(ByVal index As Long) As TMFakeControl
+    Set Item = Items.Item(index + 1)
 End Function
 
 Public Function Named(ByVal controlName As String) As TMFakeControl

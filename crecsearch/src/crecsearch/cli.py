@@ -683,13 +683,23 @@ def _session_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _session_words(line: str) -> list[str]:
-    """A line split like a shell would (so "a phrase" stays together); a lone apostrophe, as in
-    Lincoln's, just splits on spaces."""
+def _session_words(line: str, parser: argparse.ArgumentParser) -> list[str]:
+    """A line split like a shell would, but "a phrase" keeps its double quotes: they make it
+    required (`crecsearch.search.query_phrases`). An option's value loses them. A lone apostrophe,
+    as in Lincoln's, just splits on spaces."""
     try:
-        return shlex.split(line)
+        words = shlex.split(line, posix=False)
     except ValueError:
-        return line.split()
+        words = line.split()
+    takes_value = {name for action in parser._actions if action.nargs != 0 for name in action.option_strings}
+    out: list[str] = []
+    for word in words:
+        if word.startswith("-") or (out and out[-1] in takes_value):
+            word = word.replace('"', "").replace("'", "")
+        elif len(word) > 1 and word[0] == word[-1] == "'":
+            word = word[1:-1]
+        out.append(word)
+    return out
 
 
 def _search_session(args, deps: Deps, home: Path) -> int:
@@ -714,7 +724,7 @@ def _search_session(args, deps: Deps, home: Path) -> int:
             print(parser.format_help())
             continue
         try:
-            given = parser.parse_args(_session_words(line))
+            given = parser.parse_args(_session_words(line, parser))
         except CliError as exc:
             _err(str(exc))
             continue

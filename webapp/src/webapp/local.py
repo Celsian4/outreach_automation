@@ -3,7 +3,8 @@
     python -m webapp.local
 
 It serves the search page at http://127.0.0.1:8766/record to this computer's own browser only,
-with no sign-in, and opens it. The index folder is only ever read. Settings, past searches and
+with no sign-in, and opens it. The index folder is only read, except that a correction of
+misread text is written into its passage. Settings, past searches, the record of corrections and
 page images are kept in a folder of their own beside it (``~/CRECSearch-site`` by default).
 """
 from __future__ import annotations
@@ -37,9 +38,9 @@ def main(argv=None, *, serve=None, open_browser=None) -> int:
         prog="python -m webapp.local",
         description="Start the Record search site on this computer (http://127.0.0.1:8766/record).")
     parser.add_argument("--index", metavar="DIR", default=DEFAULT_INDEX,
-                        help="the index folder; it is only read (default: %(default)s)")
+                        help="the index folder; only corrections change it (default: %(default)s)")
     parser.add_argument("--data", metavar="DIR", default=None,
-                        help="where settings, past searches and page images are kept "
+                        help="where settings, past searches, corrections and page images are kept "
                              "(default: the index folder's name with -site added)")
     parser.add_argument("--port", metavar="N", type=int, default=DEFAULT_PORT,
                         help="the port to answer on (default: %(default)s)")
