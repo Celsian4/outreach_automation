@@ -1,9 +1,14 @@
 {% for card in cards %}
 {% set hit = card.hit %}
 <article class="result" id="result-{{ card.number }}">
-  <h2>{{ card.number }}. {{ hit.debate.heading }}</h2>
-  <p class="meta"><span class="source">{{ card.source }}</span> {{ card.kind }}, {{ helpers.date(hit.debate.date) }} ({{ helpers.congress(hit.unit.congress, hit.unit.session) }})</p>
-  <p class="focus">{{ hit.matched }} of {{ hit.total }} passages are on your topic{% if card.scanned %} <span class="scanned">{{ helpers.scanned_label }}</span>{% endif %}</p>
+  <header class="result-head">
+    <h2>{{ card.number }}. {{ hit.debate.heading }}</h2>
+    <span class="source">{{ card.source }}</span>
+  </header>
+  <p class="meta">{{ card.kind }}, {{ helpers.date(hit.debate.date) }} ({{ helpers.congress(hit.unit.congress, hit.unit.session) }})</p>
+  <p class="focus"><progress class="focus-bar" max="{{ hit.total }}" value="{{ hit.matched }}" aria-hidden="true"></progress>
+    <span>{{ hit.matched }} of {{ hit.total }} passages are on your topic</span>{% if card.scanned %}
+    <span class="scanned">{{ helpers.scanned_label }}</span>{% endif %}</p>
   {% for shown in card.passages %}
   {% set p = shown.passage %}
   <blockquote>{{ shown.excerpt }}</blockquote>
@@ -11,8 +16,8 @@
     <button type="button" class="copy-citation" data-citation="{{ p.citation }}">Copy citation</button>
     <button type="button" class="see-page" data-passage="{{ p.passage_id }}" data-citation="{{ p.citation }}">See it on the page</button>
     {% if p.pdf_url %}<a href="{{ p.pdf_url }}" rel="noopener noreferrer">Open the PDF</a>{% endif %}
-    {% if hit.unit.details_url %}<a href="{{ hit.unit.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}</p>
+    {% if hit.unit.details_url %}<a href="{{ hit.unit.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}
+    {% if loop.last %}<a class="whole" href="/record/debate/{{ helpers.quote(hit.debate.debate_id) }}?q={{ helpers.quote(q) }}">{{ card.whole }} ({{ hit.total }} passage{{ "" if hit.total == 1 else "s" }})</a>{% endif %}</p>
   {% endfor %}
-  <p><a class="whole" href="/record/debate/{{ helpers.quote(hit.debate.debate_id) }}?q={{ helpers.quote(q) }}">{{ card.whole }} ({{ hit.total }} passage{{ "" if hit.total == 1 else "s" }})</a></p>
 </article>
 {% endfor %}

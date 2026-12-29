@@ -87,7 +87,8 @@ def long_date(d: date) -> str:
 
 def congress_label(congress: int, session: int) -> str:
     suffix = "th" if 10 <= congress % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(congress % 10, "th")
-    return f"{congress}{suffix} Cong., {_ORDINAL.get(session, f'{session}th')} Sess."
+    named = "Spec." if session == 0 else _ORDINAL.get(session, f"{session}th")  # 0: a special session
+    return f"{congress}{suffix} Cong., {named} Sess."
 
 
 def marked(text: str, spans) -> Markup:
@@ -549,6 +550,48 @@ def count_text(n: int) -> str:
     return f"{n:,} passage" + ("" if n == 1 else "s")
 
 
+def mix_text(mix: int) -> str:
+    """The balance of meaning and exact words as the page reads it out (record.js says the same)."""
+    if mix <= 0:
+        return "Exact words only"
+    if mix >= 100:
+        return "Meaning only"
+    return f"Meaning {mix / 100:.2f}, exact words {(100 - mix) / 100:.2f}"
+
+
+def _share(part: float, whole: float) -> str:
+    """A share of the years strip as an SVG length: "34.62%"."""
+    return f"{100 * part / whole:.2f}".rstrip("0").rstrip(".") + "%"
+
+
+def years_strip(sources: list[dict], span: tuple[int, int] | None, year_from: int | None,
+                year_to: int | None) -> dict | None:
+    """The strip in the Years menu: where each source's years and the chosen years sit across
+    the index's whole span, as SVG lengths. Each year is one slot, so a one-year source still
+    shows; chosen years outside the span are cut to it."""
+    if not span:
+        return None
+    first, last = span
+    slots = last + 1 - first
+    bars = [{"label": src["label"], "years": src["years"], "x": _share(src["first"] - first, slots),
+             "w": _share(src["last"] + 1 - src["first"], slots)} for src in sources]
+    low = min(max(year_from or first, first), last + 1)
+    high = min(max((year_to or last) + 1, low), last + 1)
+    # the years written under the strip: both ends, then each source's first and last year
+    # where there is room (a label needs about a tenth of the strip to itself)
+    placed = {first: 0.0, last: 100.0}
+    edges = sorted({src["first"]: 100 * (src["first"] - first) / slots for src in sources}.items())
+    edges += sorted({src["last"]: 100 * (src["last"] + 1 - first) / slots for src in sources}.items())
+    for year, at in edges:
+        if year not in placed and all(abs(at - other) >= 10 for other in placed.values()):
+            placed[year] = at
+    axis = [{"year": year, "x": f"{at:.2f}".rstrip("0").rstrip(".") + "%",
+             "anchor": "start" if at == 0 else "end" if at == 100 else "middle"}
+            for year, at in sorted(placed.items())]
+    return {"first": first, "last": last, "bars": bars, "band_x": _share(low - first, slots),
+            "band_w": _share(high - low, slots), "axis": axis}
+
+
 def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | None) -> dict:
     """Everything the search form shows: the choices the index offers and what is chosen."""
     coverage = facts.coverage if facts else {}
@@ -586,15 +629,18 @@ def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | 
     picks = [{"label": "All years", "from": "", "to": ""}]
     picks += [{"label": f"{src['label']} years, {src['years']}", "from": src["first"], "to": src["last"]}
               for src in sources]
+    more_open = (ask.mix != int(s["search_meaning_pct"]) or ask.per != int(s["search_results"])
+                 or ticked != default_kinds or ask.hide_index != (s["search_hide_index_pages"] == "1"))
     return {
         "q": ask.q, "sources": sources, "source_summary": source_summary, "all_sources": chosen == len(sources),
         "from": ask.year_from or "", "to": ask.year_to or "", "year_summary": years_text(ask.year_from, ask.year_to),
-        "span": span, "picks": picks, "chamber": ask.chamber, "chambers": chambers,
-        "mix": ask.mix, "mix_text": f"Meaning {ask.mix / 100:.2f}, exact words {(100 - ask.mix) / 100:.2f}",
+        "span": span, "strip": years_strip(sources, span, ask.year_from, ask.year_to), "picks": picks,
+        "chamber": ask.chamber, "chambers": chambers,
+        "mix": ask.mix, "mix_text": mix_text(ask.mix),
         "per": ask.per, "per_choices": sorted({*PER_CHOICES, ask.per}),
         "kinds": kind_rows, "kind_summary": kind_summary,
         "has_index_pages": any(src["index_pages"] for src in sources), "hide_index": ask.hide_index,
-        "max_query": MAX_QUERY,
+        "more_open": more_open, "max_query": MAX_QUERY,
     }
 
 
@@ -701,7 +747,11 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None) -
             return fragment_message(exc.message, exc.status)
         response = render(request, "_record_results.html", {"cards": cards_view(search, answer), "q": answer.ask.q,
                                                             "helpers": _Helpers})
-        response.headers["X-Record-Total"] = str(len(answer.ranking.debates) if answer.ranking else 0)
+        kept = len(answer.ranking.debates) if answer.ranking else 0
+        response.headers["X-Record-Total"] = str(kept)
+        if kept:  # the results line once these cards are added, in the page's own words
+            response.headers["X-Record-Line"] = results_line(min(answer.first + len(answer.hits), kept), kept,
+                                                             answer.ranking.found)
         return response
 
     @app.get("/record/export.xlsx")

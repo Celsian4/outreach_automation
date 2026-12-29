@@ -534,6 +534,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     def render(request: Request, name: str, context: dict | None = None, status_code: int = 200):
         token = getattr(request.state, "token", None)
         ctx = {"user": getattr(request.state, "user", None), "local": local,
+               "layout": "record_base.html" if local else "base.html",
                "csrf": auth.csrf_token(token, secret=secret) if token else None}
         ctx.update(context or {})
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -559,7 +560,9 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
         message = _ERROR_TEXT.get(exc.status_code, "That request couldn't be handled.")
         if request.url.path.endswith("/status"):
             return JSONResponse({"detail": message}, status_code=exc.status_code)
-        return render(request, "base.html", {"error": message}, exc.status_code)
+        search_site = local or request.url.path == "/record" or request.url.path.startswith("/record/")
+        return render(request, "record_base.html" if search_site else "base.html", {"error": message},
+                      exc.status_code)
 
     app.state.record = record_search.add_routes(app, site=site, render=render, record_home=record_dir,
                                                 embedder_factory=embedder_factory)
