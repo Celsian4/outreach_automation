@@ -291,6 +291,7 @@ main.plain button.quiet:hover, button.quiet:hover { background: var(--band); }
                overflow-wrap: anywhere; }
 .past-what { grid-column: 1; color: var(--muted); font-size: 14px; padding-bottom: 6px; }
 .past-when { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--muted); font-size: 14px; text-align: right; }
+.past-steps { grid-column: 1 / -1; color: var(--muted); font-size: 13px; padding-bottom: 6px; }   /* how long each step took */
 @media (max-width: 700px) {
   .past { grid-template-columns: minmax(0, 1fr); }
   .past-when { grid-column: 1; grid-row: auto; text-align: left; padding-bottom: 6px; }

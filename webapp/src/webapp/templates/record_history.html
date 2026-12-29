@@ -11,7 +11,8 @@
     <li class="past">
       <a class="again" href="{{ e.href }}">{{ e.query }}</a>
       <span class="past-what">{{ e.summary }}</span>
-      <span class="past-when"><time datetime="{{ e.stamp }}">{{ e.when }}</time>, took {{ e.took }}</span>
+      <span class="past-when"><time datetime="{{ e.stamp }}">{{ e.when }}</time>{% if not e.steps %}, took {{ e.took }}{% endif %}</span>
+      {% if e.steps %}<span class="past-steps">{{ e.steps }}</span>{% endif %}
     </li>
     {% endfor %}
   </ol>

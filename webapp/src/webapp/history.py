@@ -1,7 +1,8 @@
 """Past searches: each person's own list of the searches they ran, newest first, kept in the
 site's database (on the Mac in local mode, where every search belongs to `local`). A row holds
 the topic's words, the address that runs the search again, a line saying what it was narrowed
-to, and how long it took. Nothing here leaves the machine."""
+to, and how long it took, step by step as the results page said it. Nothing here leaves the
+machine."""
 from __future__ import annotations
 
 import sqlite3
@@ -17,9 +18,10 @@ NONE_YET = "No past searches yet."
 
 
 def record(conn: sqlite3.Connection, user: str, *, at: float, query: str, params: str, summary: str,
-           took_ms: float, keep: int) -> bool:
+           took_ms: float, keep: int, steps: str = "") -> bool:
     """Remember one search for `user`, unless it is their newest one again (a reload, the next
-    results, another tab) or `keep` is 0. Entries beyond the newest `keep` are deleted."""
+    results, another tab) or `keep` is 0. Entries beyond the newest `keep` are deleted.
+    `steps`: the results page's line on how long each step took."""
     if keep <= 0:
         return False
     conn.execute("BEGIN IMMEDIATE")  # look and add in one step: two tabs at once add it once
@@ -29,8 +31,9 @@ def record(conn: sqlite3.Connection, user: str, *, at: float, query: str, params
         if newest is not None and newest["params"] == params:
             conn.execute("ROLLBACK")
             return False
-        conn.execute("INSERT INTO searches(username, at, query, params, summary, took_ms) VALUES(?, ?, ?, ?, ?, ?)",
-                     (user, float(at), query, params, summary, int(round(took_ms))))
+        conn.execute("INSERT INTO searches(username, at, query, params, summary, took_ms, steps) "
+                     "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                     (user, float(at), query, params, summary, int(round(took_ms)), steps))
         conn.execute("DELETE FROM searches WHERE username = ? AND id NOT IN "
                      "(SELECT id FROM searches WHERE username = ? ORDER BY id DESC LIMIT ?)", (user, user, keep))
         conn.execute("COMMIT")
@@ -43,7 +46,7 @@ def record(conn: sqlite3.Connection, user: str, *, at: float, query: str, params
 
 def recent(conn: sqlite3.Connection, user: str) -> list[sqlite3.Row]:
     """`user`'s past searches, newest first."""
-    return conn.execute("SELECT id, at, query, params, summary, took_ms FROM searches WHERE username = ? "
+    return conn.execute("SELECT id, at, query, params, summary, took_ms, steps FROM searches WHERE username = ? "
                         "ORDER BY id DESC", (user,)).fetchall()
 
 
@@ -76,7 +79,7 @@ def add_routes(app, *, site, render, require_csrf) -> None:
             stamp, text = _when(row["at"])
             entries.append({"query": row["query"], "href": "/record/results?" + row["params"],
                             "summary": row["summary"], "stamp": stamp, "when": text,
-                            "took": f"{row['took_ms'] / 1000:.1f} s"})
+                            "steps": row["steps"], "took": f"{row['took_ms'] / 1000:.1f} s"})
         return render(request, "record_history.html", {"entries": entries, "off": TURNED_OFF if keep <= 0 else None,
                                                        "none_yet": NONE_YET})
 

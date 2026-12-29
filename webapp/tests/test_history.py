@@ -49,7 +49,7 @@ def test_a_search_is_listed_once_with_its_words_summary_and_time(rec_both):
     assert words == "wool tariff"
     assert link.startswith("/record/results?") and "q=wool+tariff" in link and "from=1860" in link
     assert "All sources, 1860 to 1880, Senate" in rest
-    assert re.search(r"took \d+\.\d s", rest)
+    assert re.search(r"Took \d+\.\d s: ", rest)
     assert re.search(r'<time datetime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ">', rec_both.get("/record/history").text)
     again = rec_both.get(link)                                    # the link runs the same search
     assert again.status_code == 200 and 'id="results-line"' in again.text
@@ -178,6 +178,61 @@ def test_in_local_mode_the_list_belongs_to_local(tmp_path, small_index, fake_emb
     page = c.get("/record/history").text
     assert c.post("/record/history/clear", data={"csrf": csrf_from(page)}).status_code == 303
     assert past(c) == []
+
+
+STEPS = re.compile(r"Took \d+\.\d s: (reading your words \d+\.\d s, meaning \d+\.\d s, looking up matches \d+\.\d s, )?"
+                   r"(exact words \d+\.\d s, )?ranking \d+\.\d s, opening results \d+\.\d s\.")
+
+
+def test_a_past_search_keeps_how_long_each_step_took(rec_both):
+    shown = search(rec_both).text
+    line = STEPS.search(unescape(re.sub(r"<[^>]+>", "", shown))).group(0)          # as the results page said it
+    assert "reading your words" in line and "exact words" in line
+    (_words, _link, rest), = past(rec_both)
+    assert line in rest and "took" not in rest                                      # the same line, not a bare total
+    search(rec_both, "duties", mix="0")                                             # exact words only: fewer steps
+    rest = past(rec_both)[0][2]
+    assert STEPS.search(rest) and "meaning" not in rest and "exact words" in rest
+
+
+def test_a_search_answered_from_a_kept_list_says_so_in_the_list(rec):
+    search(rec)
+    search(rec, "duties")
+    search(rec)                                                                     # ranked earlier: the list was kept
+    rows = past(rec)
+    assert [words for words, _link, _rest in rows] == ["wool tariff", "duties", "wool tariff"]
+    assert re.search(r"Took \d+\.\d s, from the ranked list kept for this search\.", rows[0][2])
+    assert STEPS.search(rows[2][2])
+
+
+def test_a_list_from_before_step_times_were_kept_still_shows(tmp_path):
+    path = tmp_path / "site.db"
+    import sqlite3
+    old = sqlite3.connect(path)
+    old.executescript("""CREATE TABLE searches (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
+        at REAL NOT NULL, query TEXT NOT NULL, params TEXT NOT NULL, summary TEXT NOT NULL, took_ms INTEGER NOT NULL);
+        INSERT INTO searches(username, at, query, params, summary, took_ms)
+        VALUES('ann', 10.0, 'wool', 'q=wool', 'All sources, all years', 1234);""")
+    old.close()
+    conn = db.connect(path)                                                         # opening it adds the column
+    try:
+        (row,) = history.recent(conn, "ann")
+        assert row["steps"] == "" and row["took_ms"] == 1234
+        assert history.record(conn, "ann", at=11.0, query="silk", params="q=silk", summary="s", took_ms=5,
+                              steps="Took 0.0 s: ranking 0.0 s.", keep=5)
+        assert [r["steps"] for r in history.recent(conn, "ann")] == ["Took 0.0 s: ranking 0.0 s.", ""]
+    finally:
+        conn.close()
+    db.connect(path).close()                                                        # and opening it again is harmless
+
+
+def test_an_old_entry_without_step_times_shows_its_total(rec, data_dir):
+    conn = db.connect(db.db_path(data_dir))
+    conn.execute("INSERT INTO searches(username, at, query, params, summary, took_ms) "
+                 "VALUES('ann', 10.0, 'wool', 'q=wool', 'All sources, all years', 1234)")
+    conn.close()
+    (_words, _link, rest), = past(rec)
+    assert "took 1.2 s" in rest
 
 
 def test_record_recent_and_clear(conn):

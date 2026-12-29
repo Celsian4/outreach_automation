@@ -771,6 +771,14 @@ def ask_summary(search: RecordSearch, ask: Ask, facts: Facts) -> str:
     return ", ".join(parts)
 
 
+def took_line(answer: Answer) -> str:
+    """The results page's line on how long the search took: step by step when it was ranked just
+    now, else that it came from the kept list."""
+    if answer.fresh:
+        return steps_line(answer.timings, answer.ask.mix)
+    return f"Took {seconds(answer.timings.total)}, from the ranked list kept for this search."
+
+
 def remember(search: RecordSearch, request: Request, answer: Answer) -> None:
     """Add this search to the asker's past searches. The address is kept without what only
     pages through one search (`shown`, `tab`), so a reload or the next results adds nothing.
@@ -782,7 +790,8 @@ def remember(search: RecordSearch, request: Request, answer: Answer) -> None:
         try:
             history.record(conn, request.state.user, at=at.timestamp() if hasattr(at, "timestamp") else float(at),
                            query=answer.ask.q, params=params, summary=ask_summary(search, answer.ask, answer.facts),
-                           took_ms=answer.timings.total, keep=int(answer.settings["search_history_keep"]))
+                           took_ms=answer.timings.total, steps=took_line(answer),
+                           keep=int(answer.settings["search_history_keep"]))
         finally:
             conn.close()
     except sqlite3.Error:
@@ -831,8 +840,7 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
     return {
         "tabs": tabs, "tab": answer.tab, "cards": cards, "kept": kept, "shown": shown, "per": ask.per,
         "line": results_line(shown, kept, ranking.found) if kept else None,
-        "steps": (steps_line(answer.timings, ask.mix) if answer.fresh
-                  else f"Took {seconds(took)}, from the ranked list kept for this search."),
+        "steps": took_line(answer),
         "slow_note": (f"This search took {took / 1000:.1f} seconds."
                       if answer.fresh and took > int(answer.settings["search_slow_ms"]) else None),
         "more": more, "export": address("/record/export.xlsx", params, tab=answer.tab),

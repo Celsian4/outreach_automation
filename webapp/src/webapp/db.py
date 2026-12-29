@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS searches (
     query     TEXT NOT NULL,
     params    TEXT NOT NULL,
     summary   TEXT NOT NULL,
-    took_ms   INTEGER NOT NULL
+    took_ms   INTEGER NOT NULL,
+    steps     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS searches_user ON searches(username, id);
 CREATE TABLE IF NOT EXISTS audit (
@@ -98,6 +99,11 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(_SCHEMA)
+    if "steps" not in {row["name"] for row in conn.execute("PRAGMA table_info(searches)")}:
+        try:  # a list made before each search's step times were kept
+            conn.execute("ALTER TABLE searches ADD COLUMN steps TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError:  # another connection added it just now
+            pass
     return conn
 
 
