@@ -7,7 +7,7 @@ Option Explicit
 Private Const APP_NAME As String = "TemplateMerge"
 ' Shown in the window's title bar, so you can tell which code is installed. Change it with every
 ' change people are asked to re-import.
-Private Const APP_VERSION As String = "2026-12-28"
+Private Const APP_VERSION As String = "2026-12-29"
 
 Public Function WindowTitle() As String
     WindowTitle = APP_NAME & " (version " & APP_VERSION & ")"

@@ -33,7 +33,7 @@ the first time.
    `TMViewForm`, and replace its code with the whole of `vba\TMViewForm.txt`. Leave both forms
    empty in the designer: the code adds the buttons and boxes when a window opens.
 3. **Import the modules.** In File Explorer open the `vba` folder, select every `.bas` and
-   `.cls` file (26 files), and drag them onto `Project1` in the Project pane. Do the same with
+   `.cls` file (27 files), and drag them onto `Project1` in the Project pane. Do the same with
    the 17 `.bas`/`.cls` files in `vba\tests`. If dragging doesn't work on your PC, use
    **File > Import File...** (**Ctrl+M**) once per file.
    Don't import `TMForm.txt`, `TMViewForm.txt`, `cases.txt`, the `.xlsx`, the `.md` files or
@@ -78,8 +78,8 @@ signature when the code changes.
 ## 5. Run the self-test
 
 1. Click **TemplateMerge**. The window opens; its title bar shows the version, for example
-   `TemplateMerge (version 2026-12-28)`. (A title of just `TemplateMerge` means code from before
-   2026-12-23; the viewer came with 2026-12-28.)
+   `TemplateMerge (version 2026-12-29)`. (A title of just `TemplateMerge` means code from before
+   2026-12-23; the viewer came with 2026-12-28 and the navy-and-white look with 2026-12-29.)
 2. Click **Self-test**. The first time it asks for `cases.txt`: pick the one in `vba\tests`.
    It takes about a minute and starts Excel hidden in the background.
    An empty Excel window comes to the front with the file picker on top; it closes by itself

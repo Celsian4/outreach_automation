@@ -87,6 +87,17 @@ Each step says what you should see. If a step fails, note the step number and se
 19. **An older batch:** click **TemplateMerge**, then **View emails**, then **Other batch...**
     and choose a folder built before this version. Expected: its emails show, and the right
     side says no data entry fields were saved.
-20. **Sender check:** your boss opens one `.oft` and one `.msg` from a shared folder and sends
+20. **The look:** open the TemplateMerge window and the viewer. Expected: a navy band behind the top
+    row, a white background, flat boxes, and flat buttons with a thin line around them and no
+    raised edge; **Build** and **Next >** stand out. Greyed buttons are pale, and turn back to full
+    color when a run ends. Send a screenshot of each window. If the buttons show a raised or cut-off
+    edge, say so: `FLAT_BUTTONS` at the top of `TM_Look` can be set to `False` for plain colored ones.
+21. **Keys still work:** in the TemplateMerge window press **Tab** several times. Expected: the focus
+    moves through the buttons in order, you can see where it is, and **Space** or **Enter** presses
+    the button. During a build of about 20 rows **Stop** still ends it. In the viewer, the arrow
+    keys (step 13) and **Alt+N** and **Alt+P** still page. Say so if a press of **Tab** seems to land
+    on nothing, if after a build one press of **Tab** doesn't bring the focus back to a button, or
+    if the right arrow doesn't page right after the viewer opens, before any click.
+22. **Sender check:** your boss opens one `.oft` and one `.msg` from a shared folder and sends
     each to you. Expected: both arrive from your boss's account with attachments and formatting
     intact. If the `.msg` comes from the wrong account, use `oft`.

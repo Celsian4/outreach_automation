@@ -48,6 +48,11 @@ Private Function AddControl(ByVal progId As String, ByVal controlName As String,
     Set AddControl = c
 End Function
 
+Private Function AddButton(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal w As Single, _
+                           Optional ByVal kind As String = "band") As MSForms.CommandButton
+    Set AddButton = TM_Look.AddButton(Me.Controls, controlName, text, x, GAP, w, 24, kind)
+End Function
+
 Private Function AddReadBox(ByVal controlName As String, ByVal x As Single, ByVal y As Single, _
                             ByVal w As Single, ByVal h As Single) As MSForms.TextBox
     Dim t As MSForms.TextBox
@@ -90,28 +95,27 @@ Private Sub UserForm_Initialize()
     mailW = w - side - 3 * GAP
     sideLeft = mailW + 2 * GAP
 
-    Set btnPrev = AddControl("Forms.CommandButton.1", "btnPrev", GAP, GAP, 70, 24)
-    btnPrev.Caption = "< Previous"
+    Set btnPrev = AddButton("btnPrev", "< Previous", GAP, 70)
     btnPrev.Accelerator = "P"
-    Set btnNext = AddControl("Forms.CommandButton.1", "btnNext", GAP + 74, GAP, 70, 24)
-    btnNext.Caption = "Next >"
+    Set btnNext = AddButton("btnNext", "Next >", GAP + 74, 70, "bandmain")
     btnNext.Accelerator = "N"
     Set lblPosition = AddControl("Forms.Label.1", "lblPosition", GAP + 150, GAP + 6, 56, 14)
     Set cboJump = AddControl("Forms.ComboBox.1", "cboJump", GAP + 210, GAP + 2, mailW - 210 - 92, 20)
     cboJump.Style = 2                    ' fmStyleDropDownList
     If cboJump.Width < 300 Then cboJump.ListWidth = 300
-    Set btnMode = AddControl("Forms.CommandButton.1", "btnMode", GAP + mailW - 88, GAP, 88, 24)
-    Set btnOpen = AddControl("Forms.CommandButton.1", "btnOpen", sideLeft, GAP, 100, 24)
-    btnOpen.Caption = "Open in Outlook"
-    Set btnOther = AddControl("Forms.CommandButton.1", "btnOther", sideLeft + 104, GAP, 90, 24)
-    btnOther.Caption = "Other batch..."
+    Set btnMode = AddButton("btnMode", "", GAP + mailW - 88, 88)
+    Set btnOpen = AddButton("btnOpen", "Open in Outlook", sideLeft, 100)
+    Set btnOther = AddButton("btnOther", "Other batch...", sideLeft + 104, 90)
 
     Set txtHeader = AddReadBox("txtHeader", GAP, 40, mailW, 84)
     Set lblFields = AddControl("Forms.Label.1", "lblFields", sideLeft, 42, side, 14)
-    lblFields.Font.Bold = True
     Set txtFields = AddReadBox("txtFields", sideLeft, 58, side, h - 58 - GAP)
     bodyTop = 40 + 84 + GAP
     AddBody GAP, bodyTop, mailW, h - bodyTop - GAP
+    Me.BackColor = TM_Look.White()
+    TM_Look.Dress Me.Controls, w, 36
+    lblPosition.ForeColor = TM_Look.White()
+    TM_Look.Heading lblFields
     ShowBody
 End Sub
 
@@ -136,7 +140,7 @@ Private Sub ShowBody()
     On Error Resume Next
     If mWeb Is Nothing Then
         btnMode.Caption = "Plain text only"
-        btnMode.Enabled = False
+        TM_Look.SetEnabled btnMode, False
     ElseIf mWebShown Then
         btnMode.Caption = "Show plain text"
     Else
@@ -166,9 +170,9 @@ Public Sub ShowBatch(ByVal folder As String, ByVal ol As Object)
     Next entry
     mBusy = False
     mIndex = 0
-    btnOpen.Enabled = (mEntries.Count > 0)
-    btnPrev.Enabled = (mEntries.Count > 0)
-    btnNext.Enabled = (mEntries.Count > 0)
+    TM_Look.SetEnabled btnOpen, (mEntries.Count > 0)
+    TM_Look.SetEnabled btnPrev, (mEntries.Count > 0)
+    TM_Look.SetEnabled btnNext, (mEntries.Count > 0)
     If mEntries.Count = 0 Then
         lblPosition.Caption = "0 of 0"
         lblFields.Caption = "Data entry fields"
@@ -317,6 +321,7 @@ End Sub
 Private Sub UserForm_Activate()
     Started
     On Error Resume Next
+    btnNext.Parent.SetFocus              ' into its frame first
     btnNext.SetFocus
 End Sub
 
