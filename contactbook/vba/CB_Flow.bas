@@ -100,11 +100,33 @@ Public Function StartImport(ByVal store As Object, ByVal sheet As CBGrid, ByVal 
     Set StartImport = out
 End Function
 
-Public Function ApplyImport(ByVal store As Object, ByVal review As CBGrid, ByVal categories As CBGrid, ByVal caseId As Long, ByVal sourceFile As String) As String
+' Compares a sheet that came back with the copy that went out. back is what CB_Excel.ReadReturned
+' gave, answers the questions already answered yes. Question and QuestionId when it has to ask
+' first, else Review, Categories, Count and Summary.
+Public Function BringBack(ByVal store As Object, ByVal back As TMMap, ByVal fileName As String, ByVal caseId As Long, ByVal answers As TMMap) As TMMap
+    Dim g As CBGrid, sheet As TMMap, found As TMMap, out As TMMap
+    Set g = back.Item("Grid")
+    Set sheet = CB_Compare.SheetFor(store, g, fileName, caseId, back.GetText("Kind"))
+    Set found = CB_Compare.CompareSheet(store, g, sheet, caseId, answers, back.GetText("Kind"))
+    Set out = CB_Schema.RowOf("Question", found.GetText("Question"), "QuestionId", found.GetText("QuestionId"), "Summary", found.GetText("Summary"))
+    If Len(found.GetText("Question")) = 0 Then
+        out.Add "Count", found.Item("Rows").Count
+        out.Add "Review", CB_Apply.ReviewGrid(found)
+        out.Add "Categories", CB_Apply.CategoryGrid(found)
+    End If
+    Set BringBack = out
+End Function
+
+' Saves what the Review sheet says: an import, or the changes of a sheet that came back.
+Public Function ApplyReview(ByVal store As Object, ByVal review As CBGrid, ByVal categories As CBGrid, ByVal caseId As Long, ByVal sourceFile As String, ByVal isReturn As Boolean) As String
     Dim reviewed As TMMap
     Set reviewed = CB_Apply.ReadReview(review, categories)
-    If reviewed.Item("Rows").Count = 0 Then Fail "The Review sheet is empty. Press Import a sheet first."
-    ApplyImport = CB_Apply.Apply(store, reviewed, caseId, sourceFile)
+    If reviewed.Item("Rows").Count = 0 Then Fail "The Review sheet is empty. Press " & IIf(isReturn, "Bring back a sheet", "Import a sheet") & " first."
+    If isReturn Then
+        ApplyReview = CB_Changes.Apply(store, reviewed, caseId, sourceFile)
+    Else
+        ApplyReview = CB_Apply.Apply(store, reviewed, caseId, sourceFile)
+    End If
 End Function
 
 ' ---------------------------------------------------------------- duplicates

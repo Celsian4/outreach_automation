@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_HomeTests"
 ' Never import this file into Outlook.
 Option Explicit
 
-Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyImport|btnShowSheets|btnDuplicates|btnMerges|btnTwoPeople|btnApplyPeople|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnExport|btnMarkSent|btnTables|btnSaveTables"
+Private Const BUTTONS As String = "btnOpenBook|btnChooseCase|btnFind|btnImport|btnColumns|btnApplyReview|btnShowSheets|btnDuplicates|btnMerges|btnTwoPeople|btnApplyPeople|btnCheck|btnRules|btnList|btnShowList|btnSaveList|btnExport|btnMarkSent|btnAttorney|btnBringBack|btnTables|btnSaveTables"
 
 Private mHome As CBHome
 Private mAnswers As CBFakeAnswers
@@ -111,9 +111,9 @@ Private Sub Presses()
     CB_T.EqNote mHome.Ctl("lblList").Caption, "none", "only the rules yet"
 
     CB_T.Start "LinesAndProblems"
-    Click "btnApplyImport", ""
-    CB_T.Eq mHome.Ctl("lblStatus").Caption, "Apply import couldn't be done:"
-    CB_T.Eq Said(), "There is no import to apply. Press Import a sheet first."
+    Click "btnApplyReview", ""
+    CB_T.Eq mHome.Ctl("lblStatus").Caption, "Apply review couldn't be done:"
+    CB_T.Eq Said(), "There is nothing to apply. Press Import a sheet or Bring back a sheet first."
     CB_TestScreens.TypeIn "List rules", 2, 1, "Include tag"
     CB_TestScreens.TypeIn "List rules", 2, 2, "Academic"
     Click "btnList", ""

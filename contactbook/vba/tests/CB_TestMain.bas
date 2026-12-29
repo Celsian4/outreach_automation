@@ -36,6 +36,15 @@ Private Function Past(ByVal folder As String, ByVal name As String) As String
 End Function
 
 Public Sub Run()
+    RunPart 1
+End Sub
+
+' An attorney sheet out and back, in its own module since it takes long.
+Public Sub RunReturns()
+    RunPart 2
+End Sub
+
+Private Sub RunPart(ByVal part As Long)
     Dim folder As String, files As String
     files = CB_TestExcel.TestFolder
     If Len(files) = 0 Then
@@ -51,7 +60,11 @@ Public Sub Run()
     Set CB_Main.FakeState = New TMMap
     Set mStore = New CBFakeStore
     Set CB_Main.FakeStore = mStore
-    Steps folder, files
+    If part = 1 Then
+        Steps folder, files
+    Else
+        RoundTrip folder, files
+    End If
     PutBack
     Exit Sub
 Failed:
@@ -104,6 +117,99 @@ Private Sub ExcelRefuses()
     CB_T.Has text, "Excel couldn't clear"
 End Sub
 
+' The only file in the folder whose name ends like this.
+Private Function Written(ByVal text As String, ByVal folder As String) As String
+    Dim at As Long, rest As String
+    at = InStr(text, "Saved in " & folder & ":" & vbLf)
+    If at = 0 Then Exit Function
+    rest = Mid$(text, at + Len("Saved in " & folder & ":" & vbLf))
+    Written = TM_Util.PathJoin(folder, Left$(rest, InStr(rest, ".xlsx") + 4))
+End Function
+
+Private Function Bytes(ByVal path As String) As String
+    Dim n As Integer, b() As Byte, i As Long, sum As Double
+    n = FreeFile
+    Open path For Binary Access Read As #n
+    ReDim b(0 To LOF(n) - 1)
+    Get #n, , b
+    Close #n
+    For i = 0 To UBound(b)
+        sum = sum * 3 + b(i)
+        sum = sum - Int(sum / 1000003) * 1000003
+    Next i
+    Bytes = UBound(b) & ":" & sum
+End Function
+
+Private Sub RoundTrip(ByVal folder As String, ByVal files As String)
+    Dim text As String, path As String, edited As String, xl As Object, wb As Object, ws As Object, before As String, g As CBGrid, grids As Collection, own As String, sum As String
+    CB_Main.FakeState.Add "Book", TM_Util.PathJoin(folder, "Round.accdb")
+    Set mStore = CB_TestAttorney.TwoPicked()
+    Set CB_Main.FakeStore = mStore
+    CB_T.Has Press("Choose case", "C1001"), "C1001"
+
+    CB_T.Start "AttorneySheetPressed"
+    Same "no folder", "Attorney sheet", ""
+    text = Press("Attorney sheet", files)
+    CB_T.Has text, "attorney sheet.xlsx (4 amici)"
+    path = Written(text, files)
+    CB_T.Truth TM_Util.FileExists(path), path
+
+    CB_T.Start "RoundTrip"
+    edited = Replace(path, ".xlsx", " (JD edits).xlsx")
+    Set xl = CB_Excel.NewHidden()
+    Set wb = xl.Workbooks.Open(path)
+    Set ws = wb.Worksheets(1)
+    ws.Cells(5, 4).Value = "ann@new.example"
+    ws.Rows(7).Delete
+    wb.SaveAs edited, 51
+    wb.Close False
+    CB_Excel.CloseHidden xl
+    sum = Bytes(edited)
+    Same "no file", "Bring back a sheet", ""
+    before = mStore.Dump()
+    text = Press("Bring back a sheet", edited)
+    CB_T.Has text, "2 rows to review."
+    CB_T.Has text, "Nothing is saved yet"
+    CB_T.EqNote mStore.Dump(), before, "comparing saves nothing"
+    CB_T.Eq CB_Main.State("ImportKind") & CB_Main.State("ImportCase"), "attorneyC1001 Doe v. Sample"
+    CB_T.Eq CB_TestScreens.Cell("Review", 2, 3) & "|" & CB_TestScreens.Cell("Review", 3, 3), "Update|Take off"
+    CB_T.Has Press("Use these columns", ""), "not an import"
+    Same "keep it", "Bring back a sheet", "no"
+    text = Press("Apply review", "yes|" & files)
+    CB_T.Has text, "Took 1 off the list, updated 1."
+    CB_T.Has mAnswers.Asked, "Write the email sheet now?"
+    CB_T.EqNote Bytes(edited), sum, "the attorneys' file is as it was"
+    CB_T.Eq CB_Main.State("ImportFile") & CB_Main.State("ImportKind"), ""
+    Set xl = CB_Excel.NewHidden()
+    Set g = CB_Excel.ReadGrid(xl, Written(text, files), "Recipients")
+    CB_Excel.CloseHidden xl
+    CB_T.EqNote g.RowCount() & g.Under(2, "To") & g.Under(2, "Organization"), "4ann@new.exampleExample Rights League", "three emails, the new address, without the deleted one"
+    CB_T.Has Press("Bring back a sheet", edited & "|no"), "Nothing was changed on this sheet."
+
+    CB_T.Start "EmailToAttorney"
+    own = TM_Util.PathJoin(files, "my emails.xlsx")
+    Set g = New CBGrid
+    g.Init 4
+    g.AddRow Array("Email", "Name", "Organization", "Docket")
+    g.AddRow Array("hal@bright.example", "Hal Orr", "Bright Line Forum", "1")
+    g.AddRow Array("ida@policy.example", "Ida Moss", "Test Policy Center", "1")
+    Set grids = New Collection
+    grids.Add g
+    grids.Add CB_TestSheets.Sample("Organization")
+    Set xl = CB_Excel.NewHidden()
+    CB_Excel.WriteNewWorkbook xl, own, Array("Recipients", "Settings"), grids
+    CB_Excel.CloseHidden xl
+    CB_T.Has Press("Bring back a sheet", own), "2 rows to review. The book has no copy of this sheet"
+    text = Press("Apply review", "yes|" & files)
+    CB_T.Has text, "Added 2."
+    CB_T.Has mAnswers.Asked, "Write the attorney sheet now?"
+    CB_T.Has text, "attorney sheet.xlsx (5 amici)"
+
+    CB_T.Start "WrongCaseSheet"
+    CB_T.Has Press("Choose case", "Poe v. City|yes|"), "Poe v. City"
+    CB_T.Has Press("Bring back a sheet", edited), "This sheet was written for C1001 Doe v. Sample. Choose that case first."
+End Sub
+
 Private Sub Steps(ByVal folder As String, ByVal files As String)
     Dim book As String, one As String, two As String, text As String, sheets As Object, odd As String, grids As Collection, xl As Object, id As Long, before As String
     book = TM_Util.PathJoin(folder, "Main.accdb")
@@ -136,7 +242,7 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Eq Press("Choose case", "c1001"), "The case is C1001 Doe v. Sample."
 
     CB_T.Start "Import"
-    CB_T.Has Press("Apply import", ""), "There is no import to apply. Press Import a sheet first."
+    CB_T.Has Press("Apply review", ""), "There is nothing to apply. Press Import a sheet or Bring back a sheet first."
     Same "not this case", "Import a sheet", "no"
     Same "no file", "Import a sheet", "yes|"
     Same "no sheet chosen", "Import a sheet", "yes|" & two & "|"
@@ -144,13 +250,13 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Has mAnswers.Asked, "2  Amici"
     text = Press("Import a sheet", "yes|" & one)
     CB_T.Has text, "Nothing is saved yet"
-    CB_T.Has text, "press Apply import"
+    CB_T.Has text, "press Apply review"
     CB_T.Eq CB_Main.State("ImportFile") & " for " & CB_Main.State("ImportCase"), "past.xlsx for C1001 Doe v. Sample"
     Same "keep the first import", "Import a sheet", "no"
     CB_T.Has mAnswers.Asked, "The import of past.xlsx is still on the Review sheet"
-    CB_T.Has Press("Apply import", ""), "Added 2 amici"
+    CB_T.Has Press("Apply review", ""), "Added 2 amici"
     CB_T.EqNote CB_Main.State("ImportFile"), "", "nothing left to apply"
-    CB_T.Has Press("Apply import", ""), "There is no import to apply"
+    CB_T.Has Press("Apply review", ""), "There is nothing to apply"
 
     CB_T.Start "ColumnsPressed"
     odd = TM_Util.PathJoin(files, "odd.xlsx")
@@ -162,17 +268,17 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"
     CB_T.Has Press("Import a sheet", "yes|" & odd), "type Organization under Goes to"
     CB_T.Truth Not CB_Main.Problem, "not a problem, a question"
-    CB_T.Has Press("Apply import", ""), "Say what the columns of odd.xlsx are first"
+    CB_T.Has Press("Apply review", ""), "Say what the columns of odd.xlsx are first"
     CB_T.Has Press("Use these columns", ""), "exactly one column"
     CB_TestScreens.TypeIn "Columns", 2, 4, "Organization"
     CB_T.Has Press("Use these columns", ""), "Read again with your columns"
     CB_TestScreens.TypeIn "Columns", 4, 4, "Email"
     Same "keep the review", "Use these columns", "no"
     before = mStore.Dump()
-    CB_T.Has Press("Apply import", ""), "The Columns sheet was changed after Review was made"
+    CB_T.Has Press("Apply review", ""), "The Columns sheet was changed after Review was made"
     CB_T.Eq mStore.Dump(), before
-    CB_T.Has Press("Use these columns", "yes"), "then press Apply import"
-    CB_T.Has Press("Apply import", ""), "matched 2"
+    CB_T.Has Press("Use these columns", "yes"), "then press Apply review"
+    CB_T.Has Press("Apply review", ""), "matched 2"
     CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"
 
     CB_T.Start "Merge"
@@ -279,9 +385,9 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     text = Press("Import a sheet", "yes|" & one)
     CB_TestScreens.CloseUnsaved
     text = mStore.Dump()
-    CB_T.Has Press("Apply import", ""), "had been closed, so nothing was done"
+    CB_T.Has Press("Apply review", ""), "had been closed, so nothing was done"
     CB_T.EqNote mStore.Dump(), text, "nothing saved"
-    CB_T.Has Press("Apply import", ""), "Added 0 amici"
+    CB_T.Has Press("Apply review", ""), "Added 0 amici"
 
     CB_T.Start "AnotherBookStartsClean"
     CB_T.Has Press("New or open book", "yes|" & TM_Util.PathJoin(folder, "Second.accdb")), "is open"

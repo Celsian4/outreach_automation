@@ -2,7 +2,7 @@ Attribute VB_Name = "CB_Tests"
 ' Runs every test module. An error in one module is reported and the next still runs.
 Option Explicit
 
-Public Const MODULE_COUNT As Long = 22
+Public Const MODULE_COUNT As Long = 26
 
 Public Function RunAll() As String
     RunAll = RunSome("")
@@ -63,11 +63,19 @@ Private Sub RunModule(ByVal n As Long)
     Case 19
         CB_TestAttorney.Run
     Case 20
-        CB_TestCompare.Run
+        CB_TestCompare.Run 1
     Case 21
         CB_TestPeople.Run
     Case 22
         CB_TestChanges.Run
+    Case 23
+        CB_TestCompare.Run 2
+    Case 24
+        CB_TestCompare.Run 3
+    Case 25
+        CB_TestCompare.Run 4
+    Case 26
+        CB_TestMain.RunReturns
     End Select
     Exit Sub
 Failed:

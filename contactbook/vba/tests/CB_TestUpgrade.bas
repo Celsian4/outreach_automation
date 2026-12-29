@@ -103,7 +103,8 @@ Public Sub Run()
     s.Remove "HeadingMap", s.RowsWith("HeadingMap", "Heading", "Org Name").Item(1).Item("MapID")
     n = s.Rows("HeadingMap").Count
     CB_Schema.SeedNew s, 1
-    CB_T.Eq s.Rows("HeadingMap").Count, n
+    CB_T.EqNote s.Rows("HeadingMap").Count, n + 1, "only Use, which is new"
+    CB_T.Eq s.RowsWith("HeadingMap", "Heading", "Org Name").Count & s.RowsWith("HeadingMap", "Heading", "Use").Count, "01"
     CB_T.Eq CB_Schema.Setting(s, "attorney_group"), "Type"
     CB_T.Eq s.RowsWith("StatusMap", "StatusText", "Drafted").Item(1).GetText("Outcome"), "Drafted"
     CB_T.Eq s.RowsWith("Settings", "SettingName", "export_records_contacted").Count, 0

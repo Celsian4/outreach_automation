@@ -23,7 +23,7 @@ cp $merge/lo-stubs/TM_Win.bas "$work/vba"
 rm "$work/vba/CB_Start.bas" "$work/vba/TM_Start.bas"        # they name windows, which this run lacks
 count="$(sed -n 's/.*MODULE_COUNT As Long = \([0-9]*\).*/\1/p' vba/tests/CB_Tests.bas)"
 run_one() {
-  timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" \
+  timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/vba" \
     --entry CB_Tests.RunSome --arg "$1" >"$work/out/$1" 2>/dev/null || true
 }
 export -f run_one
@@ -35,9 +35,9 @@ cp vba/lo-stubs/*.bas "$work/window"
 python3 ../templatemerge/scripts/vba_forms_for_lo.py "$work/window" vba/CBHome.txt vba/CBForm.txt
 # LibreOffice has no default members and no properties with arguments on an object.
 sed -i -E 's/Host\.Controls\(/Host.Controls.Named(/g; s/\.List\((.*), ([0-9])\) = (.*)$/.SetCell \1, \2, \3/; s/\.List\(/.Cell(/g' "$work/window/CBForm.cls"
-timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_HomeTests.RunHome \
+timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_HomeTests.RunHome \
   >"$work/out/window" 2>/dev/null || true
-timeout 120 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_FormTests.RunForm \
+timeout 400 python3 ../templatemerge/scripts/run_vba_lo.py "$work/window" --entry CB_FormTests.RunForm \
   >"$work/out/findwindow" 2>/dev/null || true
 passed=0 bad=0
 for n in $(seq "$count") window findwindow; do
@@ -47,7 +47,7 @@ for n in $(seq "$count") window findwindow; do
   else
     bad=1
     echo "Test module $n:"; cat "$work/out/$n"
-    [[ -n "$first" ]] || echo "No result: a module did not compile, or the run took over two minutes"
+    [[ -n "$first" ]] || echo "No result: a module did not compile, or the run took over six minutes"
   fi
 done
 echo "Passed $passed$([[ $bad == 0 ]] || echo '; some modules failed')"

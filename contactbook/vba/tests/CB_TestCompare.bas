@@ -160,6 +160,10 @@ Private Sub Table()
     CB_T.Start "Cleared"
     CB_T.Eq EditedRow(Book(), 5, "Role", ""), "Note|Example Rights League||Role was cleared on the sheet; the book keeps Legal Director"
 
+End Sub
+
+Private Sub TableTwo()
+    Dim s As CBFakeStore, g As CBGrid, out As TMMap, row As TMMap
     CB_T.Start "SwapContact"
     Set s = Book()
     Set g = Recorded(s)
@@ -277,6 +281,12 @@ Private Sub Whole()
     Put x, 8, "Email", "lu@policy.example"
     CB_T.Eq Told(CompareWith(s, x, "")), "Category|Advocacy organizations||" & vbLf & "Match A10004|Test Policy Center|New contact|same name; already on this list; this adds the contact"
 
+End Sub
+
+Private Sub WholeTwo()
+    Dim s As CBFakeStore, g As CBGrid, id As Long, text As String
+    Set s = Book()
+    Set g = Recorded(s)
     CB_T.Start "HalfMissing"
     CB_T.Eq Left$(Told(CompareWith(s, Without(g, "3 5 6 7"), "")), 26), "? missing 3 of the 4 amici"
     CB_T.Eq Told(CompareWith(s, Without(g, "3 7"), "")), "Take off|Prof. Dee Lane||its row was deleted" & vbLf & "Take off|Test Policy Center||its row was deleted"
@@ -346,8 +356,17 @@ Private Sub Emails()
     CB_T.Eq Told(CompareEmail(s, x)), "New|Bright Line Forum||"
 End Sub
 
-Public Sub Run()
-    Table
-    Whole
-    Emails
+' In parts, since each takes long in LibreOffice.
+Public Sub Run(ByVal part As Long)
+    Select Case part
+    Case 1
+        Table
+    Case 2
+        TableTwo
+    Case 3
+        Whole
+    Case 4
+        WholeTwo
+        Emails
+    End Select
 End Sub

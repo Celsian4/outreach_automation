@@ -6,7 +6,8 @@ Option Explicit
 Private Const APP As String = "ContactBook"
 Private Const APP_VERSION As String = "2026-12-29.2"       ' change it with every new install file
 Private Const CANCELLED As String = "Cancelled."
-Private Const REVIEW_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply import."
+Private Const REVIEW_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply review."
+Private Const RETURN_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet, then press Apply review. You can type another action there: Update, Swap (another contact in this one's place), Drop (don't use this contact), Take off (the whole amicus), Note, or Keep to leave the book as it is."
 Private Const EDITED As String = "Edit the sheets in Excel, then press Save those sheets."
 
 Public Problem As Boolean        ' the last answer from Press was an error
@@ -69,8 +70,8 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = ImportSheet()
     Case "Use these columns"
         RunButton = UseColumns()
-    Case "Apply import"
-        RunButton = ApplyImport()
+    Case "Apply review"
+        RunButton = ApplyReview()
     Case "Show sheets"
         CB_Main.Book
         CB_Screens.Look
@@ -93,6 +94,10 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = SaveList()
     Case "Export"
         RunButton = ExportList()
+    Case "Attorney sheet"
+        RunButton = AttorneySheet()
+    Case "Bring back a sheet"
+        RunButton = BringBack()
     Case "Mark as sent"
         RunButton = MarkAsSent()
     Case "Cases, tags, settings"
@@ -108,7 +113,8 @@ End Function
 
 ' ---------------------------------------------------------------- what is remembered
 
-' Book, Case, ImportFile, ImportPath, ImportTab, ImportChoices, ImportCase and TablesSaved, and about
+' Book, Case, ImportFile, ImportPath, ImportTab, ImportChoices, ImportCase, ImportKind (what a sheet
+' that came back is, "attorney" or "email"; nothing for an import) and TablesSaved, and about
 ' the List sheet its case (ListCase), what was on it when it was filled (ListSum) and whether that is
 ' still to be saved (ListNew). Kept in Windows' settings for this user, so an import under review
 ' outlasts a restart. ImportFile is only set once there is a Review sheet; ImportPath as soon as there
@@ -196,6 +202,7 @@ Private Function OpenBook() As String
         Remember "ImportPath", ""
         Remember "ImportChoices", ""
         Remember "ImportCase", ""
+        Remember "ImportKind", ""
         Remember "ListCase", ""
         Remember "ListSum", ""
         Remember "ListNew", ""
@@ -271,14 +278,18 @@ End Function
 
 ' ---------------------------------------------------------------- import
 
+Private Function MayReplaceReview() As Boolean
+    MayReplaceReview = True
+    If Len(State("ImportFile")) = 0 Then Exit Function
+    MayReplaceReview = CB_Ask.Confirm(IIf(Len(State("ImportKind")) > 0, "What changed on ", "The import of ") & State("ImportFile") & " is still on the Review sheet and hasn't been applied. Replace it?")
+End Function
+
 Private Function ImportSheet() As String
     Dim path As String, names As Collection, sheetName As String, g As CBGrid, both As TMMap, caseId As Long, fields As Variant, unknown As String, top As Long
     ImportSheet = CANCELLED
     Set both = Nothing
     CB_Main.Book
-    If Len(State("ImportFile")) > 0 Then
-        If Not CB_Ask.Confirm("The import of " & State("ImportFile") & " is still on the Review sheet and hasn't been applied. Replace it?") Then Exit Function
-    End If
+    If Not MayReplaceReview() Then Exit Function
     caseId = CurrentCase()
     If caseId = 0 Then Exit Function
     If Not CB_Ask.Confirm("Import a past sheet for " & CB_Flow.CaseText(Book(), caseId) & "? To import it for another case, answer No and press Choose case.") Then Exit Function
@@ -294,8 +305,7 @@ Private Function ImportSheet() As String
     Set g = CB_Excel.ReadGrid(Hidden(), path, sheetName)
     fields = CB_Import.GuessFields(Book(), g)
     top = CB_Import.HeadingRow(Book(), g)
-    Remember "ImportFile", ""
-    Remember "ImportPath", ""
+    ForgetReview
     If CB_Import.HasName(fields) Then Set both = CB_Flow.StartImport(Book(), g, caseId, fields)
     CB_Screens.Fill "Columns", CB_Import.ColumnsGrid(g, fields, top), MarkFor(caseId)
     Remember "ImportPath", path
@@ -339,7 +349,7 @@ End Sub
 
 Private Sub PutReview(ByVal both As TMMap, ByVal path As String, ByVal caseId As Long, ByVal choices As String)
     CB_Screens.Fill "Categories", both.Item("Categories"), MarkFor(caseId)
-    CB_Screens.Show "Review", both.Item("Review"), MarkFor(caseId), "check the Action column here and the Tags on the Categories sheet, then press Apply import in Outlook."
+    CB_Screens.Show "Review", both.Item("Review"), MarkFor(caseId), "check the Action column here and the Tags on the Categories sheet, then press Apply review in Outlook."
     Remember "ImportChoices", choices
     Remember "ImportFile", TM_Util.PathName(path)
 End Sub
@@ -358,7 +368,8 @@ Private Function UseColumns() As String
     Dim caseId As Long, columns As CBGrid, g As CBGrid, path As String, fields As Variant
     CB_Main.Book
     path = State("ImportPath")
-    If Len(path) = 0 And Len(State("ImportFile")) > 0 Then Fail "The import of " & State("ImportFile") & " was started with an earlier version, which had no Columns sheet. Press Apply import to save it as it is, or Import a sheet to start it again."
+    If Len(State("ImportKind")) > 0 Then Fail "The Review sheet holds what changed on " & State("ImportFile") & ", not an import, so there are no columns to choose. Press Apply review."
+    If Len(path) = 0 And Len(State("ImportFile")) > 0 Then Fail "The import of " & State("ImportFile") & " was started with an earlier version, which had no Columns sheet. Press Apply review to save it as it is, or Import a sheet to start it again."
     If Len(path) = 0 Then Fail "There is no sheet being imported. Press Import a sheet first."
     caseId = CaseIn(State("ImportCase"))
     Set columns = SheetFor("Columns", caseId)
@@ -388,21 +399,113 @@ Private Function PickSheet(ByVal names As Collection) As String
     If Len(PickSheet) = 0 Then Fail "There is no sheet number " & answer & "."
 End Function
 
-Private Function ApplyImport() As String
-    Dim caseId As Long, review As CBGrid, categories As CBGrid
+Private Function ApplyReview() As String
+    Dim caseId As Long, review As CBGrid, categories As CBGrid, kind As String, saved As String
     CB_Main.Book
+    kind = State("ImportKind")
     If Len(State("ImportFile")) = 0 And Len(State("ImportPath")) > 0 Then Fail "Say what the columns of " & TM_Util.PathName(State("ImportPath")) & " are first: on the Columns sheet in Excel, then press Use these columns."
-    If Len(State("ImportFile")) = 0 Then Fail "There is no import to apply. Press Import a sheet first."
+    If Len(State("ImportFile")) = 0 Then Fail "There is nothing to apply. Press Import a sheet or Bring back a sheet first."
     caseId = CaseIn(State("ImportCase"))
     Set review = SheetFor("Review", caseId)
     Set categories = SheetFor("Categories", caseId)
-    CheckColumns caseId
-    ApplyImport = CB_Flow.ApplyImport(Book(), review, categories, caseId, State("ImportFile"))
+    If Len(kind) = 0 Then
+        CheckColumns caseId
+    Else
+        saved = SaveShownList(caseId)
+    End If
+    ApplyReview = saved & CB_Flow.ApplyReview(Book(), review, categories, caseId, State("ImportFile"), Len(kind) > 0)
+    ForgetReview
+    ApplyReview = ApplyReview & Cleared("Review|Categories|Columns")
+    If Len(kind) > 0 Then ApplyReview = ApplyReview & Refreshed(caseId) & OfferOther(caseId, kind)
+End Function
+
+Private Sub ForgetReview()
     Remember "ImportFile", ""
     Remember "ImportPath", ""
     Remember "ImportChoices", ""
     Remember "ImportCase", ""
-    ApplyImport = ApplyImport & Cleared("Review|Categories|Columns")
+    Remember "ImportKind", ""
+End Sub
+
+' ---------------------------------------------------------------- attorney sheets
+
+Private Function AttorneySheet() As String
+    Dim folder As String, caseId As Long, saved As String
+    AttorneySheet = CANCELLED
+    CB_Main.Book
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    If UnsavedList(caseId) Is Nothing Then CB_Flow.NeedList Book(), caseId
+    folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
+    If Len(folder) = 0 Then Exit Function
+    saved = SaveShownList(caseId)
+    AttorneySheet = saved & WrittenAttorney(caseId, folder)
+End Function
+
+Private Function WrittenAttorney(ByVal caseId As Long, ByVal folder As String) As String
+    Dim path As String, n As Long
+    path = CB_Flow.WriteAttorney(Book(), Hidden(), caseId, folder)
+    n = CB_Lists.SavedList(Book(), caseId).Count
+    WrittenAttorney = "Saved in " & folder & ":" & vbLf & TM_Util.PathName(path) & " (" & n & IIf(n = 1, " amicus)", " amici)") & vbLf & _
+                      "When it comes back, press Bring back a sheet. Deleted rows, edits, strike-through and comments are all read."
+End Function
+
+Private Function BringBack() As String
+    Dim path As String, caseId As Long, back As TMMap, answers As TMMap, found As TMMap, saved As String, fileName As String, text As String
+    BringBack = CANCELLED
+    CB_Main.Book
+    If Not MayReplaceReview() Then Exit Function
+    caseId = CurrentCase()
+    If caseId = 0 Then Exit Function
+    path = CB_Ask.PickOpen(Hidden(), "Choose the sheet that came back for " & CB_Flow.CaseText(Book(), caseId), "Excel workbooks (*.xlsx;*.xlsm;*.xls),*.xlsx;*.xlsm;*.xls")
+    If Len(path) = 0 Then Exit Function
+    fileName = TM_Util.PathName(path)
+    Set back = CB_Excel.ReadReturned(Hidden(), path, Book())
+    saved = SaveShownList(caseId)
+    Set answers = New TMMap
+    Do
+        Set found = CB_Flow.BringBack(Book(), back, fileName, caseId, answers)
+        If Len(found.GetText("Question")) = 0 Then Exit Do
+        If answers.Exists(found.GetText("QuestionId")) Then Fail found.GetText("Question")
+        If Not CB_Ask.Confirm(found.GetText("Question")) Then
+            If Len(saved) > 0 Then BringBack = saved & CANCELLED
+            Exit Function
+        End If
+        answers.Add found.GetText("QuestionId"), True
+    Loop
+    ForgetReview
+    If found.Item("Count") = 0 Then
+        text = Cleared("Review|Categories|Columns")
+        BringBack = saved & fileName & ": " & found.GetText("Summary") & text & OfferOther(caseId, back.GetText("Kind"))
+        Exit Function
+    End If
+    CB_Screens.Wipe "Columns"
+    CB_Screens.Fill "Categories", found.Item("Categories"), MarkFor(caseId)
+    CB_Screens.Show "Review", found.Item("Review"), MarkFor(caseId), "check the Action column, then press Apply review in Outlook."
+    Remember "ImportCase", CB_Flow.CaseText(Book(), caseId)
+    Remember "ImportKind", back.GetText("Kind")
+    Remember "ImportFile", fileName
+    BringBack = saved & fileName & ": " & found.GetText("Summary") & vbLf & vbLf & RETURN_NEXT
+End Function
+
+' After an attorney sheet the email sheet comes next, and the other way round. What was applied
+' is saved, so a problem here only gets a note.
+Private Function OfferOther(ByVal caseId As Long, ByVal kind As String) As String
+    Dim folder As String, other As String
+    On Error GoTo Failed
+    If CB_Lists.SavedList(Book(), caseId).Count = 0 Then Exit Function
+    other = IIf(kind = "email", "attorney", "email")
+    If Not CB_Ask.Confirm("Write the " & other & " sheet now?") Then Exit Function
+    folder = CB_Ask.PickFolder(Hidden(), "Where to save the new file")
+    If Len(folder) = 0 Then Exit Function
+    If other = "email" Then
+        OfferOther = vbLf & vbLf & CB_Flow.ExportList(Book(), Hidden(), caseId, folder)
+    Else
+        OfferOther = vbLf & vbLf & WrittenAttorney(caseId, folder)
+    End If
+    Exit Function
+Failed:
+    OfferOther = vbLf & vbLf & "The " & other & " sheet wasn't written: " & CB_Excel.Explain(Err.Number, Err.Description)
 End Function
 
 ' ---------------------------------------------------------------- duplicates

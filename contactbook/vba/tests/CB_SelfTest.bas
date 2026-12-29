@@ -119,6 +119,7 @@ Public Function Scenario(ByVal store As Object) As String
     out.Add "off: " & CB_Lists.TakeOff(store, 1001, 10002, "self-test") & vbLf
     out.Add "recorded: " & CB_Sheets.Record(store, 1001, "email", "C:\Lists\Doe v. Sample emails.xlsx", CB_Sheets.RowsToRecord(CB_Lists.RecipientsGrid(CB_Lists.SavedList(store, 1001)))) & vbLf
     out.Add "read back: " & CB_Sheets.RowsOf(store, CB_Sheets.Latest(store, 1001, "email").Item("SheetID")).Count & vbLf
+    out.Add "came back: " & CameBack(store) & vbLf
     store.Update "Listings", CB_Apply.FindListing(store, 1001, 10001, "Listed by us").Item("ListingID"), CB_Schema.RowOf("Outcome", "Drafted")
     out.Add CB_Flow.MarkSent(store, 1001).GetText("Question") & vbLf
     Set ids = New Collection
@@ -128,6 +129,25 @@ Public Function Scenario(ByVal store As Object) As String
     out.Add Everything(store)
     CB_Schema.FixedToday = dateBefore
     Scenario = out.Text()
+End Function
+
+' An attorney sheet with a corrected address, another contact and an added amicus, applied.
+Private Function CameBack(ByVal store As Object) As String
+    Dim g As CBGrid, id As Long, back As TMMap, found As TMMap, r As Long, n As Long
+    Set g = CB_Sheets.AttorneyGrid(store, CB_Lists.SavedList(store, 1001), 1001)
+    id = CB_Sheets.Record(store, 1001, "attorney", "C:\Lists\Doe v. Sample attorney sheet.xlsx", CB_Sheets.RowsToRecord(g))
+    For r = 2 To g.RowCount()
+        If Len(g.Under(r, "Person ID")) > 0 Then
+            n = n + 1
+            g.SetCell r, g.ColumnOf("Email"), "new" & n & "@example.org"
+            If n = 2 Then g.SetCell r, g.ColumnOf("Contact"), "Bo " & ChrW$(201) & "tienne"
+            g.SetCell r, g.ColumnOf("Notes"), "Line one" & vbLf & "line two; tab" & vbTab & "\"
+        End If
+    Next r
+    g.AddRow Array("Bright Line Forum", "Hal Orr", "Director", "hal@bright.example")
+    Set back = CB_Schema.RowOf("Kind", "attorney", "Grid", g)
+    Set found = CB_Flow.BringBack(store, back, "Doe v. Sample attorney sheet.xlsx", 1001, New TMMap)
+    CameBack = found.GetText("Question") & found.GetText("Summary") & " " & CB_Flow.ApplyReview(store, found.Item("Review"), found.Item("Categories"), 1001, "back.xlsx", True)
 End Function
 
 Private Function Refused(ByVal store As Object) As String
