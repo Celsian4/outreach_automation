@@ -21,6 +21,7 @@ import numpy as np
 from crecsearch.embed import quantize
 from crecsearch.index import Index, IndexFilters, _match_expression
 from crecsearch.model import Debate, Passage, Unit
+from crecsearch.table import PassageTable
 
 MAX_QUERY_CHARS = 2000
 MAX_QUERY_WORDS = 64
@@ -168,12 +169,18 @@ def rank(index: Index, embedder, query: str, *, filters: Filters, settings: Sear
     matched: dict[str, int] = {}
     embed_ms = scan_ms = lookup_ms = keyword_ms = 0.0
     above: list[int] = []
+    # One table for the whole ranking: every step ranks from the same state of the index, and an
+    # index that another process keeps changing is read once here, not once for each step.
+    t = _tick()
+    table = index.table()
+    table_ms = _ms(t)
     if w > 0:
         if qvec is None:
             t = _tick()
             qvec = embedder.query(query)
             embed_ms = _ms(t)
-        ranked, above, facts, scan_ms, lookup_ms = _meaning(index, qvec, filters, s.candidates, pct)
+        ranked, above, facts, scan_ms, lookup_ms = _meaning(index, qvec, filters, s.candidates, pct, table)
+        scan_ms += table_ms
         for position, rowid in enumerate(ranked, 1):
             fused[rowid] = w / (RRF_K + position)
         for rowid in above:
@@ -183,15 +190,14 @@ def rank(index: Index, embedder, query: str, *, filters: Filters, settings: Sear
     if w < 1 and words:
         t = _tick()
         flt = IndexFilters(filters.year_from, filters.year_to, filters.chambers, filters.sources)
-        keyword = [rowid for rowid, _score in index.fts(words, flt, s.candidates)]
-        keyword_ms = _ms(t)
+        keyword = [rowid for rowid, _score in index.fts(words, flt, s.candidates, table=table)]
+        keyword_ms = _ms(t) + (table_ms if w <= 0 else 0.0)
         for position, rowid in enumerate(keyword, 1):
             fused[rowid] = fused.get(rowid, 0.0) + (1 - w) / (RRF_K + position)
     timings = Timings(embed=embed_ms, scan=scan_ms, lookup=lookup_ms, keyword=keyword_ms)
     if not fused:
         return replace(empty, timings=timings)
     t = _tick()
-    table = index.table()
     facts.update(table.facts([r for r in fused if r not in facts]))
     if not matched:  # meaning side off or found nothing: the keyword list decides what matched
         for rowid in keyword:
@@ -248,7 +254,7 @@ def open_page(index: Index, ranking: Ranking, start: int, count: int) -> tuple[l
     return out, _ms(t)
 
 
-def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
+def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int, table: PassageTable
              ) -> tuple[list[int], list[int], dict[int, tuple[str, str]], float, float]:
     """Exact int8 dot-product scan of the filtered shards; only positive scores count.
 
@@ -264,7 +270,6 @@ def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int
     if not q.any():
         return [], [], {}, _ms(started), 0.0
     sources = None if filters.sources is None else sorted(filters.sources)
-    table = index.table()
     in_chambers = None if filters.chambers is None else table.passing(None, None, filters.chambers, None)
     best = 0
     top_s, top_i = empty, empty

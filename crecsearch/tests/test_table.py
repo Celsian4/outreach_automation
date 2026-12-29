@@ -3,7 +3,10 @@ and chamber), read once from the index's small tables and held in memory, so tha
 not look them up row by row in the big `passages` table."""
 from __future__ import annotations
 
+import os
 import re
+import threading
+import time
 from dataclasses import replace
 from datetime import date
 
@@ -12,8 +15,11 @@ import pytest
 
 from crecsearch import index as index_mod
 from crecsearch import table as table_mod
+from crecsearch import search as search_mod
 from crecsearch.index import Index, IndexFilters
+from crecsearch.search import Filters, SearchSettings
 from crecsearch.testing import factories as f
+from crecsearch.testing.fakes import FakeEmbedder
 
 READS_PASSAGE_ROWS = re.compile(r"\b(FROM|JOIN) passages\b(?!_)")
 
@@ -180,6 +186,85 @@ def test_a_reader_sees_what_was_added_after_it_opened(tmp_path):
         assert after.facts(rowids + before.ids.tolist()) == reader.passage_facts(rowids)   # the removed ones are gone
     finally:
         reader.close()
+
+
+def test_a_change_that_keeps_the_file_s_size_and_time_is_seen(tmp_path):
+    """A repair that rewrites rows in place (the Globe's dates were mended so) leaves the file the
+    same size, and a file's time can be too coarse to tell two writes apart: SQLite's own change
+    counter in the file's header still moves."""
+    with Index(tmp_path / "home") as ix:
+        fill(ix)
+    db = tmp_path / "home" / index_mod.DB_NAME
+    reader = Index(tmp_path / "home", readonly=True)
+    try:
+        before = reader.table()
+        was = os.stat(db)
+        senate = [r for r, (_debate, chamber) in before.facts(every_rowid(reader)).items() if chamber == "senate"]
+        with Index(tmp_path / "home") as writer:
+            writer.conn.execute("UPDATE debates SET chamber = 'house' WHERE chamber = 'senate'")
+            writer.conn.execute("UPDATE passages SET chamber = 'house' WHERE chamber = 'senate'")
+            writer.conn.commit()
+        os.utime(db, ns=(was.st_atime_ns, was.st_mtime_ns))
+        now = os.stat(db)
+        assert (now.st_size, now.st_mtime_ns, now.st_ino) == (was.st_size, was.st_mtime_ns, was.st_ino)
+        after = reader.table()
+        assert senate and after is not before
+        assert {after.facts(senate)[r][1] for r in senate} == {"house"}
+        assert after.facts(every_rowid(reader)) == reader.passage_facts(every_rowid(reader))
+    finally:
+        reader.close()
+
+
+def test_many_askers_at_once_share_one_reading(corpus, monkeypatch):
+    """The site answers several requests at once, and each opens the index anew: the first reads
+    the table and the others wait for it instead of reading 5 million rows each."""
+    readings = []
+    read = table_mod.PassageTable.read.__func__
+
+    def slow_read(cls, conn):
+        readings.append(threading.get_ident())
+        time.sleep(0.05)
+        return read(cls, conn)
+
+    monkeypatch.setattr(table_mod.PassageTable, "read", classmethod(slow_read))
+    got, errors = [], []
+
+    def ask():
+        try:
+            with Index(corpus.home, readonly=True) as ix:
+                got.append(ix.table())
+        except Exception as e:  # noqa: BLE001 (a thread's failure must fail the test)
+            errors.append(e)
+
+    threads = [threading.Thread(target=ask) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors and len(got) == 8 and len(readings) == 1
+    assert all(table is got[0] for table in got)
+
+
+def test_a_ranking_reads_the_table_once_however_often_the_index_changes_meanwhile(corpus, monkeypatch):
+    """While an indexing run commits every few seconds, each look at the index finds it changed. A
+    ranking takes the table once, at its start, and ranks from that one state: it does not read 5
+    million rows again for the meaning step, the keyword step and the grouping."""
+    readings, stamps = [], iter(range(1, 1000))
+    read = table_mod.PassageTable.read.__func__
+    stamp = Index._stamp
+
+    def counted(cls, conn):
+        readings.append(1)
+        return read(cls, conn)
+
+    monkeypatch.setattr(table_mod.PassageTable, "read", classmethod(counted))
+    monkeypatch.setattr(Index, "_stamp", lambda self: (*stamp(self), next(stamps)))   # changed at every look
+    model = FakeEmbedder(dims=8)
+    settings = SearchSettings(meaning_pct=50, candidates=50, results=10, threshold_pct=0)
+    for flt in (Filters(), Filters(chambers={"senate"}), Filters(sources={"statutes"})):
+        readings.clear()
+        ranking = search_mod.rank(corpus, model, "tariff wool", filters=flt, settings=settings)
+        assert ranking.debates and len(readings) == 1
 
 
 def test_an_empty_index_has_an_empty_table(tmp_path):

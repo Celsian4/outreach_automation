@@ -965,6 +965,31 @@ def test_fts_takes_every_match_of_a_stretch_once_when_few_of_its_best_pass(fts_m
     assert got == reference_fts(fts_mixed, ["tariff"], flt, 5) and len(statements) == 1
 
 
+def test_fts_breaks_ties_by_rowid_when_every_match_of_a_stretch_is_taken(tmp_path, monkeypatch):
+    # 350 public laws with the very same words score the same: the earliest win, as in a ranked look
+    home = tmp_path / "ties"
+    law = f.unit("L1890", source="statutes", day=date(1890, 10, 1), chamber="public-law", edition="bound")
+    with Index(home) as ix:
+        dps = []
+        for i in range(700):
+            private = i % 2 == 0
+            d = f.replace(f.debate(law, i), chamber="private-law" if private else "public-law")
+            dps.append((d, [f.passage(d, 0, "tariff tariff tariff" if private else "tariff on wool and woolens")]))
+        ix.add(law, dps, f.vectors_for(dps, seed=2))
+        ix.flush_shards()
+    monkeypatch.setattr(index_mod, "_FTS_FETCH_MIN", 2)
+    monkeypatch.setattr(index_mod, "_FTS_READ_ROWS", 7)     # several chunks, each cut to the best so far
+    flt = IndexFilters(chambers={"public-law"})
+    with Index(home, readonly=True) as ix:
+        public = [r[0] for r in ix.conn.execute("SELECT id FROM passages WHERE chamber='public-law' ORDER BY id")]
+        for limit in (3, 10, 39):
+            got, statements = _keyword_statements(ix, lambda: ix.fts(["tariff"], flt, limit))
+            assert len(statements) == 2 and "LIMIT" not in statements[1]      # every match was taken, unranked
+            assert len({score for _rowid, score in got}) == 1                 # all tied
+            assert [rowid for rowid, _score in got] == public[:limit]
+            assert got == reference_fts(ix, ["tariff"], flt, limit)
+
+
 def test_fts_is_right_when_a_filter_s_passages_lie_in_several_stretches(fts_corpus, monkeypatch):
     # every gap its own stretch, and none: the same rows either way
     for share in (10 ** 9, 1):

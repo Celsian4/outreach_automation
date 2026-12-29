@@ -611,8 +611,10 @@ class Index:
             return np.memmap(fh, dtype=dtype, mode="r", offset=fh.tell(), shape=shape,
                              order="F" if fortran else "C")
 
-    def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int) -> list[tuple[int, float]]:
-        """Keyword search: (passage rowid, BM25 score, higher is better), best first.
+    def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int, *,
+            table: table_mod.PassageTable | None = None) -> list[tuple[int, float]]:
+        """Keyword search: (passage rowid, BM25 score, higher is better), best first. `table`: the
+        passage table the caller already holds (a ranking uses one for all its steps).
 
         Which passages pass the filters comes from the passage table in memory, never from the
         rows of `passages`. The matches are ranked inside the keyword index, and only in the
@@ -625,7 +627,7 @@ class Index:
         if not expr or limit <= 0:
             return []
         f = filters or IndexFilters()
-        table = self.table()
+        table = self.table() if table is None else table
         passing = table.passing(f.year_from, f.year_to, f.chambers, f.sources)
         whole_index = (int(table.ids[0]), int(table.ids[-1])) if len(table.ids) else None
         found: list[tuple[int, float]] = []
