@@ -1,6 +1,6 @@
 TemplateMerge, email viewer and Contact Book: one clean install
 ================================================================
-TemplateMerge 2026-12-29 and Contact Book 2026-12-29.2, for classic Outlook.
+TemplateMerge 2026-12-29.2 and Contact Book 2026-12-29.2, for classic Outlook.
 
 You start with an empty Project1 and add everything once, so nothing old is left
 behind and you don't have to remove modules one by one. The old project is kept as
@@ -51,8 +51,9 @@ C. PUT THE CODE IN
 
 
 D. SELF-TESTS
-1. TemplateMerge: the title says version 2026-12-29. Press Self-test. If it asks for
-   cases.txt, pick the one in the "self-test" folder. You want "Passed 892 of 892;
+1. TemplateMerge: the title says version 2026-12-29.2. Press Self-test. When it asks
+   for cases.txt, pick the one in this ZIP's "self-test" folder; it doesn't accept one from
+   an earlier version. You want "Passed 894 of 894;
    failed 0" and, further down, "Office checks: passed 2; failed 0".
 2. Contact Book: the title says version 2026-12-29.2. Press Self-test. It takes a few
    minutes and Outlook doesn't respond while it runs. You want "failed 0" on the Tests

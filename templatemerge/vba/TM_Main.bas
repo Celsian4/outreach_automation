@@ -7,7 +7,7 @@ Option Explicit
 Private Const APP_NAME As String = "TemplateMerge"
 ' Shown in the window's title bar, so you can tell which code is installed. Change it with every
 ' change people are asked to re-import.
-Private Const APP_VERSION As String = "2026-12-29"
+Private Const APP_VERSION As String = "2026-12-29.2"
 
 Public Function WindowTitle() As String
     WindowTitle = APP_NAME & " (version " & APP_VERSION & ")"
@@ -108,15 +108,21 @@ End Sub
 ' ---------------------------------------------------------------- self-test
 
 ' Runs the golden cases and the Office checks; writes results.txt beside cases.txt.
-' Asks for cases.txt the first time (Excel's picker) and remembers its folder.
+' Asks for cases.txt (Excel's picker) the first time, and when the one in the remembered folder
+' isn't this version's; then remembers its folder.
 Public Function RunSelfTest() As String
     Dim folder As String, casesPath As String, report As String
     folder = Remembered("TestsFolder")
     casesPath = TM_Util.PathJoin(folder, "cases.txt")
-    If Len(folder) = 0 Or Not TM_Util.FileExists(casesPath) Then
+    If Len(folder) = 0 Or Not TM_Tests.CasesMatch(casesPath) Then
         casesPath = BrowseForCases()
         If Len(casesPath) = 0 Then
             RunSelfTest = "Self-test cancelled: cases.txt wasn't chosen."
+            Exit Function
+        End If
+        If Not TM_Tests.CasesMatch(casesPath) Then
+            RunSelfTest = "Self-test not run: that file isn't the cases.txt that came with this version. " & _
+                          "Press Self-test again and choose the one from the ZIP you installed."
             Exit Function
         End If
         folder = TM_Util.PathParent(casesPath)
@@ -133,7 +139,7 @@ Private Function BrowseForCases() As String
     On Error GoTo Done
     Set xl = TM_Excel.NewHiddenExcel()
     Set fd = xl.FileDialog(3)
-    fd.Title = "Find cases.txt in the vba\tests folder"
+    fd.Title = "Find the cases.txt that came with this version"
     fd.AllowMultiSelect = False
     fd.Filters.Clear
     fd.Filters.Add "Self-test cases (cases.txt)", "*.txt"
