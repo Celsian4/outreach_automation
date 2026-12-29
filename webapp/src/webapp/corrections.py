@@ -43,14 +43,14 @@ SAVED_WITH = "Saved, here and in {n} neighboring passage{s} that repeat{v} the s
 WAITING = "Not in the search index yet."
 LEFT = "Not used: the index now holds a different reading of this passage."
 GONE = "Not used: this passage isn't in the index now."
-_WORD = re.compile(r"\s+|\S+")
+_WORD = re.compile(r"\s+|\S+\s*")
 
 
 def changed(before: str, after: str) -> Markup:
     """The two texts as one, the words taken out in <del> and the words put in in <ins>."""
     a, b = _WORD.findall(before), _WORD.findall(after)
     out = []
-    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=len(a) > 1000).get_opcodes():
         if tag == "equal":
             out.append(escape("".join(a[i1:i2])))
             continue
@@ -68,6 +68,7 @@ class Corrections:
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._thread_lock = threading.Lock()
+        self._apply_lock = threading.Lock()      # one pass at a time, with what it says of `_settled`
         self._settled: tuple | None = None       # the index state last found to hold every correction
 
     # ---- who ---------------------------------------------------------------------------------
@@ -108,16 +109,21 @@ class Corrections:
     # ---- the index ---------------------------------------------------------------------------
     def apply(self) -> record.Outcome:
         """Bring the index in line with the record now; if it can't be, keep trying."""
-        out = record.bring_in_line(self.store, self.search.home, self.search._embedder)
-        if out.done:
-            try:
-                self._settled = index_stamp(self.search.home)
-            except IndexMissing:
-                self._settled = None
-        else:
-            self._settled = None
-            self.watch()
+        with self._apply_lock:
+            before = self._stamp()
+            out = record.bring_in_line(self.store, self.search.home, self.search._embedder)
+            # settled only when a pass found nothing to do in an index that stayed as it was; one
+            # that wrote is looked over again by the thread
+            self._settled = before if out.done and not out.changed and before == self._stamp() else None
+            if self._settled is None:
+                self.watch()
         return out
+
+    def _stamp(self) -> tuple | None:
+        try:
+            return index_stamp(self.search.home)
+        except IndexMissing:
+            return None
 
     def watch(self) -> None:
         """Start the thread that puts right whatever the index doesn't hold yet."""
@@ -184,14 +190,15 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch, watch: 
         except IndexMissing:
             there = False
         found = mine.store.effective(list(stored.values()))
+        latest = {max(r.id for r in rows if r.passage_id == pid) for pid in stored}
         entries = []
         for r in rows:
             state = None
             if there and r.passage_id not in stored:
                 state = GONE
-            elif there and found[r.passage_id].original is None:
+            elif there and found[r.passage_id].reading != r.reading:
                 state = LEFT
-            elif there and found[r.passage_id].waiting:
+            elif there and found[r.passage_id].waiting and r.id in latest:
                 state = WAITING
             stamp, when = _when(r.at)
             undone = _when(r.undone_at) if r.undone_at is not None else None

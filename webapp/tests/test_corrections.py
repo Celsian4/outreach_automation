@@ -115,17 +115,17 @@ def test_refusals_say_why(ann):
     r = save(ann, TEXT + " Two.", base=old)
     assert r.status_code == 409 and "while you were editing" in r.json()["message"]
     assert save(ann, "x", p="no-such").status_code == 404
-    assert save(ann, "y" * 60_001).status_code == 409
+    assert save(ann, "y" * 20_001).status_code == 409
 
 
 def test_a_long_text_fits_the_form(ann):
-    assert save(ann, "\u00e9 " * 30_000).status_code == 200  # 6 bytes a letter, as a form sends it
+    assert save(ann, "\u00e9 " * 9_999 + "x").status_code == 200  # 6 bytes a letter, as a form sends it
 
 
 def test_undo_and_the_list(ann, record_home):
     save(ann, TEXT.replace("growers", "<i>zebra</i>"))
     page = ann.get("/record/corrections").text
-    assert "<del>growers</del><ins>&lt;i&gt;zebra&lt;/i&gt;</ins>" in page and "3 Cong. Rec. 5 (1875)" in page
+    assert "<del>growers </del><ins>&lt;i&gt;zebra&lt;/i&gt; </ins>" in page and "3 Cong. Rec. 5 (1875)" in page
     r = ann.post("/record/corrections/undo", data={"csrf": csrf_from(page), "number": "1"})
     assert r.status_code == 303 and stored(record_home) == TEXT
     page = ann.get("/record/corrections").text

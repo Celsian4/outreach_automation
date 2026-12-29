@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS pending_vectors(
 CREATE TABLE IF NOT EXISTS shards(
     source TEXT NOT NULL, year INTEGER NOT NULL, rows INTEGER NOT NULL,
     gen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source, year));
+CREATE TABLE IF NOT EXISTS retexting(passage_id TEXT PRIMARY KEY);
 """
 
 _UNIT_COLS = ("source, unit_id, package_id, date, congress, session, chamber, edition, volume, "
@@ -383,9 +384,10 @@ class Index:
         """Give stored passages another text: [(passage_id, new text)] and one vector for each.
 
         The vectors are written first and the texts (with their keyword rows) after them, in one
-        transaction. Stopped in between, a passage still has its old text, so whoever asked sees
-        that the change isn't done and asks again. Nothing else about a passage changes, so the
-        passage table in memory stays good and is carried over to the new state of the index."""
+        transaction. Stopped in between, a passage has its old text and perhaps the new vector: it
+        stays in `unfinished_texts`, and must be given a text (the same one will do) again. Nothing
+        else about a passage changes, so the passage table in memory stays good and is carried over
+        to the new state of the index."""
         self._writable()
         if not isinstance(vectors, np.ndarray) or vectors.dtype != np.int8 or vectors.ndim != 2:
             raise ValueError("vectors must be a 2-D int8 array")
@@ -421,10 +423,18 @@ class Index:
                     raise self._damaged(source, year, f"it has no vector for passage row {rowid}")
                 mat[at[0]] = vec
             files.append((mat_path, mat))
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO retexting(passage_id) VALUES (?)", [(pid,) for pid, _ in changes])
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
         for mat_path, mat in files:
             _atomic_save(mat_path, mat)
         c.execute("BEGIN IMMEDIATE")
         try:
+            c.executemany("DELETE FROM retexting WHERE passage_id=?", [(pid,) for pid, _ in changes])
             c.executemany("UPDATE pending_vectors SET vec=? WHERE passage=?", waiting)
             for rowid, old, text in todo:
                 c.execute("INSERT INTO passages_fts(passages_fts, rowid, text) VALUES ('delete', ?, ?)", (rowid, old))
@@ -435,6 +445,13 @@ class Index:
             c.execute("ROLLBACK")
             raise
         table_mod.carry((*before, 0), (*self._stamp()[:-1], 0))
+
+    def unfinished_texts(self) -> list[str]:
+        """The passages a `set_texts` was stopped on: their vector may not be their text's."""
+        try:
+            return [r[0] for r in self.conn.execute("SELECT passage_id FROM retexting")]
+        except sqlite3.OperationalError:     # an index never opened for writing since this was added
+            return []
 
     def flush_shards(self) -> int:
         """Append pending vectors to their shards; returns how many vectors were written."""

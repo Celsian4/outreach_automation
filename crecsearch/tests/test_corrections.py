@@ -240,3 +240,139 @@ def test_no_index_or_no_model_makes_it_wait(store, home, tmp_path):
 def test_with_nothing_corrected_nothing_is_opened_or_written(store, tmp_path):
     assert c.bring_in_line(store, tmp_path / "none", None).done
     assert not (tmp_path / "site").exists()
+
+
+# ---- found in review ------------------------------------------------------------------------
+
+def test_undoing_an_old_correction_never_touches_a_new_reading(store, home, tmp_path):
+    first = fix(store, home, "U1-d0-p2", "B text")
+    build(tmp_path / "new", A, B, "X text")
+    second = fix(store, tmp_path / "new", "U1-d0-p2", "Y text", who="bob")
+    line_up(store, tmp_path / "new")
+    store.undo(second.id, "bob", at=5.0)
+    line_up(store, tmp_path / "new")
+    with Index(tmp_path / "new", readonly=True) as ix:
+        now = store.effective([ix.passage("U1-d0-p2")])["U1-d0-p2"]
+    assert (now.text, now.who, now.original) == ("X text", None, "X text")
+    store.undo(first.id, "ann", at=6.0)
+    assert line_up(store, tmp_path / "new").changed == 0 and texts(tmp_path / "new")[2] == "X text"
+
+
+def test_an_older_index_that_comes_back_keeps_its_own_corrections(store, home, tmp_path):
+    first = fix(store, home, "U1-d0-p2", "B text")
+    line_up(store, home)
+    build(tmp_path / "new", A, B, "X text")
+    fix(store, tmp_path / "new", "U1-d0-p2", "Y text")
+    assert line_up(store, home).changed == 0 and texts(home)[2] == "B text"
+    store.undo(first.id, "ann", at=6.0)                     # the later one is of another reading: not in the way
+    line_up(store, home)
+    line_up(store, tmp_path / "new")
+    assert texts(home)[2] == "Far away in the debate." and texts(tmp_path / "new")[2] == "Y text"
+
+
+def in_step(home):
+    """Every stored vector is the one its text gives, and the keyword index agrees with the texts."""
+    with Index(home) as ix:
+        ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES ('integrity-check', 1)")
+        mat, ids = next(ix.vectors())
+        said = [p.text for p in ix.passages(ids)]
+        return np.array_equal(np.asarray(mat), quantize(FakeEmbedder(8).documents(said)))
+
+
+def test_a_stop_between_vector_and_text_then_undo_leaves_them_in_step(store, home, monkeypatch):
+    from crecsearch import index as index_mod
+    real = index_mod._atomic_save
+
+    def save_then_stop(path, arr):
+        real(path, arr)
+        raise OSError("stopped")
+
+    done = fix(store, home, "U1-d0-p2", "Entirely new words")
+    with monkeypatch.context() as m:
+        m.setattr(index_mod, "_atomic_save", save_then_stop)
+        assert not line_up(store, home).done
+    assert not in_step(home)
+    store.undo(done.id, "ann", at=5.0)
+    assert line_up(store, home).done and in_step(home)
+    assert line_up(store, home).changed == 0
+
+
+def test_random_histories_end_in_step(tmp_path, monkeypatch):
+    import random
+    from crecsearch import index as index_mod
+    real = index_mod._atomic_save
+    rng = random.Random(7)
+    for run in range(25):
+        homes = [tmp_path / f"{run}-a", tmp_path / f"{run}-b"]
+        build(homes[0], A, B, "Far away in the debate.")
+        build(homes[1], "Another reading of the page.", B, "Far away, in this debate.")
+        store, saved = c.Store(tmp_path / f"{run}.db"), []
+        first = [texts(h) for h in homes]
+        for step in range(12):
+            home = rng.choice(homes)
+            if rng.random() < 0.6:
+                pid = f"U1-d0-p{rng.randrange(3)}"
+                with Index(home, readonly=True) as ix:
+                    shown = store.effective([ix.passage(pid)])[pid].text.split(" ")
+                shown[rng.randrange(len(shown))] = f"new{step}"
+                saved.append(fix(store, home, pid, " ".join(shown)).id)
+            elif saved:
+                try:
+                    store.undo(rng.choice(saved), "bob", at=1.0)
+                except c.CannotUndo:
+                    pass
+            with monkeypatch.context() as m:
+                if rng.random() < 0.3:
+                    m.setattr(index_mod, "_atomic_save", lambda p, a: _stop(real, p, a))
+                line_up(store, home)
+        for home in homes:
+            assert line_up(store, home).done and in_step(home)
+        for number in reversed(saved):
+            try:
+                store.undo(number, "bob", at=2.0)
+            except c.CannotUndo as exc:
+                assert "already" in str(exc)
+        for home, was in zip(homes, first):
+            assert line_up(store, home).done and in_step(home) and texts(home) == was
+
+
+def _stop(real, path, arr):
+    real(path, arr)
+    raise OSError("stopped")
+
+
+def test_a_busy_index_is_noticed_before_the_model_is_asked(store, home):
+    fix(store, home, "U1-d0-p2", "Far away.")
+    with Index(home):
+        assert not c.bring_in_line(store, home, lambda ix: pytest.fail("embedded for nothing")).done
+
+
+def test_an_index_folder_that_goes_away_meanwhile_is_not_made_anew(store, home, tmp_path):
+    fix(store, home, "U1-d0-p2", "Far away.")
+
+    def gone(ix):
+        home.rename(tmp_path / "elsewhere")
+        return FakeEmbedder(8)
+
+    out = c.bring_in_line(store, home, gone)
+    assert (out.done, out.reason) == (False, c.NO_INDEX) and not home.exists()
+
+
+def test_an_undo_while_another_pass_waits_is_not_written_over(store, home):
+    done = fix(store, home, "U1-d0-p2", "Far away.")
+    import threading
+    with c._applying:
+        waiting = threading.Thread(target=line_up, args=(store, home))
+        waiting.start()
+        waiting.join(0.2)
+        store.undo(done.id, "bob", at=5.0)
+    waiting.join()
+    assert texts(home)[2] == "Far away in the debate."
+
+
+def test_long_texts_are_compared_quickly():
+    import time
+    old = " ".join(f"w{i % 700}" for i in range(4000))
+    start = time.monotonic()
+    c.carry_edit(old + "\n\n" + SHARED, old.replace("w5 ", "z ") + "\n\n" + SHARED.replace("wo0l", "wool"), B, "next")
+    assert time.monotonic() - start < 3

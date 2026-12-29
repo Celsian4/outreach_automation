@@ -461,7 +461,7 @@
       });
     }
 
-    function send(button, message) {
+    function send(button) {
       var mine = state, draft = state.draft, form = new URLSearchParams();
       if (draft.saving) return;
       form.set("p", mine.passage);
@@ -469,11 +469,17 @@
       form.set("csrf", draft.csrf);
       form.set("text", draft.value);
       draft.saving = true;
+      hold(true);
       button.textContent = "Saving\u2026";
       button.disabled = true;
+      function hold(on) {                                          // what is typed now would not be in the save
+        var area = pane.querySelector("#correct-text");
+        if (area && state === mine) area.readOnly = on;
+      }
       function failed(text) {
         draft.saving = false;
         draft.problem = text;
+        hold(false);
         if (state !== mine) return;
         all(".pane-edit .problem", pane).forEach(function (line) { line.textContent = text; line.hidden = false; });
         all(".pane-edit .save", pane).forEach(function (b) { b.textContent = "Save"; b.disabled = false; });
@@ -503,6 +509,7 @@
       label.setAttribute("for", area.id);
       area.value = draft.value;
       area.rows = 12;
+      area.readOnly = Boolean(draft.saving);
       area.spellcheck = true;
       area.addEventListener("input", function () { draft.value = area.value; });
       problem.setAttribute("role", "alert");
@@ -517,7 +524,7 @@
         var again = pane.querySelector(".pane-correct");
         if (again) again.focus();
       });
-      form.addEventListener("submit", function (event) { event.preventDefault(); send(save, problem); });
+      form.addEventListener("submit", function (event) { event.preventDefault(); send(save); });
       [label, area, el("p", "hint", "Keep the blank lines between paragraphs."), problem].forEach(function (part) { form.appendChild(part); });
       row.appendChild(save);
       row.appendChild(cancel);

@@ -39,7 +39,8 @@ permission changes text, or the index is damaged.
    the truth; the index is brought in line with it after a save, at start, and when the index changes.
 2. A correction is written over a passage only when the index holds the text the correction was
    made from (or another state of the same passage's own history). Anything else, such as a rebuild
-   that cut or read the passage differently, is left alone and listed as "couldn't be put back".
+   that cut or read the passage differently, is left alone and listed as "Not used". A new reading
+   can be corrected afresh; its corrections and the old reading's are kept, and undone, apart.
 3. Neighbouring passages of a debate can share a paragraph. A fix inside the shared part is made in
    the neighbour too, as one correction, undone together. An edit that runs across the edge of the
    shared part changes only the passage being edited.
