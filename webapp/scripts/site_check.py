@@ -19,14 +19,24 @@ folder under --out, and reports, in <out>/report.json and on the screen:
    pictures of six of those pages with the bands drawn, and how many scanned passages have a
    link with no page number.
 5. Nothing written: the files of the index folder changed since the check began (none expected).
+
+It also reads the passage table (each passage's debate, source, year and chamber, held in memory)
+and compares it with the rows of the index itself: a sample of them, or every one with
+`--table-rows all`. With `--before FOLDER`, a copy of this repository as it was before a change,
+it runs the first questions through that code's `search()` as well, with the same query vectors,
+and reports whether the results are the same and how long each took.
+
+A shorter run: `--questions 3 --join-runs 1 --pages 0`.
 """
 from __future__ import annotations
 
 import argparse
 import io
 import json
+import os
 import re
 import secrets
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -100,7 +110,15 @@ def main(argv=None) -> int:
                         "(each downloads a PDF from GovInfo; 0 skips this part)")
     parser.add_argument("--stand-in-model", action="store_true", help="try the script without the search model "
                         "(results then mean nothing)")
+    parser.add_argument("--questions", type=int, default=len(QUESTIONS), help="how many of the questions to ask")
+    parser.add_argument("--join-runs", type=int, default=2, help="times the old joined keyword query is run for "
+                        "each question and filter (it is the slow one; 0 leaves the comparison out)")
+    parser.add_argument("--table-rows", default="50000", help="rows of the index the passage table is compared "
+                        "with: a number (spread over the index) or 'all'")
+    parser.add_argument("--before", help="a copy of the repository before a change: the questions are also run "
+                        "through its search(), to compare results and times")
     args = parser.parse_args(argv)
+    questions = QUESTIONS[:max(1, args.questions)]
     index = Path(args.index).expanduser().resolve()
     out = Path(args.out).expanduser().resolve()
     if out == index or index in out.parents:
@@ -125,7 +143,7 @@ def main(argv=None) -> int:
     factory = None
     if args.stand_in_model:
         from webapp.testing import fake_embedder_factory as factory
-    report: dict = {"index": str(index), "code": str(Path(__file__).resolve().parents[2]), "questions": QUESTIONS}
+    report: dict = {"index": str(index), "code": str(Path(__file__).resolve().parents[2]), "questions": questions}
     app = create_app(out / "site-data", secret=secrets.token_urlsafe(32), record_home=index, local=True, warm=True,
                      embedder_factory=factory)
     record, pane = app.state.record, app.state.pane
@@ -176,11 +194,14 @@ def main(argv=None) -> int:
             def fresh() -> None:
                 record.kept = KeptRankings(lambda: int(record.settings()["search_kept_lists"]))
 
-            page, ms = timed(lambda: results(QUESTIONS[0]))
-            report["first_search"] = {"q": QUESTIONS[0], "ms": ms, "steps": steps_of(page)}
+            say("   The passage table (each passage's debate, source, year and chamber, held in memory):")
+            report["table"] = _check_table(ix, args.table_rows, say)
+
+            page, ms = timed(lambda: results(questions[0]))
+            report["first_search"] = {"q": questions[0], "ms": ms, "steps": steps_of(page)}
             say(f"   First search after start: {ms / 1000:.1f} s. {steps_of(page)}")
             report["warm"] = []
-            for n, q in enumerate(QUESTIONS[1:4]):
+            for n, q in enumerate(questions[1:4]):
                 runs = {"site": [], "terminal": [], "steps": []}
                 for turn in range(2):               # each way twice, taking turns at going first
                     order = ("site", "terminal") if (n + turn) % 2 == 0 else ("terminal", "site")
@@ -199,7 +220,7 @@ def main(argv=None) -> int:
             # ---- 2. same results ---------------------------------------------------------------
             say("2. The site's first results against search() ...")
             report["same_results"] = []
-            for q in QUESTIONS:
+            for q in questions:
                 want = terminal(q)
                 for slug, _group in tabs:
                     got = shown_debates(results(q, tab=slug, per=str(engine.results)))
@@ -212,27 +233,35 @@ def main(argv=None) -> int:
                     say(f"   {'same' if same else 'DIFFERENT'}  {slug:22s} {len(got):3d} results  {q[:60]!r}"
                         + ("" if same else f" (first difference at {differs + 1}; search() has {len(want[slug])})"))
 
+            # ---- 2b. the code as it was before -------------------------------------------------
+            if args.before:
+                report["before"] = _against_before(Path(args.before).expanduser().resolve(), out, index, questions,
+                                                   report["tabs"], engine, embedder, ix, search, Filters, say)
+
             # ---- 3. keyword match --------------------------------------------------------------
-            say("3. The keyword match against the joined query it replaced (milliseconds, second run of each) ...")
+            say("3. The keyword match against the joined query it replaced (milliseconds, last run of each) ...")
             report["keyword"] = []
             filters = [("no filter", IndexFilters())] + [(slug, IndexFilters(None, None, g.chambers, g.sources))
                                                          for slug, g in tabs]
             limit = engine.candidates
-            for q in QUESTIONS:
+            for q in questions:
                 words = query_words(q)
                 for name, flt in filters:
                     times = {"new": [], "old": []}
                     rows = {}
-                    for turn in range(2):
-                        for way in (("old", "new") if turn == 0 else ("new", "old")):
+                    for turn in range(max(2, args.join_runs)):
+                        for way in (("old", "new") if turn % 2 == 0 else ("new", "old")):
+                            if way == "old" and turn >= args.join_runs:
+                                continue
                             run = (lambda: ix.fts(words, flt, limit)) if way == "new" else (lambda: old_join(ix, words, flt, limit))
                             rows[way], ms = timed(run)
                             times[way].append(ms)
-                    same = rows["new"] == rows["old"]
+                    same = rows["new"] == rows["old"] if "old" in rows else None
                     report["keyword"].append({"q": q, "filter": name, "same": same, "rows": len(rows["new"]),
                                               "new_ms": times["new"], "old_ms": times["old"]})
-                    say(f"   {'same' if same else 'DIFFERENT'}  {name:22s} now {times['new'][1]:8.0f}  before {times['old'][1]:8.0f}"
-                        f"  (first runs: {times['new'][0]:.0f}, {times['old'][0]:.0f})  {q[:40]!r}")
+                    before = f"before {times['old'][-1]:8.0f}" if times["old"] else "before  not run"
+                    say(f"   {'not compared' if same is None else 'same' if same else 'DIFFERENT'}  {name:22s} "
+                        f"now {times['new'][-1]:8.0f}  {before}  (first run now: {times['new'][0]:.0f})  {q[:40]!r}")
 
             # ---- 4. highlights -----------------------------------------------------------------
             report["links"] = _links_without_a_page(ix)
@@ -267,13 +296,157 @@ def main(argv=None) -> int:
     report["index_files_changed"] = changed
     say(f"5. Files of the index folder changed during the check: {len(changed)}" + "".join(f"\n   {p}" for p in changed[:20]))
     same = all(row["same"] for row in report["same_results"])
-    keyword = all(row["same"] for row in report["keyword"])
-    report["summary"] = {"same_results": same, "keyword_same": keyword, "index_untouched": not changed,
-                         "placed": report.get("placed")}
+    keyword = all(row["same"] is not False for row in report["keyword"])
+    table = report["table"]["same"]
+    before = report.get("before", {}).get("same")
+    report["summary"] = {"same_results": same, "keyword_same": keyword, "table_same": table, "same_as_before": before,
+                         "index_untouched": not changed, "placed": report.get("placed")}
     (out / "report.json").write_text(json.dumps(report, indent=1))
-    say(f"Summary: results the same: {same}; keyword rows the same: {keyword}; index untouched: {not changed}; "
+    say(f"Summary: results the same: {same}; keyword rows the same: {keyword}; passage table the same as the index: {table}; "
+        f"same as the code before: {'not run' if before is None else before}; index untouched: {not changed}; "
         f"placed: {report.get('placed', 'not tried')}. Report: {out / 'report.json'}")
-    return 0 if same and keyword and not changed else 1
+    return 0 if same and keyword and table and before is not False and not changed else 1
+
+
+def _check_table(ix, rows: str, say) -> dict:
+    """Read the passage table afresh (timed), then compare it with the index's own rows: every row
+    (`rows` = 'all') or about `rows` of them spread over the index, and the passage counts of up
+    to 2,000 of their debates."""
+    from crecsearch import table as table_mod
+
+    table_mod._tables.clear()
+    table, read_ms = timed(ix.table)
+    count = ix.conn.execute("SELECT count(*) FROM passages").fetchone()[0]
+    say(f"   read in {read_ms / 1000:.1f} s: {len(table.ids):,} passages (the index counts {count:,})")
+    columns = "SELECT id, source, year, chamber, debate_id FROM passages"
+
+    def batches():
+        if rows == "all":
+            cursor = ix.conn.execute(columns)
+            while found := cursor.fetchmany(50_000):
+                yield None, found
+            return
+        low, high = ix.conn.execute("SELECT min(id), max(id) FROM passages").fetchone()
+        if low is None:
+            return
+        wanted = list(range(low, high + 1, max(1, (high - low) // max(1, int(rows)))))
+        for start in range(0, len(wanted), 500):
+            part = wanted[start:start + 500]
+            yield part, ix.conn.execute(f"{columns} WHERE id IN ({','.join('?' * len(part))})", part).fetchall()
+
+    compared = differ = 0
+    examples: list[dict] = []
+    debates: dict[str, int] = {}
+    started = time.perf_counter()
+    for asked, found in batches():
+        ids = [row[0] for row in found]
+        meta, facts = table.meta(ids), table.facts(ids)
+        for rowid, source, year, chamber, debate_id in found:
+            compared += 1
+            if meta.get(rowid) != (source, year, chamber) or facts.get(rowid) != (debate_id, chamber):
+                differ += 1
+                if len(examples) < 5:
+                    examples.append({"rowid": rowid, "index": [source, year, chamber, debate_id],
+                                     "table": [meta.get(rowid), facts.get(rowid)]})
+            if len(debates) < 2000:
+                debates.setdefault(debate_id, rowid)
+        if asked is not None:            # a rowid the index does not hold must not be in the table either
+            extra = table.meta(set(asked) - set(ids))
+            differ += len(extra)
+            examples += [{"rowid": rowid, "index": None, "table": list(value)} for rowid, value in list(extra.items())[:5 - len(examples)]]
+    totals_same = table.totals(list(debates.values())) == ix.debate_totals(list(debates))
+    same = differ == 0 and len(table.ids) == count and totals_same
+    say(f"   {compared:,} passages compared with their rows in the index ({time.perf_counter() - started:.0f} s): "
+        f"{differ} differ; passage counts of {len(debates):,} debates: {'same' if totals_same else 'DIFFERENT'}")
+    for example in examples:
+        say(f"      {example}")
+    return {"read_ms": read_ms, "passages": len(table.ids), "index_count": count, "compared": compared, "differ": differ,
+            "examples": examples, "debates_compared": len(debates), "totals_same": totals_same, "same": same}
+
+
+_BEFORE_DRIVER = '''"""Runs searches through the crecsearch on this process's path; written by site_check.py."""
+import json
+import sys
+import time
+
+import numpy as np
+
+import crecsearch
+from crecsearch.index import Index
+from crecsearch.search import Filters, SearchSettings, search
+
+job = json.load(open(sys.argv[1]))
+
+
+class Given:
+    """Answers with the vectors the checking process got from the model."""
+
+    def query(self, text):
+        return np.array(job["vectors"][text], dtype=np.float32)
+
+
+out = {"code": crecsearch.__file__, "runs": []}
+ix = Index(job["index"], readonly=True)
+try:
+    for q in job["questions"]:
+        for tab in job["tabs"]:
+            flt = Filters(None, None, None if tab["chambers"] is None else set(tab["chambers"]), set(tab["sources"]))
+            started = time.perf_counter()
+            result = search(ix, Given(), q, filters=flt, settings=SearchSettings(**job["settings"]))
+            ms = (time.perf_counter() - started) * 1000
+            out["runs"].append({"q": q, "tab": tab["tab"], "ms": round(ms, 1),
+                                "shown": [[h.debate.debate_id, h.score, h.matched, h.total,
+                                           [[p.passage.passage_id, p.score] for p in h.passages]] for h in result.debates]})
+            print(f"      before: {ms / 1000:6.1f} s  {tab['tab']:22s} {q[:50]!r}", flush=True)
+finally:
+    ix.close()
+json.dump(out, open(sys.argv[2], "w"))
+'''
+
+
+def _against_before(before: Path, out: Path, index: Path, questions, tabs, engine, embedder, ix, search, Filters, say) -> dict:
+    """Run the questions through `search()` of the repository copy at `before` (a child process
+    with that copy's crecsearch on its path, given the vectors this process's model made) and
+    through this code's, and compare what each returns and how long it takes."""
+    import numpy as np
+    from dataclasses import asdict
+
+    source = before / "crecsearch" / "src"
+    say(f"2b. The same searches through the code in {before} ...")
+    if not (source / "crecsearch" / "search.py").exists():
+        say(f"   no crecsearch at {source}: left out")
+        return {"same": None, "error": f"no crecsearch at {source}"}
+    vectors = {q: np.asarray(embedder.query(q), dtype=np.float32).tolist() for q in questions}
+    job, answer, driver = out / "before-job.json", out / "before-answer.json", out / "before_driver.py"
+    job.write_text(json.dumps({"index": str(index), "questions": list(questions), "tabs": tabs,
+                               "settings": asdict(engine), "vectors": vectors}))
+    driver.write_text(_BEFORE_DRIVER)
+    answer.unlink(missing_ok=True)
+    done = subprocess.run([sys.executable, str(driver), str(job), str(answer)], env={**os.environ, "PYTHONPATH": str(source)})
+    if done.returncode != 0 or not answer.exists():
+        say(f"   the code before did not finish (exit {done.returncode}): left out")
+        return {"same": None, "error": f"exit {done.returncode}"}
+    old = json.loads(answer.read_text())
+    if before not in Path(old["code"]).resolve().parents:
+        say(f"   the child ran {old['code']}, not the copy in {before}: left out")
+        return {"same": None, "error": f"ran {old['code']}"}
+
+    class Given:
+        def query(self, text):
+            return np.array(vectors[text], dtype=np.float32)
+
+    runs = []
+    for run in old["runs"]:
+        tab = next(t for t in tabs if t["tab"] == run["tab"])
+        flt = Filters(None, None, None if tab["chambers"] is None else set(tab["chambers"]), set(tab["sources"]))
+        result, ms = timed(lambda: search(ix, Given(), run["q"], filters=flt, settings=engine))
+        shown = json.loads(json.dumps([[h.debate.debate_id, h.score, h.matched, h.total,
+                                        [[p.passage.passage_id, p.score] for p in h.passages]] for h in result.debates]))
+        same = shown == run["shown"]
+        runs.append({"q": run["q"], "tab": run["tab"], "same": same, "results": len(shown), "before_ms": run["ms"], "now_ms": ms})
+        say(f"   {'same' if same else 'DIFFERENT'}  {run['tab']:22s} {len(shown):3d} results  before {run['ms'] / 1000:6.1f} s  "
+            f"now {ms / 1000:6.1f} s  {run['q'][:50]!r}")
+    return {"code": old["code"], "same": all(run["same"] for run in runs), "runs": runs}
 
 
 def _spread(years: list[int], count: int) -> list[int]:
