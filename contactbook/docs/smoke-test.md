@@ -21,6 +21,10 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | **Find or edit**, search `poe` | A10001 Example Rights League with three people |
 | Change Ann's title, **Save person**; add a new amicus `Exmaple Rights League` | `Saved P10001`, `Saved A10003` |
 | **Find duplicates**, type `A10001` under Merged into, **Apply merges** | `Merged 1.` |
+| **Find or edit**: add a person `Anne Po`, `ann@new.example` to A10001 and note the P ID; **Merge two people**, type `P10001` and that ID | The Merge people sheet, with first name, last name and email in bold |
+| Under Keep beside Email type `ann@new.example`; **Apply people merge** | `P100.. is now part of P10001 Ann Poe` |
+| Copy `Past sheet.xlsx`, change the heading Organization to `Group/Individual` and Email to `Address`; **Import a sheet**, pick the copy | The Columns sheet. Nothing on Review yet |
+| Under Goes to type `Organization` and `Email` beside them; **Use these columns** | Review shows the same rows as before. Press **Apply import**: `matched 2` |
 | **List rules**: `Include tag`, `Advocacy organization; Academic`; **Build list** | 2 amici, Ann and Dee ticked |
 | **Export** to a folder | Two new files. TemplateMerge's **Check** reads the merge one once its Template is set |
 | Open `Past sheet.xlsx` | Unchanged |

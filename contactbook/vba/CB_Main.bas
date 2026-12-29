@@ -4,8 +4,9 @@ Attribute VB_Name = "CB_Main"
 Option Explicit
 
 Private Const APP As String = "ContactBook"
-Private Const APP_VERSION As String = "2026-12-28"       ' change it with every new install file
+Private Const APP_VERSION As String = "2026-12-29"       ' change it with every new install file
 Private Const CANCELLED As String = "Cancelled."
+Private Const REVIEW_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply import."
 Private Const EDITED As String = "Edit the sheets in Excel, then press Save those sheets."
 
 Public Problem As Boolean        ' the last answer from Press was an error
@@ -57,6 +58,8 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = ChooseCase()
     Case "Import a sheet"
         RunButton = ImportSheet()
+    Case "Use these columns"
+        RunButton = UseColumns()
     Case "Apply import"
         RunButton = ApplyImport()
     Case "Show sheets"
@@ -67,6 +70,10 @@ Private Function RunButton(ByVal button As String) As String
         RunButton = FindDuplicates()
     Case "Apply merges"
         RunButton = ApplyMerges()
+    Case "Merge two people"
+        RunButton = MergeTwo()
+    Case "Apply people merge"
+        RunButton = ApplyPeople()
     Case "List rules"
         RunButton = ShowRules()
     Case "Build list"
@@ -86,8 +93,9 @@ End Function
 
 ' ---------------------------------------------------------------- what is remembered
 
-' Book, Case, ImportFile, ImportCase, ListCase and TablesSaved, kept in Windows' settings for this user, so
-' an import under review outlasts a restart.
+' Book, Case, ImportFile, ImportPath, ImportTab, ImportCase, ListCase and TablesSaved, kept in Windows'
+' settings for this user, so an import under review outlasts a restart. ImportFile is only set once
+' there is a Review sheet; ImportPath as soon as there is a Columns sheet.
 Public Function State(ByVal name As String) As String
     If FakeState Is Nothing Then
         State = GetSetting(APP, "State", name, "")
@@ -168,6 +176,7 @@ Private Function OpenBook() As String
         ' The case, the import and the list belong to the book that was open before.
         Remember "Case", ""
         Remember "ImportFile", ""
+        Remember "ImportPath", ""
         Remember "ImportCase", ""
         Remember "ListCase", ""
         Remember "TablesSaved", ""
@@ -243,8 +252,9 @@ End Function
 ' ---------------------------------------------------------------- import
 
 Private Function ImportSheet() As String
-    Dim path As String, names As Collection, sheetName As String, g As CBGrid, both As TMMap, caseId As Long
+    Dim path As String, names As Collection, sheetName As String, g As CBGrid, both As TMMap, caseId As Long, fields As Variant, unknown As String
     ImportSheet = CANCELLED
+    Set both = Nothing
     CB_Main.Book
     If Len(State("ImportFile")) > 0 Then
         If Not CB_Ask.Confirm("The import of " & State("ImportFile") & " is still on the Review sheet and hasn't been applied. Replace it?") Then Exit Function
@@ -262,12 +272,52 @@ Private Function ImportSheet() As String
         sheetName = names.Item(1)
     End If
     Set g = CB_Excel.ReadGrid(Hidden(), path, sheetName)
-    Set both = CB_Flow.StartImport(Book(), g, caseId)
+    fields = CB_Import.GuessFields(Book(), g)
+    Remember "ImportFile", ""
+    Remember "ImportPath", ""
+    If CB_Import.HasName(fields) Then Set both = CB_Flow.StartImport(Book(), g, caseId, fields)
+    CB_Screens.Fill "Columns", CB_Import.ColumnsGrid(g, fields), MarkFor(caseId)
+    Remember "ImportPath", path
+    Remember "ImportTab", sheetName
+    Remember "ImportCase", CB_Flow.CaseText(Book(), caseId)
+    If both Is Nothing Then
+        CB_Screens.Wipe "Review"
+        CB_Screens.Wipe "Categories"
+        CB_Screens.Front "Columns", "under Goes to, type Organization beside the column that names the amicus, check the others, then press Use these columns in Outlook."
+        ImportSheet = "None of the headings in row 1 is one the book knows for the organization. In Excel, on the Columns sheet, type Organization under Goes to beside the column that names the amicus, check the others, then press Use these columns."
+        Exit Function
+    End If
+    PutReview both, path, caseId
+    ImportSheet = REVIEW_NEXT
+    unknown = CB_Import.UnknownHeadings(g, fields)
+    If Len(unknown) > 0 Then ImportSheet = ImportSheet & vbLf & vbLf & "The book doesn't know these headings, so what is under them went to Notes: " & unknown & "."
+    ImportSheet = ImportSheet & vbLf & vbLf & "If a column went to the wrong place, change it on the Columns sheet and press Use these columns before you edit Review."
+End Function
+
+Private Sub PutReview(ByVal both As TMMap, ByVal path As String, ByVal caseId As Long)
     CB_Screens.Fill "Categories", both.Item("Categories"), MarkFor(caseId)
     CB_Screens.Show "Review", both.Item("Review"), MarkFor(caseId), "check the Action column here and the Tags on the Categories sheet, then press Apply import in Outlook."
     Remember "ImportFile", TM_Util.PathName(path)
-    Remember "ImportCase", CB_Flow.CaseText(Book(), caseId)
-    ImportSheet = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply import."
+End Sub
+
+' Reads the past sheet again with the columns as the person set them on the Columns sheet.
+Private Function UseColumns() As String
+    Dim caseId As Long, columns As CBGrid, g As CBGrid, path As String, fields As Variant
+    CB_Main.Book
+    path = State("ImportPath")
+    If Len(path) = 0 Then Fail "There is no sheet being imported. Press Import a sheet first."
+    caseId = CaseIn(State("ImportCase"))
+    Set columns = SheetFor("Columns", caseId)
+    Set g = CB_Excel.ReadGrid(Hidden(), path, State("ImportTab"))
+    fields = CB_Import.FieldsChosen(Book(), g, columns)
+    If Len(State("ImportFile")) > 0 Then
+        If Not CB_Ask.Confirm("Read " & TM_Util.PathName(path) & " again with these columns? Anything you changed on the Review and Categories sheets is replaced.") Then
+            UseColumns = CANCELLED
+            Exit Function
+        End If
+    End If
+    PutReview CB_Flow.StartImport(Book(), g, caseId, fields), path, caseId
+    UseColumns = "Read again with your columns. The book's usual headings are as they were." & vbLf & vbLf & REVIEW_NEXT
 End Function
 
 Private Function PickSheet(ByVal names As Collection) As String
@@ -292,8 +342,9 @@ Private Function ApplyImport() As String
     Set categories = SheetFor("Categories", caseId)
     ApplyImport = CB_Flow.ApplyImport(Book(), review, categories, caseId, State("ImportFile"))
     Remember "ImportFile", ""
+    Remember "ImportPath", ""
     Remember "ImportCase", ""
-    ApplyImport = ApplyImport & Cleared("Review|Categories")
+    ApplyImport = ApplyImport & Cleared("Review|Categories|Columns")
 End Function
 
 ' ---------------------------------------------------------------- duplicates
@@ -306,12 +357,29 @@ Private Function FindDuplicates() As String
         Exit Function
     End If
     CB_Screens.Show "Duplicates", g, MarkFor(0), "fill in Merged into, then press Apply merges in Outlook."
-    FindDuplicates = "In Excel, for each pair on the Duplicates sheet, type the ID to keep under Merged into, or Not the same. Leave it blank to decide later. Then press Apply merges."
+    FindDuplicates = "In Excel, for each pair on the Duplicates sheet, type the ID to keep under Merged into, or Not the same. Leave it blank to decide later. Then press Apply merges. To choose which name, email and other details to keep for two people, press Merge two people instead."
 End Function
 
 Private Function ApplyMerges() As String
     ApplyMerges = CB_Flow.ApplyDuplicates(Book(), SheetFor("Duplicates", 0))
     ApplyMerges = ApplyMerges & Cleared("Duplicates")
+End Function
+
+Private Function MergeTwo() As String
+    Dim text As String, pair As TMMap
+    MergeTwo = CANCELLED
+    CB_Main.Book
+    text = CB_Ask.Ask("Which two people are the same? Type their P IDs, the one whose ID stays first, such as P10001 P10044. Find or edit shows the IDs.", "")
+    If Len(text) = 0 Then Exit Function
+    Set pair = CB_People.PairFrom(Book(), text)
+    CB_Screens.Show "Merge people", CB_People.MergeGrid(Book(), pair.Item("StaysID"), pair.Item("GoesID")), MarkFor(0), "set what to keep in the Keep column, then press Apply people merge in Outlook."
+    MergeTwo = "Nothing is merged yet. In Excel, the Merge people sheet shows both side by side, with the details that differ in bold. Type what to keep under Keep, then press Apply people merge."
+End Function
+
+Private Function ApplyPeople() As String
+    CB_Main.Book
+    ApplyPeople = CB_People.Apply(Book(), SheetFor("Merge people", 0))
+    ApplyPeople = ApplyPeople & Cleared("Merge people")
 End Function
 
 ' ---------------------------------------------------------------- lists

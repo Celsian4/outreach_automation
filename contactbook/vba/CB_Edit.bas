@@ -75,7 +75,7 @@ End Sub
 
 ' ---------------------------------------------------------------- one amicus
 
-Private Function OneOf(ByVal value As String, ByVal choices As String, ByVal what As String) As String
+Public Function OneOf(ByVal value As String, ByVal choices As String, ByVal what As String) As String
     Dim list As Variant, i As Long
     list = Split(choices, "|")
     For i = 0 To UBound(list)
@@ -222,7 +222,7 @@ Failed:
     Fail failure
 End Function
 
-Private Function PersonText(ByVal r As TMMap) As String
+Public Function PersonText(ByVal r As TMMap) As String
     PersonText = CB_Text.FullName(r) & "; " & r.GetText("Title") & "; " & r.GetText("Email") & "; " & r.GetText("Phone") & "; " & r.GetText("Status")
 End Function
 

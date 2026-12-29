@@ -2,6 +2,8 @@ Attribute VB_Name = "CB_Merge"
 ' Finds amici that look like the same one, and merges them.
 Option Explicit
 
+Private Const SIMILAR_PERSON As Long = 85     ' how alike two names are, out of 100, to be offered as one person
+
 ' The amicus an ID answers to after any merges.
 Public Function Survivor(ByVal store As Object, ByVal id As Long) As Long
     Dim r As TMMap, hops As Long
@@ -153,8 +155,47 @@ Public Function FindDuplicatePeople(ByVal store As Object) As Collection
             If Len(name) > 0 And Not seen.Exists(keyName) Then seen.Add keyName, r.Item("PersonID")
         End If
     Next i
+    AddSimilarPeople all, out
     Set FindDuplicatePeople = out
 End Function
+
+' A misspelled name: people of one amicus whose names are nearly the same, unless they were found already.
+Private Sub AddSimilarPeople(ByVal all As Collection, ByVal out As Collection)
+    Dim groups As TMMap, group As Collection, keys As Collection, found As TMMap, i As Long, j As Long, k As Long, a As TMMap, b As TMMap, x As String, y As String
+    Set found = New TMMap
+    For i = 1 To out.Count
+        found.Add out.Item(i).GetText("PersonID2"), True
+    Next i
+    Set groups = New TMMap
+    For i = 1 To all.Count
+        Set a = all.Item(i)
+        If a.GetText("Status") <> "Merged" And Not found.Exists(a.GetText("PersonID")) Then
+            If Not groups.Exists(a.GetText("AmicusID")) Then
+                Set group = New Collection
+                groups.Add a.GetText("AmicusID"), group
+            End If
+            Set group = groups.Item(a.GetText("AmicusID"))
+            group.Add a
+        End If
+    Next i
+    Set keys = groups.Keys()
+    For k = 1 To keys.Count
+        Set group = groups.Item(keys.Item(k))
+        For i = 1 To group.Count - 1
+            Set a = group.Item(i)
+            x = CB_Text.NormalPerson(CB_Text.FullName(a))
+            For j = i + 1 To group.Count
+                Set b = group.Item(j)
+                y = CB_Text.NormalPerson(CB_Text.FullName(b))
+                If Len(x) > 0 And Len(y) > 0 Then
+                    If CB_Text.SpellingScore(x, y) >= SIMILAR_PERSON Then
+                        out.Add CB_Schema.RowOf("PersonID1", a.Item("PersonID"), "PersonID2", b.Item("PersonID"), "AmicusID", a.Item("AmicusID"), "Reason", "similar name")
+                    End If
+                End If
+            Next j
+        Next i
+    Next k
+End Sub
 
 Public Sub MarkNotSame(ByVal store As Object, ByVal a As Long, ByVal b As Long)
     Dim have As Collection, i As Long, t As Long
@@ -301,14 +342,14 @@ End Sub
 
 ' One person listed twice: the kept row takes whatever it lacks, and case history follows.
 Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId As Long)
-    Dim gone As TMMap, kept As TMMap, changes As TMMap, cols As Variant, i As Long, all As Collection, ids As String, r As TMMap, notes As String
+    Dim gone As TMMap, kept As TMMap, changes As TMMap, cols As Variant, i As Long, notes As String
     Set gone = store.Find("People", fromId)
     Set kept = store.Find("People", intoId)
     If gone Is Nothing Or kept Is Nothing Then Err.Raise CB_Schema.CB_ERROR, "CB_Merge", "The book has no such person."
     If fromId = intoId Or gone.GetText("Status") = "Merged" Or kept.GetText("Status") = "Merged" Then
         Err.Raise CB_Schema.CB_ERROR, "CB_Merge", CB_Schema.ShowId("People", fromId) & " and " & CB_Schema.ShowId("People", intoId) & " can't be merged: they are the same or already merged."
     End If
-    If gone.Item("AmicusID") <> kept.Item("AmicusID") Then Err.Raise CB_Schema.CB_ERROR, "CB_Merge", "Only people of one amicus can be merged. Merge the amici first."
+    If gone.Item("AmicusID") <> kept.Item("AmicusID") Then Err.Raise CB_Schema.CB_ERROR, "CB_Merge", "These two belong to different amici. Press Merge two people to merge them."
     Set changes = New TMMap
     cols = Split("Title Affiliation Phone Email", " ")
     If Len(kept.GetText("FirstName") & kept.GetText("LastName")) = 0 Then cols = Split("Title Affiliation Phone Email Prefix FirstName LastName", " ")
@@ -327,6 +368,12 @@ Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId
     store.Update "People", fromId, CB_Schema.RowOf("Status", "Merged", "MergedInto", intoId, "IsPrimary", "no")
     If CB_Schema.IsYes(gone.GetText("IsPrimary")) Then EnsurePrimary store, kept.Item("AmicusID"), intoId
 
+    PointListings store, fromId, intoId
+End Sub
+
+' Every case that named one person names the other instead.
+Public Sub PointListings(ByVal store As Object, ByVal fromId As Long, ByVal intoId As Long)
+    Dim all As Collection, i As Long, r As TMMap, ids As String
     Set all = store.Rows("Listings")
     For i = 1 To all.Count
         Set r = all.Item(i)

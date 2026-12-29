@@ -126,7 +126,7 @@ Public Sub Run()
     CB_T.Eq CB_Flow.CaseFor(s, "Doe v. Sample"), 0
     CB_T.Eq CB_Flow.AddCase(s, "Doe v. Sample", ""), 1001
     CB_T.Eq CB_Flow.CaseFor(s, "doe vs sample") & CB_Flow.CaseFor(s, "c1001"), "10011001"
-    Set both = CB_Flow.StartImport(s, CB_TestSheets.Sample("Organization"), 1001)
+    Set both = CB_Flow.StartImport(s, CB_TestSheets.Sample("Organization"), 1001, CB_Import.GuessFields(s, CB_TestSheets.Sample("Organization")))
     Set review = both.Item("Review")
     text = CB_Flow.ApplyImport(s, review, both.Item("Categories"), 1001, "past.xlsx")
     CB_T.Has text, "Added 2 amici"

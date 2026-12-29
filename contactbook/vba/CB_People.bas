@@ -1,0 +1,258 @@
+Attribute VB_Name = "CB_People"
+' Merging two people the person picked: a sheet with both of them side by side and the value to
+' keep for each detail, then one person with the case history of both.
+Option Explicit
+
+Private Const FIELD_NAMES As String = "Prefix|FirstName|LastName|Title|Affiliation|Email|Phone|Status|IsPrimary|Notes"
+Private Const FIELD_LABELS As String = "Prefix|First name|Last name|Title|Affiliation|Email|Phone|Status|Main contact|Notes"
+Private Const CHECKED_FIELDS As String = "EmailStatus|EmailReason|EmailScore|EmailChecked|EmailCheckedBy"
+Private Const BOTH_AMICI As String = "Merge the amici too"
+Private Const KEEP_COLUMN As Long = 5
+
+Private Sub Fail(ByVal text As String)
+    Err.Raise CB_Schema.CB_ERROR, "CB_People", text
+End Sub
+
+' ---------------------------------------------------------------- which two
+
+' Reads "P10001 P10044": StaysID and GoesID.
+Public Function PairFrom(ByVal store As Object, ByVal text As String) As TMMap
+    Dim words As Variant, i As Long, ids As Collection, id As Long, out As TMMap, wrong As Boolean
+    text = Replace(Replace(Replace(Replace(text, ",", " "), ";", " "), vbTab, " "), "&", " ")
+    words = Split(Trim$(text), " ")
+    Set ids = New Collection
+    For i = 0 To UBound(words)
+        If Len(words(i)) > 0 And LCase$(words(i)) <> "and" Then
+            id = 0
+            If UCase$(Left$(words(i), 1)) = "P" Then id = CB_Schema.ReadId("People", words(i))
+            If id = 0 Then wrong = True
+            ids.Add id
+        End If
+    Next i
+    If wrong Or ids.Count <> 2 Then Fail "Type two P IDs, such as P10001 P10044. Find or edit shows them beside each person."
+    If ids.Item(1) = ids.Item(2) Then Fail "That is the same person twice. Type two different P IDs."
+    LivePerson store, ids.Item(1)
+    LivePerson store, ids.Item(2)
+    Set out = New TMMap
+    out.Add "StaysID", ids.Item(1)
+    out.Add "GoesID", ids.Item(2)
+    Set PairFrom = out
+End Function
+
+Private Function LivePerson(ByVal store As Object, ByVal id As Long) As TMMap
+    Dim p As TMMap
+    Set p = store.Find("People", id)
+    If p Is Nothing Then Fail "The book has no person " & CB_Schema.ShowId("People", id) & "."
+    If p.GetText("Status") = "Merged" Then Fail CB_Schema.ShowId("People", id) & " was merged into " & CB_Schema.ShowId("People", p.Item("MergedInto")) & " already."
+    Set LivePerson = p
+End Function
+
+' ---------------------------------------------------------------- the sheet
+
+Private Function AmicusText(ByVal a As TMMap) As String
+    AmicusText = CB_Schema.ShowId("Amici", a.Item("AmicusID")) & " " & a.GetText("AmicusName")
+    If a.GetText("Status") = "Do not contact" Then AmicusText = AmicusText & " (Do not contact)"
+End Function
+
+Private Function IsCurrent(ByVal p As TMMap) As Boolean
+    IsCurrent = (p.GetText("Status") = "Current" Or p.GetText("Status") = "")
+End Function
+
+Private Function Flat(ByVal text As String) As String
+    Flat = LCase$(Replace(Replace(Replace(Replace(text, vbCr, ""), vbLf, ""), vbTab, ""), " ", ""))
+End Function
+
+Private Sub AddDetail(ByVal g As CBGrid, ByVal label As String, ByVal a As String, ByVal b As String, ByVal keep As String, ByVal meaning As String)
+    Dim differs As String
+    If Len(a) > 0 And Len(b) > 0 And Flat(a) <> Flat(b) Then differs = "yes"
+    g.AddRow Array(label, a, b, differs, keep, meaning)
+    If Len(differs) > 0 Then g.SetFormat g.RowCount(), "bold"
+End Sub
+
+Public Function MergeGrid(ByVal store As Object, ByVal staysId As Long, ByVal goesId As Long) As CBGrid
+    Dim g As CBGrid, stays As TMMap, goes As TMMap, a As TMMap, b As TMMap, names As Variant, labels As Variant, i As Long
+    Dim x As String, y As String, keep As String, meaning As String, goesWorks As Boolean
+    Set stays = LivePerson(store, staysId)
+    Set goes = LivePerson(store, goesId)
+    Set a = store.Find("Amici", stays.Item("AmicusID"))
+    Set b = store.Find("Amici", goes.Item("AmicusID"))
+    Set g = New CBGrid
+    g.Init 6
+    g.AddRow Array("Detail", CB_Schema.ShowId("People", staysId) & " (stays)", CB_Schema.ShowId("People", goesId) & " (goes)", "Differs", "Keep", "What to type under Keep")
+    AddDetail g, "Amicus", AmicusText(a), AmicusText(b), AmicusText(a), "The amicus this person belongs to: one of these two"
+    If a.Item("AmicusID") <> b.Item("AmicusID") Then
+        keep = "no"
+        If a.GetText("Kind") = "Individual" And b.GetText("Kind") = "Individual" Then keep = "yes"
+        AddDetail g, BOTH_AMICI, "", "", keep, "yes if the two amici are one and the same, no if they are different"
+    End If
+    ' An address that works beats one that bounced or belongs to an old job.
+    goesWorks = IsCurrent(goes) And Not IsCurrent(stays)
+    names = Split(FIELD_NAMES, "|")
+    labels = Split(FIELD_LABELS, "|")
+    For i = 0 To UBound(names)
+        x = stays.GetText(names(i))
+        y = goes.GetText(names(i))
+        meaning = "Any text. Blank leaves it empty"
+        If names(i) = "Status" Then
+            If Len(x) = 0 Then x = "Current"
+            If Len(y) = 0 Then y = "Current"
+            meaning = Replace(CB_Edit.PERSON_STATUSES, "|", ", ")
+        ElseIf names(i) = "IsPrimary" Then
+            x = IIf(CB_Schema.IsYes(x), "yes", "no")
+            y = IIf(CB_Schema.IsYes(y), "yes", "no")
+            meaning = "yes or no"
+        ElseIf names(i) = "Email" Then
+            meaning = "One address. The others are kept as earlier emails"
+        End If
+        keep = x
+        If Len(keep) = 0 Then keep = y
+        If goesWorks And Len(y) > 0 And (names(i) = "Status" Or names(i) = "Email") Then keep = y
+        If names(i) = "IsPrimary" And y = "yes" Then keep = "yes"
+        If names(i) = "Notes" And Len(x) > 0 And Len(y) > 0 And InStr(x, y) = 0 Then keep = x & vbLf & y
+        AddDetail g, labels(i), x, y, keep, meaning
+    Next i
+    Set MergeGrid = g
+End Function
+
+' ---------------------------------------------------------------- saving
+
+' What is under Keep for each detail. P10044 there stands for that person's value.
+Private Function Kept(ByVal g As CBGrid, ByVal now0 As CBGrid, ByVal staysId As Long, ByVal goesId As Long) As TMMap
+    Dim out As TMMap, r As Long, at As Long, i As Long, label As String, text As String, id As Long
+    Set out = New TMMap
+    For r = 2 To now0.RowCount()
+        label = now0.Text(r, 1)
+        at = 0
+        For i = 2 To g.RowCount()
+            If Flat(g.Text(i, 1)) = Flat(label) Then at = i
+        Next i
+        If at = 0 Then Fail "The Merge people sheet has no " & label & " row. Press Merge two people again."
+        If Flat(g.Text(at, 2)) <> Flat(now0.Text(r, 2)) Or Flat(g.Text(at, 3)) <> Flat(now0.Text(r, 3)) Then
+            Fail label & " of one of these people was changed in the book since the sheet was made. Nothing was merged. Press Merge two people again."
+        End If
+        text = Trim$(g.Text(at, KEEP_COLUMN))
+        id = 0
+        If UCase$(Left$(text, 1)) = "P" Then id = CB_Schema.ReadId("People", text)
+        If id = staysId Then text = now0.Text(r, 2)
+        If id = goesId Then text = now0.Text(r, 3)
+        out.Add label, text
+    Next r
+    Set Kept = out
+End Function
+
+Private Function YesNo(ByVal text As String, ByVal label As String) As Boolean
+    If LCase$(text) <> "yes" And LCase$(text) <> "no" Then Fail label & " must be yes or no."
+    YesNo = (LCase$(text) = "yes")
+End Function
+
+Private Function FirstWord(ByVal text As String) As String
+    FirstWord = text
+    If InStr(text, " ") > 0 Then FirstWord = Left$(text, InStr(text, " ") - 1)
+End Function
+
+Private Function OtherEmails(ByVal stays As TMMap, ByVal goes As TMMap, ByVal email As String) As String
+    Dim all As Collection, i As Long, list As String
+    Set all = CB_Import.Parts(stays.GetText("PreviousEmails") & ";" & stays.GetText("Email") & ";" & goes.GetText("PreviousEmails") & ";" & goes.GetText("Email"))
+    For i = 1 To all.Count
+        If LCase$(all.Item(i)) <> LCase$(email) Then list = CB_Apply.WithPrevious(list, all.Item(i))
+    Next i
+    OtherEmails = list
+End Function
+
+Private Function Later(ByVal a As String, ByVal b As String) As String
+    Later = IIf(a > b, a, b)
+End Function
+
+' Saves the sheet: the first person takes what is under Keep, the second becomes a Merged row that
+' points to them, and every case that named the second names the first. All of it or nothing.
+Public Function Apply(ByVal store As Object, ByVal g As CBGrid) As String
+    Dim staysId As Long, goesId As Long, stays As TMMap, goes As TMMap, keep As TMMap, changes As TMMap, names As Variant, labels As Variant
+    Dim i As Long, email As String, target As Long, other As Long, bothAmici As Boolean, primary As Boolean, people As Collection, failure As String, said As String
+    staysId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 2)))
+    goesId = CB_Schema.ReadId("People", FirstWord(g.Text(1, 3)))
+    If staysId = 0 Or goesId = 0 Then Fail "The Merge people sheet has lost its headings. Press Merge two people again."
+    Set stays = LivePerson(store, staysId)
+    Set goes = LivePerson(store, goesId)
+    Set keep = Kept(g, MergeGrid(store, staysId, goesId), staysId, goesId)
+
+    target = CB_Schema.ReadId("Amici", FirstWord(keep.GetText("Amicus")))
+    If target = 0 Or (target <> stays.Item("AmicusID") And target <> goes.Item("AmicusID")) Then
+        failure = CB_Schema.ShowId("Amici", stays.Item("AmicusID"))
+        If goes.Item("AmicusID") <> stays.Item("AmicusID") Then failure = failure & " or " & CB_Schema.ShowId("Amici", goes.Item("AmicusID"))
+        Fail "Amicus must be " & failure & "."
+    End If
+    If goes.Item("AmicusID") <> stays.Item("AmicusID") Then
+        other = stays.Item("AmicusID")
+        If other = target Then other = goes.Item("AmicusID")
+        bothAmici = YesNo(keep.GetText(BOTH_AMICI), BOTH_AMICI)
+    End If
+    email = keep.GetText("Email")
+    If Len(keep.GetText("First name") & keep.GetText("Last name") & email) = 0 Then Fail "The person needs a name or an email."
+    If Len(email) > 0 And Not CB_Text.IsEmail(email) Then Fail """" & email & """ isn't an email address. Keep one address; the others are kept as earlier emails."
+    primary = YesNo(keep.GetText("Main contact"), "Main contact")
+
+    Set changes = New TMMap
+    names = Split(FIELD_NAMES, "|")
+    labels = Split(FIELD_LABELS, "|")
+    For i = 0 To UBound(names)
+        changes.Add names(i), keep.GetText(labels(i))
+    Next i
+    changes.Add "Status", CB_Edit.OneOf(keep.GetText("Status"), CB_Edit.PERSON_STATUSES, "Status")
+    changes.Add "IsPrimary", IIf(primary, "yes", "no")
+    changes.Add "AmicusID", target
+    ' When it was last confirmed, and what an email check found, belong to the address.
+    changes.Add "LastConfirmed", Later(stays.GetText("LastConfirmed"), goes.GetText("LastConfirmed"))
+    If LCase$(email) <> LCase$(stays.GetText("Email")) Then
+        CB_Apply.ChangeEmail stays, email, changes
+        If Len(email) > 0 And LCase$(email) = LCase$(goes.GetText("Email")) Then
+            changes.Add "LastConfirmed", goes.GetText("LastConfirmed")
+            names = Split(CHECKED_FIELDS, "|")
+            For i = 0 To UBound(names)
+                changes.Add names(i), goes.GetText(names(i))
+            Next i
+        End If
+    ElseIf Len(email) > 0 And LCase$(email) <> LCase$(goes.GetText("Email")) And Len(goes.GetText("Email")) > 0 Then
+        changes.Add "LastConfirmed", stays.GetText("LastConfirmed")
+    End If
+    changes.Add "PreviousEmails", OtherEmails(stays, goes, email)
+    changes.Add "Updated", CB_Schema.Today()
+
+    store.BackUp
+    store.BeginChange
+    On Error GoTo Failed
+    store.Update "People", staysId, changes
+    store.Update "People", goesId, CB_Schema.RowOf("Status", "Merged", "MergedInto", staysId, "IsPrimary", "no", "Updated", CB_Schema.Today())
+    CB_Merge.PointListings store, goesId, staysId
+    If primary Then
+        Set people = store.RowsWith("People", "AmicusID", target)
+        For i = 1 To people.Count
+            If people.Item(i).Item("PersonID") <> staysId And CB_Schema.IsYes(people.Item(i).GetText("IsPrimary")) Then
+                store.Update "People", people.Item(i).Item("PersonID"), CB_Schema.RowOf("IsPrimary", "no")
+            End If
+        Next i
+    End If
+    CB_Schema.LogChange store, "merge", CB_Schema.ShowId("People", goesId) & " into " & CB_Schema.ShowId("People", staysId), CB_Edit.PersonText(stays) & " | " & CB_Edit.PersonText(goes), CB_Edit.PersonText(store.Find("People", staysId))
+    If bothAmici Then CB_Merge.MergeAmici store, other, target
+    store.CommitChange
+
+    said = CB_Schema.ShowId("People", goesId) & " is now part of " & Trim$(CB_Schema.ShowId("People", staysId) & " " & CB_Text.FullName(changes)) & ", with the case history of both."
+    If bothAmici Then
+        said = said & " " & CB_Schema.ShowId("Amici", other) & " is now part of " & CB_Schema.ShowId("Amici", target) & "."
+    ElseIf other > 0 Then
+        If Not HasPeople(store, other) Then said = said & " " & AmicusText(store.Find("Amici", other)) & " has no other contact now."
+    End If
+    Apply = said
+    Exit Function
+Failed:
+    failure = Err.Description
+    store.UndoChange
+    Fail failure & " Nothing was merged."
+End Function
+
+Private Function HasPeople(ByVal store As Object, ByVal amicusId As Long) As Boolean
+    Dim people As Collection, i As Long
+    Set people = store.RowsWith("People", "AmicusID", amicusId)
+    For i = 1 To people.Count
+        If people.Item(i).GetText("Status") <> "Merged" Then HasPeople = True
+    Next i
+End Function
