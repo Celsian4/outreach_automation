@@ -486,6 +486,10 @@ def test_empty_query_ranks_nothing(tmp_path, emb):
     ('"Free  Silver" "free silver"', ["Free Silver"], []),    # said twice
     ('silver "coinage', [], ["silver", "coinage"]),           # a quote never closed
     ('"" "*" "_" wool', [], ["wool"]),                        # nothing to look for between them
+    ('5" and 8" guns "free silver"', ["free silver"], ["guns"]),              # inches
+    ('"foo \u201cfree silver\u201d baz" wool', ["foo \u201cfree silver\u201d baz"], ["wool"]),   # quotes in quotes
+    ('\u201cfree silver" wool', ["free silver"], ["wool"]),   # one of each
+    ('"wool\0tariff"', ["wool tariff"], []),
     ("Lincoln's 'free silver'", [], ["Lincoln", "free", "silver"]),
 ])
 def test_quoted_phrases_are_read_from_the_query(query, phrases, words):

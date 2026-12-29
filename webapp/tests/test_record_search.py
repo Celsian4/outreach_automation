@@ -788,8 +788,8 @@ def test_quoted_words_are_required_and_the_page_says_so(rec):
 
 def test_quoted_words_found_nowhere_say_how_to_widen(rec):
     page = results(rec, q='"tariff <b>zebra" "wool" wool').text
-    assert CARD not in page and "Nothing matched" not in page
-    assert "No passage in the sources and years chosen has \u201ctariff &lt;b&gt;zebra\u201d and \u201cwool\u201d. Take the quotes off to search by topic." in page
+    assert CARD not in page
+    assert "Nothing matched with \u201ctariff &lt;b&gt;zebra\u201d and \u201cwool\u201d required. Take the quotes off, or widen what is searched." in page
 
 
 def test_the_form_says_what_quotes_do(rec):

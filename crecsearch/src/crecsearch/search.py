@@ -31,7 +31,10 @@ MAX_QUERY_WORDS = 64
 RRF_K = 60
 _FTS_OPERATORS = {"AND", "OR", "NOT", "NEAR"}
 _WORD = re.compile(r"\w+")
-_QUOTED = re.compile('["\u201c\u201d\u201e]([^"\u201c\u201d\u201e]*)["\u201c\u201d\u201e]')  # straight or curly
+# What stands between two quotes: straight ones, else curly ones, else one of each. A mark right
+# after a digit opens nothing: it is inches (5" guns).
+_QUOTED = re.compile('(?<!\\d)(?:"([^"]*)"|[\u201c\u201e]([^\u201c\u201d\u201e]*)[\u201c\u201d]'
+                     '|["\u201c\u201d\u201e]([^"\u201c\u201d\u201e]*)["\u201c\u201d\u201e])')
 _MARK_ON, _MARK_OFF = "", ""  # private-use: never a word character
 _SCAN_ROWS = 65536  # rows scored at a time, to bound memory on big shards
 MAX_KEPT_ROWS = 200_000  # above-threshold meaning rows kept per search (best first), to bound memory
@@ -146,8 +149,8 @@ def query_phrases(query: str) -> list[str]:
     """What the query has in quotes, straight or curly, in order and once each: words every result
     must have, in a row. A quote that is never closed, or has no word in it, asks for nothing."""
     seen: dict[str, str] = {}
-    for inside in _QUOTED.findall(query[:MAX_QUERY_CHARS]):
-        phrase = " ".join(inside.split())
+    for found in _QUOTED.findall(query[:MAX_QUERY_CHARS]):
+        phrase = " ".join("".join(found).replace("\0", " ").split())  # SQLite ends a text at a NUL
         if any(ch.isalnum() for ch in phrase):
             seen.setdefault(phrase.lower(), phrase)
     return list(seen.values())

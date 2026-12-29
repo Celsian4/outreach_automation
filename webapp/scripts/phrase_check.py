@@ -58,3 +58,7 @@ def main(argv=None) -> int:
                       f"{len(without)} without it, {other} in another form", flush=True)
     print("OK" if not wrong else f"WRONG: {wrong} passages shown without the phrase")
     return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
