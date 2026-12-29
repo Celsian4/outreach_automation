@@ -138,7 +138,12 @@ Public Sub Dress(ByVal ctls As Object, ByVal windowWidth As Single, ByVal bandHe
         Set c = ctls.Item(i)
         Select Case Left$(c.Name, 3)
         Case "txt", "cbo", "lst"
-            If c.Font.Name <> "Consolas" And c.Font.Name <> "Segoe UI" Then SetFont c, "Segoe UI", 9
+            If Left$(c.Name, 3) = "lst" Then
+                c.IntegralHeight = False     ' or the list trims its height to fit the new font
+                SetFont c, "Segoe UI", 8     ' about as many rows as before
+            ElseIf c.Font.Name <> "Consolas" And c.Font.Name <> "Segoe UI" Then
+                SetFont c, "Segoe UI", 9
+            End If
             c.BackColor = White()
             c.ForeColor = Ink()
             c.SpecialEffect = 0          ' flat, then a single line: in this order

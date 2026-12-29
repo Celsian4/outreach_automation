@@ -37,6 +37,7 @@ Public BorderColor As Long
 Public BorderStyle As Long
 Public SpecialEffect As Long
 Public Tag As String
+Public IntegralHeight As Boolean ' a real list trims its own height to whole rows when this is on
 Public ZOrdered As Long          ' what ZOrder was given (1 = to the back), -1 for never
 Public Parent As Object          ' the window or frame it is on
 Public Controls As TMFakeControls   ' of a frame only
@@ -57,6 +58,7 @@ Private Sub Class_Initialize()
     Enabled = True
     mListIndex = -1
     ZOrdered = -1
+    IntegralHeight = True
     SpecialEffect = 2             ' sunken, as text boxes start
     Set Font = New TMFakeFont
     Set Listed = New Collection

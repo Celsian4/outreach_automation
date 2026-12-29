@@ -21,15 +21,8 @@ Private mFinder As CBFinder      ' Nothing = read the book again at the next let
 
 ' ---------------------------------------------------------------- layout
 
-Private Function AddButton(ByVal controlName As String, ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.CommandButton
-    Dim b As MSForms.CommandButton
-    Set b = Me.Controls.Add("Forms.CommandButton.1", controlName, True)
-    b.Caption = caption
-    b.Left = x
-    b.Top = y
-    b.Width = w
-    b.Height = 22
-    Set AddButton = b
+Private Function AddButton(ByVal controlName As String, ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
+    Set AddButton = TM_Look.AddButton(Me.Controls, controlName, caption, x, y, w, 22, kind)
 End Function
 
 Private Sub AddLabel(ByVal caption As String, ByVal x As Single, ByVal y As Single, ByVal w As Single)
@@ -113,7 +106,7 @@ Private Sub UserForm_Initialize()
     AddText "txtTags", "Tags ( ; )", 310, 106, 376, 18
     AddText "txtAliases", "Other names", 310, 130, 376, 18
     AddText "txtNotes", "Notes", 310, 154, 376, 44
-    Set btnSave = AddButton("btnSave", "Save amicus", 378, 204, 90)
+    Set btnSave = AddButton("btnSave", "Save amicus", 378, 204, 90, "main")
     Set btnProfile = AddButton("btnProfile", "Show profile", 474, 204, 90)
 
     Set lstPeople = AddList("lstPeople", "44;150;180", 310, 236, 444, 70)
@@ -129,7 +122,7 @@ Private Sub UserForm_Initialize()
     AddTick "chkConfirmed", "Confirmed today", 600, 386, 110
     AddText "txtPersonNotes", "Notes", 310, 410, 376, 18
     Set btnNewPerson = AddButton("btnNewPerson", "New person", 378, 434, 90)
-    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 474, 434, 90)
+    Set btnSavePerson = AddButton("btnSavePerson", "Save person", 474, 434, 90, "main")
     Set btnClose = AddButton("btnClose", "Close", 674, 434, 80)
 
     Set lblStatus = Me.Controls.Add("Forms.Label.1", "lblStatus", True)
@@ -137,6 +130,10 @@ Private Sub UserForm_Initialize()
     lblStatus.Top = 434
     lblStatus.Width = 260
     lblStatus.Height = 28
+    Me.BackColor = TM_Look.White()
+    TM_Look.Dress Me.Controls, Me.InsideWidth, 32
+    TM_Look.Strong Me.Controls("lblFind10x10")
+    TM_Look.Strong Me.Controls("lblName310x10")
     ShowAmicus 0
     ShowFound False                       ' reads the book now, so the first letter is as quick as the rest
 End Sub

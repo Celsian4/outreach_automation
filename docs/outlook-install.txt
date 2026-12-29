@@ -1,0 +1,77 @@
+TemplateMerge, email viewer and Contact Book: one clean install
+================================================================
+TemplateMerge 2026-12-29 and Contact Book 2026-12-29.2, for classic Outlook.
+
+You start with an empty Project1 and add everything once, so nothing old is left
+behind and you don't have to remove modules one by one. The old project is kept as
+a file, so you can go back. Your contact book, workbooks and emails are not touched.
+
+
+A. BEFORE YOU START
+1. If the Contact Book has an import waiting ("Import under review" isn't "none"),
+   finish it: check the Review sheet and press Apply import.
+2. Close the Contact Book window. Copy your .accdb file, and the "... sheets.xlsx"
+   beside it, to a safe place.
+3. Right-click this ZIP, choose Properties, tick Unblock if it is there, press OK,
+   and unzip it to a new folder.
+
+
+B. START WITH AN EMPTY PROJECT
+1. If you keep other macros of your own in Project1, export them first (Alt+F11,
+   right-click each one, Export File) and import them again after part C.
+2. Quit Outlook completely.
+3. Press Windows+R, type  %APPDATA%\Microsoft\Outlook  and press Enter.
+4. Rename VbaProject.OTM to VbaProject-old.OTM. (If Windows says it is in use,
+   Outlook is still closing: wait a minute.)
+5. Start Outlook and press Alt+F11. Project1 is there, empty.
+
+To go back at any time: quit Outlook, delete or rename the new VbaProject.OTM,
+rename VbaProject-old.OTM back to VbaProject.OTM, and start Outlook.
+
+
+C. PUT THE CODE IN
+1. Make four forms. For each: Insert > UserForm, press F4, set (Name), press F7,
+   delete everything in the code pane, and paste the whole of the matching file from
+   the "forms" folder (open it in Notepad, Ctrl+A, Ctrl+C).
+       TMForm       from TMForm.txt
+       TMViewForm   from TMViewForm.txt
+       CBHome       from CBHome.txt
+       CBForm       from CBForm.txt
+   Leave the forms themselves empty: the code adds the buttons.
+2. Open the "modules" folder, select all the files (Ctrl+A) and drag them onto
+   Project1. You should then have @BAS@ modules and @CLS@ class modules.
+3. Debug > Compile Project1. No message means it is fine. If a line is highlighted,
+   send me a screenshot of it.
+4. Ctrl+S.
+5. Tools > Digital Signature > Choose, pick the certificate you used before, OK, OK,
+   Ctrl+S.
+6. Quit Outlook and start it again. The TemplateMerge and Contact Book buttons you
+   already have should still work. If one doesn't, add it again: File > Options >
+   Quick Access Toolbar > Macros, Project1.TemplateMerge or Project1.ContactBook.
+
+
+D. SELF-TESTS
+1. TemplateMerge: the title says version 2026-12-29. Press Self-test. If it asks for
+   cases.txt, pick the one in the "self-test" folder. You want "Passed 892 of 892;
+   failed 0" and, further down, "Office checks: passed 2; failed 0".
+2. Contact Book: the title says version 2026-12-29.2. Press Self-test. It takes a few
+   minutes and Outlook doesn't respond while it runs. You want "failed 0" on the Tests
+   line and "Access file: same as expected". Copy the text and send it to me.
+
+
+E. THE NEW LOOK (it hasn't been seen in real Outlook yet)
+1. Take a screenshot of each window: TemplateMerge, View emails, Contact Book, and
+   Find or edit.
+2. In TemplateMerge press Tab a few times. You should see which button it is on, and
+   it should skip the pale ones.
+3. Open View emails and, before clicking anything, press the right arrow key. It
+   should show the next email.
+If buttons show a raised or cut-off edge: open TM_Look, change True to False on the
+line that starts "Private Const FLAT_BUTTONS", then repeat C3 to C6. This changes all
+four windows, and the colors stay.
+
+
+F. YOUR CONTACT BOOK
+Press New or open book if it isn't already shown, and choose your .accdb as usual.
+What is new: Use these columns, Merge two people, Apply people merge, and Find or edit
+searches as you type. contactbook-install.md explains the buttons.

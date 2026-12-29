@@ -6,10 +6,10 @@ for the sheets you review (`Contact Book sheets.xlsx`, made beside the database)
 isn't needed, no Excel macro runs, everything stays on the PC, and it never sends email. Allow about
 15 minutes.
 
-**TemplateMerge has to be there first, in version 2026-12-28 or later**, because the Contact Book uses
+**TemplateMerge has to be there first, in version 2026-12-29 or later**, because the Contact Book uses
 some of its modules. The title bar of the TemplateMerge window shows the version. If yours is older,
-[download this one](https://github.com/Celsian4/outreach_automation/archive/refs/heads/feature/email-viewer.zip)
-and follow [its update steps](https://github.com/Celsian4/outreach_automation/blob/feature/email-viewer/templatemerge/docs/vba-install.md#updating-to-a-new-version).
+[download this one](https://github.com/Celsian4/outreach_automation/archive/refs/heads/feature/window-look.zip)
+and follow [its update steps](https://github.com/Celsian4/outreach_automation/blob/feature/window-look/templatemerge/docs/vba-install.md#updating-to-a-new-version).
 If you do both in one sitting, sign once, at the end.
 
 ## 1. Get the files
@@ -42,8 +42,8 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt` and a `modules` folder.
    | Another `CB...` name | Drag in the file with that name |
    | `MSForms....` | A window's code was pasted into a module. Paste it into a form made with **Insert > UserForm** |
 
-   *Method or data member not found* on a line with `TM_Excel.` or `TM_Win.` means TemplateMerge is
-   older than 2026-12-28. *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
+   *Variable not defined* at `TM_Look`, or *Method or data member not found* on a line with `TM_Excel.`
+   or `TM_Win.`, means TemplateMerge is older than 2026-12-29. *Ambiguous name detected*, or a module whose name ends in an extra `1`, means a file was imported
    twice: remove the copy. For any other message, send a screenshot of the highlighted line.
 5. Press **Ctrl+S**, then sign the project as you did for TemplateMerge: **Tools > Digital
    Signature... > Choose...**, pick the certificate, **OK**, **Ctrl+S**. Restart Outlook.

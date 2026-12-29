@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_Main"
 Option Explicit
 
 Private Const APP As String = "ContactBook"
-Private Const APP_VERSION As String = "2026-12-29"       ' change it with every new install file
+Private Const APP_VERSION As String = "2026-12-29.2"       ' change it with every new install file
 Private Const CANCELLED As String = "Cancelled."
 Private Const REVIEW_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply import."
 Private Const EDITED As String = "Edit the sheets in Excel, then press Save those sheets."

@@ -34,20 +34,13 @@ Private mRunning As Boolean
 
 ' ---------------------------------------------------------------- layout
 
-Private Function AddButton(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.CommandButton
-    Dim b As MSForms.CommandButton
-    Set b = Me.Controls.Add("Forms.CommandButton.1", controlName, True)
-    b.Caption = text
-    b.Left = x
-    b.Top = y
-    b.Width = w
-    b.Height = 24
-    Set AddButton = b
+Private Function AddButton(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
+    Set AddButton = TM_Look.AddButton(Me.Controls, controlName, text, x, y, w, 24, kind)
 End Function
 
 ' A button in the block: line 1 to 6, place 1 to 3.
-Private Function InBlock(ByVal controlName As String, ByVal text As String, ByVal line As Long, ByVal place As Long) As MSForms.CommandButton
-    Set InBlock = AddButton(controlName, text, 12 + (place - 1) * 172, 90 + (line - 1) * 28, 164)
+Private Function InBlock(ByVal controlName As String, ByVal text As String, ByVal line As Long, ByVal place As Long, Optional ByVal kind As String = "quiet") As MSForms.CommandButton
+    Set InBlock = AddButton(controlName, text, 12 + (place - 1) * 172, 90 + (line - 1) * 28, 164, kind)
 End Function
 
 Private Function AddLabel(ByVal controlName As String, ByVal text As String, ByVal x As Single, ByVal y As Single, ByVal w As Single) As MSForms.Label
@@ -87,7 +80,7 @@ Private Sub UserForm_Initialize()
     Set btnTwoPeople = InBlock("btnTwoPeople", "Merge two people", 4, 1)
     Set btnApplyPeople = InBlock("btnApplyPeople", "Apply people merge", 4, 2)
     Set btnRules = InBlock("btnRules", "List rules", 5, 1)
-    Set btnList = InBlock("btnList", "Build list", 5, 2)
+    Set btnList = InBlock("btnList", "Build list", 5, 2, "main")
     Set btnExport = InBlock("btnExport", "Export", 5, 3)
     Set btnTables = InBlock("btnTables", "Cases, tags, settings", 6, 1)
     Set btnSaveTables = InBlock("btnSaveTables", "Save those sheets", 6, 2)
@@ -106,6 +99,13 @@ Private Sub UserForm_Initialize()
 
     Set btnSelfTest = AddButton("btnSelfTest", "Self-test", 12, 446, 80)
     Set btnClose = AddButton("btnClose", "Close", 440, 446, 80)
+    Me.BackColor = TM_Look.White()
+    TM_Look.Dress Me.Controls, Me.InsideWidth, 84
+    TM_Look.Strong lblBook
+    TM_Look.Strong lblCase
+    TM_Look.Strong lblImport
+    TM_Look.Strong lblList
+    TM_Look.Heading lblStatus
     ShowWhatIsOpen
 End Sub
 
@@ -131,25 +131,25 @@ Private Sub SetRunning(ByVal running As Boolean)
     Dim ready As Boolean
     ready = Not running
     mRunning = running
-    btnOpenBook.Enabled = ready
-    btnChooseCase.Enabled = ready
-    btnFind.Enabled = ready
-    btnImport.Enabled = ready
-    btnColumns.Enabled = ready
-    btnApplyImport.Enabled = ready
-    btnShowSheets.Enabled = ready
-    btnDuplicates.Enabled = ready
-    btnMerges.Enabled = ready
-    btnTwoPeople.Enabled = ready
-    btnApplyPeople.Enabled = ready
-    btnCheck.Enabled = ready
-    btnRules.Enabled = ready
-    btnList.Enabled = ready
-    btnExport.Enabled = ready
-    btnTables.Enabled = ready
-    btnSaveTables.Enabled = ready
-    btnSelfTest.Enabled = ready
-    btnClose.Enabled = ready
+    TM_Look.SetEnabled btnOpenBook, ready
+    TM_Look.SetEnabled btnChooseCase, ready
+    TM_Look.SetEnabled btnFind, ready
+    TM_Look.SetEnabled btnImport, ready
+    TM_Look.SetEnabled btnColumns, ready
+    TM_Look.SetEnabled btnApplyImport, ready
+    TM_Look.SetEnabled btnShowSheets, ready
+    TM_Look.SetEnabled btnDuplicates, ready
+    TM_Look.SetEnabled btnMerges, ready
+    TM_Look.SetEnabled btnTwoPeople, ready
+    TM_Look.SetEnabled btnApplyPeople, ready
+    TM_Look.SetEnabled btnCheck, ready
+    TM_Look.SetEnabled btnRules, ready
+    TM_Look.SetEnabled btnList, ready
+    TM_Look.SetEnabled btnExport, ready
+    TM_Look.SetEnabled btnTables, ready
+    TM_Look.SetEnabled btnSaveTables, ready
+    TM_Look.SetEnabled btnSelfTest, ready
+    TM_Look.SetEnabled btnClose, ready
     DoEvents
 End Sub
 

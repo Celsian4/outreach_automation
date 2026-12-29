@@ -25,6 +25,7 @@ Public Function RunHome() As String
     CB_TestScreens.Begin
     Set mHome = New CBHome
     Layout
+    Look
     Presses
     RunHome = CB_T.Summary()
     Exit Function
@@ -49,13 +50,35 @@ Private Sub Layout()
     Set items = mHome.Host.Controls.Items
     For i = 1 To items.Count
         Set c = items.Item(i)
-        CB_T.Truth c.Left >= 0 And c.Left + c.Width <= mHome.Host.InsideWidth() And c.Top >= 0 And c.Top + c.Height <= mHome.Host.InsideHeight(), c.Name & " fits in the window"
+        If InPlace(c) Then CB_T.Truth c.Left >= 0 And c.Left + c.Width <= mHome.Host.InsideWidth() And c.Top >= 0 And c.Top + c.Height <= mHome.Host.InsideHeight(), c.Name & " fits in the window"
         For j = i + 1 To items.Count
             Set d = items.Item(j)
-            If c.Left < d.Left + d.Width And d.Left < c.Left + c.Width And c.Top < d.Top + d.Height And d.Top < c.Top + c.Height Then CB_T.Truth False, c.Name & " covers " & d.Name
+            If InPlace(c) And InPlace(d) Then If c.Left < d.Left + d.Width And d.Left < c.Left + c.Width And c.Top < d.Top + d.Height And d.Top < c.Top + c.Height Then CB_T.Truth False, c.Name & " covers " & d.Name
         Next j
     Next i
     CB_T.Truth mHome.Ctl("txtResult").Locked And mHome.Ctl("txtResult").MultiLine, "the answers can be read and copied, not changed"
+End Sub
+
+' A button is checked by its frame, and the band lies behind the labels on purpose.
+Private Function InPlace(ByVal c As Object) As Boolean
+    InPlace = c.Name <> "lblBand" And Left$(c.Name, 3) <> "btn"
+End Function
+
+Private Sub Look()
+    Dim names As Variant, i As Long, b As Object, places As String
+    CB_T.Start "Look"
+    names = Split(BUTTONS & "|btnSelfTest|btnClose", "|")
+    For i = 0 To UBound(names)
+        Set b = mHome.Ctl(names(i))
+        CB_T.EqNote b.Parent.Name, "fra" & names(i), "in its own frame"
+        CB_T.Truth b.Left < 0 And b.Top < 0 And b.Left + b.Width > b.Parent.Width And b.Top + b.Height > b.Parent.Height, names(i) & " hides its edge"
+    Next i
+    Set b = mHome.Ctl("btnList").Parent
+    CB_T.EqNote b.Left & " " & b.Top & " " & b.Width & " " & b.Height, "184 202 164 24", "Build list is where it was"
+    CB_T.Eq Hex$(mHome.Ctl("btnList").BackColor) & " " & Hex$(mHome.Ctl("btnExport").BackColor), "4F3116 FFFFFF"
+    CB_T.Eq Hex$(mHome.Host.BackColor) & " " & Hex$(mHome.Ctl("lblBand").BackColor) & " " & mHome.Ctl("lblBand").Height, "FFFFFF 4F3116 84"
+    CB_T.EqNote Hex$(mHome.Ctl("lblBook").ForeColor) & " " & Hex$(mHome.Ctl("lblBook").BackColor), "FFFFFF 4F3116", "readable on the band"
+    CB_T.Eq mHome.Ctl("lblStatus").Font.Name & " " & mHome.Ctl("txtResult").Font.Name, "Georgia Segoe UI"
 End Sub
 
 Private Sub Presses()
@@ -121,7 +144,7 @@ End Sub
 ' Called by the stand-in for the search window while Find or edit runs.
 Public Sub TryWhileBusy()
     Dim cancelIt As Integer
-    mSeen = "Export " & IIf(mHome.Ctl("btnExport").Enabled, "on", "off")
+    mSeen = "Export " & IIf(mHome.Ctl("btnExport").Enabled, "on", "off") & IIf(mHome.Ctl("btnExport").Parent.Enabled, " but not its frame", "")
     mHome.UserForm_QueryClose cancelIt, 0
     mSeen = mSeen & IIf(cancelIt <> 0, ", still open", ", closed")
     mHome.btnClose_Click
