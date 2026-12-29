@@ -222,6 +222,18 @@ def test_words_sit_on_their_ink_when_the_page_was_trimmed_after_scanning(tmp_pat
     assert the.y0 == pytest.approx((plain["The"].y0 * 792 - (792 - 760)) / 660, abs=0.0002)
 
 
+@pytest.mark.skipif(not can_render(), reason="needs pypdfium2 and pillow")
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_a_page_stored_turned_gets_no_highlight(turn):
+    """A page stored on its side is shown upright, but its letters are still measured on the
+    unturned sheet: boxes from them would light the wrong part of the picture. No words are read
+    from such a page, so the passage is not placed and the page is shown without a highlight."""
+    pdf = make_pdf([PRINTED], rotate=turn)
+    assert page_count(pdf) == 1
+    assert page_words(pdf, 0) == []
+    assert place(PRINTED.replace("\n", " "), [], page_words(pdf, 0)) is None
+
+
 # ---- a part of a passage is believed only where a page break explains the rest ----------------
 
 FILL = [[f"fill{line}x{n}" for n in range(9)] for line in range(8)]   # lines of words found nowhere else

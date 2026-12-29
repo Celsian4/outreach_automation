@@ -90,10 +90,11 @@ class FakeEmbedder:
         return self._one(text)
 
 
-def make_pdf(pages: list[str], *, crop: tuple[float, float, float, float] | None = None) -> bytes:
+def make_pdf(pages: list[str], *, crop: tuple[float, float, float, float] | None = None, rotate: int = 0) -> bytes:
     """A minimal hand-written PDF of Helvetica text, one text line per "\\n"-separated line of
     each page (no pypdf needed). `crop`: a CropBox (left, bottom, right, top) for every page,
-    as scans trimmed after scanning have."""
+    as scans trimmed after scanning have. `rotate`: a quarter turn or more (90, 180, 270) that
+    every page is stored with."""
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", None,
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
@@ -106,6 +107,7 @@ def make_pdf(pages: list[str], *, crop: tuple[float, float, float, float] | None
         objs.append(f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}\nendstream")
         content = len(objs)
         box = f"/CropBox [{' '.join(format(v, 'g') for v in crop)}] " if crop else ""
+        box += f"/Rotate {rotate} " if rotate else ""
         objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {box}"
                     f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content} 0 R >>")
         kids.append(f"{len(objs)} 0 R")

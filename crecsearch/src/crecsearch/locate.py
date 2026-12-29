@@ -101,6 +101,10 @@ def page_words(pdf: bytes, page: int) -> list[Word]:
 
 
 def _words(sheet, chars) -> list[Word]:
+    if sheet.get_rotation():
+        # shown turned, measured unturned: boxes would light the wrong part of the picture, and no
+        # highlight is better than a wrong one
+        return []
     width, height = sheet.get_width(), sheet.get_height()
     # The picture shows the page's crop box, and a letter's box is measured from the corner of the
     # whole scan: many bound-Record PDFs are trimmed a few points in from each edge.
