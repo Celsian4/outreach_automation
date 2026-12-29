@@ -260,3 +260,11 @@ def test_after_the_warm_up_the_first_correction_counts_nothing_again(data_dir, c
     assert save(c, TEXT.replace("growers", "zebra growers")).json()["applied"]
     assert c.get("/record/corrections").status_code == 200
     assert counted == []
+
+
+def test_a_corrected_phrase_is_found_in_quotes_and_the_misread_one_is_not(ann):
+    text = pane(ann, "rec-other")["correct"]["text"]
+    assert "<mark>public documents</mark>" in ann.get("/record/results", params={"q": '"public documents"'}).text
+    assert save(ann, text.replace("public documents", "public zebras"), "rec-other").json()["applied"]
+    assert "<mark>public zebras</mark>" in ann.get("/record/results", params={"q": '"public zebras"'}).text
+    assert "<mark>" not in ann.get("/record/results", params={"q": '"public documents"'}).text

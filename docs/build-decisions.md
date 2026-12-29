@@ -688,3 +688,11 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 - Corrections Ruling: what the index holds (passages per year, chambers) is not counted again after a correction: it is tied to the passage table in memory, which corrections carry over — on the Mac's real index that count took 2 to 4.5 s on the next page.
 - Corrections Known limit: the server mounts the index folder read-only for the site, so corrections there are saved but wait until that mount is changed.
 - Corrections Known limit: `redate_globe.py` leaves a unit with a corrected passage as it is and lists it.
+
+## Words in quotes (2026-12-29; Carter: "if a user uses quotes around a phrase, that should be treated as a necessary keyword match"; replaces W10 above)
+- Q1: Ruling: only passages that have every quoted phrase are ranked, by meaning and by exact words, at every setting of How to match — two phrases must be in the same passage, not just the same debate — cost if wrong: a debate that has the phrases in different passages is not found.
+- Q2: Ruling: quoted words match as the keyword index matches them: in a row and in order, but case, accents, punctuation and word endings aside ("tariff" finds "tariffs") — a letter-for-letter check would read the text of every match from a 13 GB file — cost if wrong: a few results have another form of the word.
+- Q3: Ruling: common words count inside quotes; straight and curly double quotes both work, single quotes do not (apostrophes); a mark right after a digit is inches (5" guns), not a quote; a quote never closed asks for nothing — cost if wrong: none.
+- Q4: Ruling: a phrase is lit up whole, its words elsewhere are not, and the excerpt opens at the phrase; the page says what it required — cost if wrong: none.
+- Q5: Ruling: the match cutoff is relative to the best passage among those that have the phrases — the search behaves as if the index held no others — cost if wrong: "N of M passages are on your topic" is counted against a lower best than without quotes.
+- A phrase misread by the OCR, or cut by the end of a passage, is not found.

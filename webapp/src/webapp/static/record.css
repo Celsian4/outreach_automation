@@ -48,6 +48,7 @@ html:not(.js) .js-only { display: none !important; }   /* controls that only the
 .band { background: var(--band); padding: 24px; border-bottom: 1px solid var(--line); }
 .search { max-width: 1312px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .ask { font: 600 32px/1.1 var(--serif); }
+.ask-hint { margin: 0; font-size: 14px; color: var(--muted); }
 .ask-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
 .ask-row textarea { flex: 999 1 420px; min-width: 0; min-height: 56px; font-size: 17px; padding: 12px 14px;
                     border: 2px solid var(--navy); border-radius: 8px; background: #fff; resize: vertical; }

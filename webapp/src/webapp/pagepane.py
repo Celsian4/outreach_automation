@@ -35,7 +35,6 @@ from crecsearch.index import IndexMissing
 from crecsearch.locate import page_count, page_words, place
 from crecsearch.model import Passage
 from crecsearch.pagecache import PageLink, PdfCache, can_render, page_link
-from crecsearch.search import query_words
 
 from webapp.search import MAX_QUERY, RecordSearch, marked
 
@@ -101,8 +100,7 @@ class PagePane:
         text, then asks again without `quick`). `original`: the text as it was misread, when
         `passage` holds the corrected one: the PDF's own words have the same misreadings, so the
         passage is looked for on the page by them."""
-        words = query_words(q[:MAX_QUERY])
-        spans = search_mod.highlights([passage.text], words)[0] if words else []
+        spans = search_mod.highlights([passage.text], search_mod.highlight_terms(q))[0]
         link = passage.pdf_url if passage.pdf_url.startswith("https://") else None
         out = {"kind": "text", "citation": passage.citation, "pdf_url": link, "text": str(marked(passage.text, spans)),
                "page": None, "pages": None, "image": None, "bands": [], "marks": [], "note": None,
@@ -137,7 +135,7 @@ class PagePane:
                 return {**out, "note": NO_IMAGE}
             on_page, placed = page_words(pdf, shown), None
             if original is not None and original != passage.text:
-                placed = place(original, search_mod.highlights([original], words)[0] if words else [], on_page)
+                placed = place(original, search_mod.highlights([original], search_mod.highlight_terms(q))[0], on_page)
             placed = placed or place(passage.text, spans, on_page)
         except Exception as exc:  # not a PDF the renderer can read: don't keep it
             log.info("PDF for %s not read: %s", passage.passage_id, exc)

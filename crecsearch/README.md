@@ -110,6 +110,12 @@ a link to the page's PDF. It only reads the index, so it works while a build is 
 `-n 25` (debates shown, default 10), `--from 1890 --to 1900`, `--chamber senate` (or house;
 repeat for both), `--passages 3` (up to 3 passages per debate), `--width 600` (excerpt
 length), `--meaning 40` (lean more on exact words; 100 is meaning only, 0 keywords only).
+
+Words in double quotes are required: only passages that have them, in that order, are listed
+(endings aside, so "tariff" also finds "tariffs"). Terminal takes the outer quotes for itself, so
+put single quotes around the whole search:
+`crecsearch search '"interstate commerce" railroad rates'`.
+
 In Terminal, Command-click a citation or a PDF link to open the page's PDF. The first search after opening Terminal loads the model and is slower.
 
 With the Statutes at Large in the index, a search prints two lists, "Congressional Record:" and
@@ -132,7 +138,8 @@ search> quit
 
 A line takes the same options as `crecsearch search`. Options on a line apply to that search
 only; options given when you start the session (`--from 1890 --to 1940` above) hold for every
-line that doesn't give its own. The up and down arrows step through earlier searches. `help`
+line that doesn't give its own. Double quotes work as they are here: every passage listed for the
+second search above has "interstate commerce" in it. The up and down arrows step through earlier searches. `help`
 lists the options, Ctrl-C stops a search that is taking too long, and `quit` or Ctrl-D ends the
 session. Each search reads the index afresh, so units a running build adds show up as you go.
 
@@ -409,7 +416,17 @@ This leaves the main index alone. To search both together, with nothing running 
 
     .venv/bin/python crecsearch/scripts/add_source_index.py ~/CRECSearch-globe-ocr ~/CRECSearch globe-paddle
 
+PDFs found later go through `crecsearch/notebooks/globe_ocr_index_colab.ipynb`: put them in
+`globe-added/pdfs` on Drive and run its three cells on an L4. It reads the pages, imports and
+embeds them in one go. Then unpack `globe-added/index` to a folder of its own and add it the same
+way; `add_source_index.py` leaves what is already there alone.
+
 Every page is kept. Roman-numbered pages (indexes, appropriations lists) have the chamber `index`
 and pages with no readable number `unnumbered`; `search --no-index-pages` leaves both out.
 `globe` (Internet Archive's scans) holds the same debates, so searching both sources shows many twice:
 name one with `--source`.
+
+To keep the older text only where the newer has gaps, take out what is covered, page by page
+(back up `~/CRECSearch` first; `--dry-run` only prints the table):
+
+    .venv/bin/python crecsearch/scripts/drop_covered.py ~/CRECSearch globe globe-paddle --dry-run

@@ -183,6 +183,24 @@ def test_remove_source_leaves_others_untouched(ix):
     ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
 
 
+def test_remove_passages_keeps_the_rest_of_their_unit(ix):
+    all_ = add(ix, f.unit("K", day=date(2001, 1, 1)), ["silver coinage", "gold"], ["more silver"])
+    all_.update(add(ix, f.unit("L", day=date(2002, 1, 1)), ["silver mines"], seed=1))
+    ix.flush_shards()
+    add(ix, f.unit("P", day=date(2001, 5, 1)), ["silver pending"], seed=2)
+    ids = {r[1]: r[0] for r in ix.conn.execute("SELECT id, text FROM passages")}
+    gone = [ids["silver coinage"], ids["more silver"], ids["silver pending"]]
+    assert ix.remove_passages(gone) == 3
+    ix.flush_shards()
+    left = {r[0]: r[1] for r in ix.conn.execute("SELECT text, passage_id FROM passages")}
+    assert set(left) == {"gold", "silver mines"}
+    assert same(shard_map(ix), {p: all_[p] for p in left.values()})
+    assert _counts(ix) == {"units": 3, "debates": 2, "passages": 2}  # a unit emptied is still known
+    assert {p.text for p in ix.passages([r for r, _ in ix.fts(["silver"], ALL, 10)])} == {"silver mines"}
+    ix.conn.execute("INSERT INTO passages_fts(passages_fts, rank) VALUES('integrity-check', 1)")
+    assert ix.remove_passages(gone) == 0 and ix.remove_passages([]) == 0
+
+
 def test_remove_source_year_range(ix):
     expect = {}
     for i, year in enumerate((1990, 1991, 1992, 1993)):
@@ -1032,3 +1050,33 @@ def test_passage_meta_passage_and_chambers(fts_corpus):
     assert fts_corpus.passage("nope") is None
     assert fts_corpus.chambers() == {"CRECB-scanned": {"senate", "house"}, "globe": {"house"},
                                      "statutes": {"public-law"}}
+
+
+def test_required_phrases_must_all_be_in_a_match(ix):
+    add(ix, f.unit("U1"), ["free silver coinage", "silver that is free", "free silver and the gold standard",
+                           "the gold standard alone"])
+
+    def texts(terms, phrases, flt=ALL):
+        return sorted(p.text for p in ix.passages([r for r, _ in ix.fts(terms, flt, 10, phrases=phrases)]))
+
+    assert texts([], ["free silver"]) == ["free silver and the gold standard", "free silver coinage"]
+    assert texts(["gold"], ["free silver"]) == ["free silver and the gold standard", "free silver coinage"]
+    assert texts([], ["free silver", "gold standard"]) == ["free silver and the gold standard"]
+    assert texts(["free"], ["silver gold"]) == []
+    assert texts([], ["free silver"], IndexFilters(sources={"globe"})) == []
+
+
+def test_phrase_rows_are_every_passage_with_all_the_phrases(ix):
+    add(ix, f.unit("U1"), ["free silver coinage", "silver that is free", "free silver and the gold standard"])
+    by_text = {p.text: r for r in range(1, 4) for p in ix.passages([r])}
+    rows = ix.phrase_rows(["free silver"])
+    assert rows.dtype == np.int64
+    assert rows.tolist() == sorted([by_text["free silver coinage"], by_text["free silver and the gold standard"]])
+    assert ix.phrase_rows(["free silver", "gold standard"]).tolist() == [by_text["free silver and the gold standard"]]
+    assert ix.phrase_rows(["no such words"]).tolist() == []
+
+
+def test_very_many_phrases(ix):
+    add(ix, f.unit("U1"), ["word17 appears"])
+    many = [f"word{i}" for i in range(700)]
+    assert ix.phrase_rows(many).tolist() == [] and ix.fts(["word17"], ALL, 10, phrases=many) == []

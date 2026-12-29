@@ -8,6 +8,7 @@
     <textarea id="q" name="q" rows="2" maxlength="{{ form.max_query }}" required>{{ form.q }}</textarea>
     <button type="submit" class="primary go" id="go">Search</button>
   </div>
+  <p class="ask-hint">Put words in quotes to see only passages that have them.</p>
   {% if results is not none and results.tab %}<input type="hidden" name="tab" value="{{ results.tab }}">{% endif %}
   <div class="filters">
     <details class="menu" id="sources-menu" data-need="Choose at least one source to search in.">
@@ -141,6 +142,7 @@
   </nav>
   {% endif %}
   {% if results.slow_note %}<p class="muted">{{ results.slow_note }}</p>{% endif %}
+  {% if results.required and results.cards %}<p class="muted">{{ results.required }}</p>{% endif %}
   {% if not results.cards %}
   <p class="nothing">{{ results.nothing }}</p>
   <p class="muted steps">{{ results.steps }}</p>

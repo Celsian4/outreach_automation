@@ -156,14 +156,24 @@ def _passage(row) -> Passage:
                    pdf_url=pdf_url, scanned=bool(scanned))
 
 
-def _match_expression(terms: Iterable[str]) -> str:
-    """Plain words to an FTS5 expression: each word a quoted string, OR-joined."""
+def _match_expression(terms: Iterable[str], phrases: Iterable[str] = ()) -> str:
+    """Plain words to an FTS5 expression: each word a quoted string, OR-joined. `phrases`: words
+    in a row that a match must have, every one of them; the terms then only add to its score."""
+    phrases = list(phrases)
+    required, either = _joined(phrases, " AND "), _joined(terms, " OR ")
+    if required and either:
+        # a phrase stands beside the terms too: a match need not have any of them
+        return f"{required} AND ({_joined(phrases[:1], '')} OR {either})"
+    return required or either
+
+
+def _joined(terms: Iterable[str], joint: str) -> str:
     seen: dict[str, None] = {}
     for term in terms:
         term = term.strip()
         if term:
             seen.setdefault(term, None)
-    return " OR ".join('"' + t.replace('"', '""') + '"' for t in seen)
+    return joint.join('"' + t.replace('"', '""') + '"' for t in seen)
 
 
 def _passes(meta: tuple[str, int, str], f: "IndexFilters") -> bool:
@@ -548,20 +558,7 @@ class Index:
             removed = c.execute(f"DELETE FROM passages WHERE unit IN ({units})", params).rowcount
             c.execute(f"DELETE FROM debates WHERE unit IN ({units})", params)
             c.execute(f"DELETE FROM units WHERE {where}", params)
-            rewrite = []
-            for source, year in touched:
-                shard = self._shard_row(source, year)
-                if shard is None:
-                    continue
-                rows, gen = shard
-                ids = np.load(self._paths(source, year)[1])[:rows]
-                alive = self._alive(source, year)
-                keep = int(np.isin(ids, alive).sum())
-                if keep != rows:
-                    # odd gen: being rewritten; readers retry, a crash is finished on open
-                    c.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
-                              (keep, gen + 1, source, year))
-                    rewrite.append((source, year))
+            rewrite = self._mark_shrunk(touched)
             c.execute("COMMIT")
         except BaseException:
             c.execute("ROLLBACK")
@@ -569,6 +566,50 @@ class Index:
         for source, year in rewrite:
             self._rewrite(source, year)
         return removed
+
+    def remove_passages(self, rowids: Iterable[int]) -> int:
+        """Delete these passages with their keyword rows and vectors, and debates left with none.
+        Their units stay, so a build doesn't add them again. Returns passages removed."""
+        self._writable()
+        c = self.conn
+        c.execute("CREATE TEMP TABLE IF NOT EXISTS going(id INTEGER PRIMARY KEY)")
+        c.execute("DELETE FROM going")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.executemany("INSERT OR IGNORE INTO going VALUES (?)", ((int(r),) for r in rowids))
+            touched = c.execute("SELECT DISTINCT source, year FROM passages "
+                                "WHERE id IN (SELECT id FROM going)").fetchall()
+            debates = c.execute("SELECT DISTINCT debate FROM passages "
+                                "WHERE id IN (SELECT id FROM going)").fetchall()
+            c.execute("DELETE FROM pending_vectors WHERE passage IN (SELECT id FROM going)")
+            removed = c.execute("DELETE FROM passages WHERE id IN (SELECT id FROM going)").rowcount
+            c.executemany("DELETE FROM debates WHERE id=?1 AND NOT EXISTS "
+                          "(SELECT 1 FROM passages WHERE debate=?1)", debates)
+            rewrite = self._mark_shrunk(touched)
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        for source, year in rewrite:
+            self._rewrite(source, year)
+        return removed
+
+    def _mark_shrunk(self, touched: Iterable[tuple[str, int]]) -> list[tuple[str, int]]:
+        """Within a deletion: note the new size of each shard that lost rows; returns those to `_rewrite`."""
+        rewrite = []
+        for source, year in touched:
+            shard = self._shard_row(source, year)
+            if shard is None:
+                continue
+            rows, gen = shard
+            ids = np.load(self._paths(source, year)[1])[:rows]
+            keep = int(np.isin(ids, self._alive(source, year)).sum())
+            if keep != rows:
+                # odd gen: being rewritten; readers retry, a crash is finished on open
+                self.conn.execute("UPDATE shards SET rows=?, gen=? WHERE source=? AND year=?",
+                                  (keep, gen + 1, source, year))
+                rewrite.append((source, year))
+        return rewrite
 
     def _alive(self, source: str, year: int) -> np.ndarray:
         """Rowids that belong in the committed shard: stored passages not still pending."""
@@ -690,9 +731,10 @@ class Index:
                              order="F" if fortran else "C")
 
     def fts(self, query_terms: list[str], filters: IndexFilters | None, limit: int, *,
-            table: table_mod.PassageTable | None = None) -> list[tuple[int, float]]:
+            table: table_mod.PassageTable | None = None, phrases: Sequence[str] = ()) -> list[tuple[int, float]]:
         """Keyword search: (passage rowid, BM25 score, higher is better), best first. `table`: the
-        passage table the caller already holds (a ranking uses one for all its steps).
+        passage table the caller already holds (a ranking uses one for all its steps). `phrases`:
+        only passages that have every one of them (the terms then need not be there).
 
         Which passages pass the filters comes from the passage table in memory, never from the
         rows of `passages`. The matches are ranked inside the keyword index, and only in the
@@ -701,7 +743,7 @@ class Index:
         stretch where every passage passes, the best `limit` matches are the answer. In a mixed
         one, a longer ranked look is tried first; if too few of its rows pass, every match of the
         stretch is taken once, unranked, and the filter and the ranking are done here."""
-        expr = _match_expression(query_terms)
+        expr = _match_expression(query_terms, phrases)
         if not expr or limit <= 0:
             return []
         f = filters or IndexFilters()
@@ -722,6 +764,15 @@ class Index:
         if len(passing.stretches) > 1:
             found.sort(key=lambda row: (row[1], row[0]))  # bm25: lower is better; ties by rowid
         return [(rowid, -score) for rowid, score in found[:limit]]
+
+    def phrase_rows(self, phrases: Sequence[str]) -> np.ndarray:
+        """The rowids of all passages that have every one of `phrases`, ascending. Words match as
+        they do in `fts`: case, accents and endings aside (tariff finds tariffs)."""
+        expr = _match_expression((), phrases)
+        if not expr:
+            return np.zeros(0, dtype=np.int64)
+        found = self.conn.execute("SELECT rowid FROM passages_fts WHERE passages_fts MATCH ? ORDER BY rowid", [expr])
+        return np.fromiter((rowid for rowid, in found), dtype=np.int64)
 
     @staticmethod
     def _passing_rows(rows: list[tuple[int, float]], passing: table_mod.Passing) -> list[tuple[int, float]]:
