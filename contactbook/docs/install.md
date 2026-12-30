@@ -32,7 +32,7 @@ there, and unzip it. You get `CBHome.txt`, `CBForm.txt`,
    `CBGenerate.txt`. Leave all three empty in the designer.
 3. **The modules.** Drag every file in the `modules` folder onto `Project1` in the Project pane. If
    dragging doesn't work, use **File > Import File...** once per file. There should then be
-   11 class modules and 50 modules whose names start with `CB`.
+   11 class modules and 52 modules whose names start with `CB`.
 4. Choose **Debug > Compile Project1**. No message means no errors. *User-defined type not defined*
    means a piece is missing or misnamed; the word after `As` on the highlighted line says which:
 
@@ -83,7 +83,7 @@ sheets, Show sheets, Book check and Self-test.
 | New or open book | Makes or opens the `.accdb`. It is remembered |
 | Choose case | The case that imports and lists are for. A new name adds the case, and asks when its amicus brief is due (you can leave that blank) |
 | Find or edit | Search as you type, by name, other name, tag, person, email or ID; edit one amicus and its people; merge duplicates and delete entries (below) |
-| Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets |
+| Import a sheet | Reads a past sheet (never changes it) and writes the **Columns**, **Review** and **Categories** sheets. Asks for the date added (below) |
 | Use these columns | Reads that past sheet again with the columns as you set them on the **Columns** sheet |
 | Apply review | Backs up the book, then saves what the Review sheet says, for an import and for a sheet that came back |
 | Show sheets | Brings the sheets forward in Excel |
@@ -97,7 +97,7 @@ sheets, Show sheets, Book check and Self-test.
 | Mark as sent | After you have sent the drafts: marks those amici Contacted |
 | Cases, tags, settings | Opens the small tables as sheets you can edit |
 | Save those sheets | Saves the edits |
-| Book check | Lists problems: no current contact, mistyped email, contact not confirmed in two years |
+| Book check | Lists problems: no current contact, mistyped email, contact that may be outdated |
 
 **A list belongs to its case** and stays with it. In **Find or edit**, **Add to this case** puts one amicus
 on it. To take someone off, clear On list beside them and press **Save list**. Building a list again
@@ -109,6 +109,24 @@ a few examples, and under **Goes to** where the book puts it. Type another field
 **Use these columns** before you edit Review: Review and Categories are made again. One column must go
 to Organization. *Ignore* leaves a column out, and *Notes* keeps it as a note. This is for that one
 sheet: the usual headings, on the HeadingMap sheet of **Cases, tags, settings**, stay as they are.
+
+**Date added.** Every amicus and every person has one.
+
+- *At an import* you are asked for it, with today's date filled in. Press Enter to keep that, or type an
+  older one if the sheet is from a while ago: `2024-03-15`, or just `2024` for January 1. It goes to the
+  amici and people the sheet adds. Those already in the book keep theirs.
+- *For a sheet you imported before*, press **More**, then **Cases, tags, settings**. The **Import dates**
+  sheet has a row for each imported sheet. Type the date under **New date**, then press **Save those
+  sheets**. It changes what that import added, but not entries you typed in yourself or whose date you
+  changed one by one.
+- *For one amicus or person*, change Date added in **Find or edit** and save.
+
+**Contacts that may be outdated** are flagged on the List sheet and in **Book check**. A contact counts
+from the date it was last confirmed, or from its date added if nobody has confirmed it since. The limit
+is 730 days: `stale_contact_days` on the Settings sheet. An import counts the case's brief date as a
+confirmation, but never a later one than the sheet's date added. **Confirmed today** in Find or edit, or
+a new email address typed there, starts the count again. Seeing the same address on a newer sheet
+doesn't, unless that sheet's case has a brief date.
 
 **Merging** is in the **Find or edit** window.
 

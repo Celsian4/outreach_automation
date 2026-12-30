@@ -318,8 +318,9 @@ End Function
 ' ---------------------------------------------------------------- one amicus on the list
 
 Private Function ListRow(ByVal store As Object, ByVal a As TMMap, ByVal look As TMMap, ByVal caseId As Long) As TMMap
-    Dim row As TMMap, links As Collection, i As Long, key As String, mine As Collection, l As TMMap, picks As TMMap, ticked As TMMap, group As Collection, contacts As Collection, level As String, usable As Long
+    Dim row As TMMap, links As Collection, i As Long, key As String, mine As Collection, l As TMMap, picks As TMMap, ticked As TMMap, group As Collection, contacts As Collection, level As String, usable As Long, staleDays As Long
     key = a.GetText("AmicusID")
+    staleDays = CB_Schema.NumberSetting(store, "stale_contact_days")
     level = LCase$(CB_Schema.Setting(store, "email_check_level"))
     Set row = CB_Schema.RowOf("AmicusID", a.Item("AmicusID"), "Name", a.GetText("AmicusName"), "Tags", "", "Flags", "")
     Set links = GroupOf(look.Item("TagLinks"), key)
@@ -356,7 +357,7 @@ Private Function ListRow(ByVal store As Object, ByVal a As TMMap, ByVal look As 
     Next i
     For i = 1 To contacts.Count
         If CanWriteTo(contacts.Item(i), level) Then usable = usable + 1
-        NoteContact store, row, contacts.Item(i), level
+        NoteContact row, contacts.Item(i), level, staleDays
     Next i
     If Len(picks.GetText("Problems")) > 0 Then CB_Import.AppendTo row, "Flags", picks.GetText("Problems")
     If usable = 0 Then
@@ -467,13 +468,13 @@ Public Function WhyNot(ByVal p As TMMap, ByVal level As String) As String
     End If
 End Function
 
-Private Sub NoteContact(ByVal store As Object, ByVal row As TMMap, ByVal p As TMMap, ByVal level As String)
+Private Sub NoteContact(ByVal row As TMMap, ByVal p As TMMap, ByVal level As String, ByVal staleDays As Long)
     Dim who As String, old As String
     who = ContactName(p)
     If mAvoid.Exists(LCase$(p.GetText("Email"))) Then CB_Import.AppendTo row, "Flags", who & ": same email as " & mAvoid.GetText(LCase$(p.GetText("Email"))) & ", marked Do not contact"
     If Len(p.GetText("Email")) > 0 And Not CB_Text.IsEmail(p.GetText("Email")) Then CB_Import.AppendTo row, "Flags", who & ": mistyped email"
     If level <> "off" And LCase$(p.GetText("EmailStatus")) = "invalid" Then CB_Import.AppendTo row, "Flags", who & ": email checked and invalid"
-    old = CB_Dates.Outdated(p, CB_Schema.NumberSetting(store, "stale_contact_days"))
+    old = CB_Dates.Outdated(p, staleDays)
     If Len(old) > 0 Then CB_Import.AppendTo row, "Flags", who & ": " & old
 End Sub
 

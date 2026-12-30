@@ -4,7 +4,7 @@ Attribute VB_Name = "CB_Main"
 Option Explicit
 
 Private Const APP As String = "ContactBook"
-Private Const APP_VERSION As String = "2026-12-29.4"       ' change it with every new install file
+Private Const APP_VERSION As String = "2026-12-30"       ' change it with every new install file
 Private Const CANCELLED As String = "Cancelled."
 Private Const REVIEW_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet and the Tags on the Categories sheet, then press Apply review."
 Private Const RETURN_NEXT As String = "Nothing is saved yet. In Excel, check the Action column on the Review sheet, then press Apply review. You can type another action there: Update, Swap (another contact in this one's place), Drop (don't use this contact), Take off (the whole amicus), Note, or Keep to leave the book as it is."
@@ -334,7 +334,8 @@ Private Function ImportSheet() As String
     Remember "ImportPath", path
     Remember "ImportTab", sheetName
     Remember "ImportCase", CB_Flow.CaseText(Book(), caseId)
-    Remember "ImportAdded", added
+    ' Today's date is that of the day the review is applied.
+    Remember "ImportAdded", IIf(added = CB_Schema.Today(), "", added)
     If both Is Nothing Then
         CB_Screens.Wipe "Review"
         CB_Screens.Wipe "Categories"
@@ -1200,7 +1201,7 @@ End Sub
 
 Private Function ShowTables() As String
     PutTables
-    ShowTables = "There is a sheet each for " & Replace(CB_Edit.EDIT_TABLES, " ", ", ") & " and " & CB_Dates.SHEET_NAME & " (when the entries of each imported sheet were added). " & EDITED
+    ShowTables = "There is a sheet each for " & Replace(CB_Edit.EDIT_TABLES, " ", ", ") & " and " & CB_Dates.SHEET_NAME & " (when the entries of each imported sheet were added; type another date under New date). " & EDITED
 End Function
 
 Private Function SaveTables() As String

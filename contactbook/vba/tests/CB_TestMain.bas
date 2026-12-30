@@ -694,10 +694,11 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_T.Start "ImportDates"
     CB_T.Has Press("Cases, tags, settings", ""), "Import dates"
     CB_T.Eq CB_Excel.GridOfSheet(sheets.Item("Import dates"), False).Text(2, 3), "past.xlsx"
-    CB_TestScreens.TypeIn "Import dates", 2, 7, "2021-06-01"
+    CB_TestScreens.TypeIn "Import dates", 2, 8, "2021-06-01"
     CB_T.Has Press("Save those sheets", ""), "Import dates: 1 changed"
     CB_T.Eq mStore.Find("People", 10001).GetText("Added"), "2021-06-01"
     CB_T.EqNote CB_Excel.GridOfSheet(sheets.Item("Import dates"), False).Text(2, 7), "2021-06-01", "shown as saved"
+    CB_T.Eq CB_Excel.GridOfSheet(sheets.Item("Import dates"), False).Text(2, 8), ""
     text = Press("Cases, tags, settings", "")
     sheets.Item("Import dates").Cells.ClearContents
     CB_T.Has Press("Save those sheets", ""), "Settings: 0 added"

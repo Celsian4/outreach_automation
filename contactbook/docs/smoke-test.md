@@ -15,10 +15,11 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | Do this | You should see |
 | --- | --- |
 | **Choose case**, type `Doe v. Sample`, **Yes** to add it, brief due `2026-06-01` | `C1001 Doe v. Sample` beside Case in the window |
-| **Import a sheet**, **Yes**, pick `Past sheet.xlsx` | Excel comes to the front with the Review sheet and the next step in the bar at its bottom. Review: Category, New, With row 3, Category, New. Past cases on row 3 lists both cases |
+| **Import a sheet**, **Yes**, pick `Past sheet.xlsx`, then type `2023` when it asks for the date added | Excel comes to the front with the Review sheet and the next step in the bar at its bottom. Review: Category, New, With row 3, Category, New. Past cases on row 3 lists both cases |
 | **Apply review**, then **Cases, tags, settings** | Cases also has Smith v. Example (Supreme Court, 2019) and Roe v. Sample (9th Cir., 2020). The import said `Added 2 amici and 4 people; matched 0; 2 newly listed ...` and a dated backup beside the book |
-| **Import a sheet** again, then **Apply review** | `Added 0 amici and 0 people; matched 2; 0 newly listed ..., 2 already there` |
-| **Find or edit**, type `poe` slowly | The list on the left changes at every letter and ends with A10001 Example Rights League. Click it: three people |
+| On the **Import dates** sheet type `2024-03-15` under New date, then **Save those sheets** | `Import dates: 1 changed, for 6 amici and people`. The sheet shows 2024-03-15 under Date added |
+| **Import a sheet** again, keep today's date, then **Apply review** | `Added 0 amici and 0 people; matched 2; 0 newly listed ..., 2 already there` |
+| **Find or edit**, type `poe` slowly | The list on the left changes at every letter and ends with A10001 Example Rights League. Click it: three people. Date added is 2024-03-15 for it and for each of them |
 | Change Ann's title, **Save person**; add a new amicus `Exmaple Rights League` | `Saved P10001`, `Saved A10003` |
 | Click `Example Rights League` in the list, **Merge this amicus**; find and click `Exmaple Rights League`, **Merge into A10001**, **Yes** | The button changes to `Merge into A10001` after the first press. Then `A10003 Exmaple Rights League is now part of A10001 Example Rights League.` |
 | Add a new amicus `Examplle Rights League`, then **Find duplicates**; in Excel type `A10001` under Merged into; back in the window, **Apply merges** | `Merged 1.` The window stays open while you type in Excel |
@@ -27,7 +28,7 @@ Type this into a new workbook, make the two category rows bold, and save it as `
 | **Find or edit**: add a new amicus `Mistake Institute`, then **Delete amicus**, **No** | It is still there |
 | **Delete amicus**, **Yes** | `Deleted A100.. Mistake Institute.` It is gone from the list on the left, and there is a new dated backup beside the book |
 | Add a person `Una Wrong` to A10001, then **Delete person**, **Yes** | `Deleted P100.. Una Wrong.` The others are still there. Close the window |
-| Copy `Past sheet.xlsx`, change the heading Organization to `Group/Individual` and Email to `Address`; **Import a sheet**, pick the copy | The Columns sheet. Nothing on Review yet |
+| Copy `Past sheet.xlsx`, change the heading Organization to `Group/Individual` and Email to `Address`; **Import a sheet**, pick the copy, keep today's date | The Columns sheet. Nothing on Review yet |
 | Under Goes to type `Organization` and `Email` beside them; **Use these columns** | Review shows the same rows as before. Press **Apply review**: `matched 2` |
 | **List rules**: `Include tag`, `Advocacy organization; Academic`; **Build list** | 2 amici, Ann and Dee ticked |
 | **Save list** | `Saved the list of C1001 Doe v. Sample: 2 amici.` |

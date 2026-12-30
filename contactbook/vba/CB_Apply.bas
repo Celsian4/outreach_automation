@@ -8,6 +8,7 @@ Private Const REVIEW_KEYS As String = "SheetRow|Kind|Action|Name|Matched|Reason|
 
 Private mAddedAmici As Long
 Private mAddedPeople As Long
+Private mAddedIds As String          ' " A10001 P10001"
 Private mMatched As Long
 Private mListed As Long
 Private mAlready As Long
@@ -172,6 +173,7 @@ Public Function SaveReviewed(ByVal store As Object, ByVal reviewed As TMMap, ByV
     Dim theCase As TMMap
     mAddedAmici = 0
     mAddedPeople = 0
+    mAddedIds = ""
     mMatched = 0
     mListed = 0
     mAlready = 0
@@ -182,6 +184,7 @@ Public Function SaveReviewed(ByVal store As Object, ByVal reviewed As TMMap, ByV
     SaveReviewed = "Added " & Counted(mAddedAmici, "amicus", "amici") & " and " & Counted(mAddedPeople, "person", "people") & "; matched " & mMatched & _
             "; " & mListed & " newly listed on " & CB_Schema.ShowId("Cases", caseId) & " " & theCase.GetText("ShortName") & ", " & mAlready & " already there."
     CB_Schema.LogChange store, "import", CB_Schema.ShowId("Cases", caseId), sourceFile, SaveReviewed
+    CB_Dates.LogAdded store, caseId, sourceFile, mAddedIds
     If AddedOn(reviewed) <> CB_Schema.Today() And mAddedAmici + mAddedPeople > 0 Then CB_Dates.LogDate store, caseId, sourceFile, AddedOn(reviewed)
 End Function
 
@@ -243,7 +246,7 @@ Private Sub SaveRows(ByVal store As Object, ByVal reviewed As TMMap, ByVal theCa
             If word <> "with" And Not (word = "skip" And row.GetText("Kind") = "person") Then leads.Add row.GetText("SheetRow"), amicusId
             If amicusId > 0 Then
                 If tagIds.Exists(CB_Text.PlainWords(category)) Then AddTags store, amicusId, tagIds.GetText(CB_Text.PlainWords(category))
-                personId = SaveContact(store, amicusId, row, theCase.GetText("BriefDue"))
+                personId = SaveContact(store, amicusId, row, CB_Dates.GoodOn(theCase.GetText("BriefDue"), AddedOn(row)))
                 SaveExtraEmails store, amicusId, row
                 If row.GetText("Kind") = "person" And personId > 0 Then
                     AddNote store, "People", personId, row.GetText("Notes")
@@ -329,14 +332,16 @@ Public Sub AddTags(ByVal store As Object, ByVal amicusId As Long, ByVal ids As S
 End Sub
 
 Private Function AddAmicus(ByVal store As Object, ByVal row As TMMap) As Long
-    Dim r As TMMap, kind As String
+    Dim r As TMMap, kind As String, id As Long
     kind = "Organization"
     If LCase$(row.GetText("AmicusKind")) = "individual" Then kind = "Individual"
     If LCase$(row.GetText("AmicusKind")) = "law firm" Then kind = "Law firm"
     Set r = CB_Schema.RowOf("AmicusName", row.GetText("Name"), "Kind", kind, "Status", "Active", "Added", AddedOn(row))
     r.Add "Updated", CB_Schema.Today()
-    AddAmicus = store.Insert("Amici", r)
+    id = store.Insert("Amici", r)
+    AddAmicus = id
     mAddedAmici = mAddedAmici + 1
+    mAddedIds = mAddedIds & " " & CB_Schema.ShowId("Amici", id)
 End Function
 
 ' Keeps a name the book didn't have for this amicus, so it matches next time.
@@ -377,7 +382,7 @@ Private Function HasPrimary(ByVal store As Object, ByVal amicusId As Long) As Bo
 End Function
 
 Private Function AddPerson(ByVal store As Object, ByVal amicusId As Long, ByVal contact As String, ByVal title As String, ByVal email As String, ByVal phone As String, ByVal confirmed As String, ByVal added As String) As Long
-    Dim r As TMMap
+    Dim r As TMMap, id As Long
     Set r = CB_Text.SplitPerson(contact)
     r.Add "AmicusID", amicusId
     r.Add "Title", title
@@ -389,8 +394,10 @@ Private Function AddPerson(ByVal store As Object, ByVal amicusId As Long, ByVal 
     r.Add "LastConfirmed", confirmed
     r.Add "Added", added
     r.Add "Updated", CB_Schema.Today()
-    AddPerson = store.Insert("People", r)
+    id = store.Insert("People", r)
+    AddPerson = id
     mAddedPeople = mAddedPeople + 1
+    mAddedIds = mAddedIds & " " & CB_Schema.ShowId("People", id)
 End Function
 
 ' Adds or updates the row's contact and returns its Person ID, 0 when the row has none.
@@ -440,6 +447,7 @@ Public Function SaveNewContact(ByVal store As Object, ByVal amicusId As Long, By
     If id = 0 Or id = oldId Then
         ' An address both use finds the one who is replaced.
         id = AddPerson(store, amicusId, row.GetText("Contact"), row.GetText("Role"), email, row.GetText("Phone"), "", CB_Schema.Today())
+        CB_Schema.LogChange store, "add", CB_Schema.ShowId("People", id), "", Trim$(row.GetText("Contact") & " " & email)
     Else
         Set changes = New TMMap
         If Len(email) > 0 And email <> LCase$(p.GetText("Email")) Then

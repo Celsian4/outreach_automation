@@ -53,7 +53,8 @@ Public Sub Run()
     CB_T.Eq r.GetText("LastConfirmed"), "2026-06-01"
     CB_T.EqNote s.Find("People", 10002).GetText("Email"), "bo@example.org", "address from the notes"
     CB_T.Eq s.Find("People", 10003).GetText("IsPrimary"), "no"
-    CB_T.Truth s.Rows("ChangeLog").Count = 1, "logged"
+    CB_T.Eq s.Rows("ChangeLog").Count, 2
+    CB_T.Eq s.Rows("ChangeLog").Item(2).GetText("ActionName") & " " & s.Rows("ChangeLog").Item(2).GetText("AfterText"), "imported A10001 P10001 P10002 P10003 A10002 P10004"
 
     CB_T.Start "ImportTwice"
     before = CStr(s.Rows("Listings").Count) & "," & s.Rows("People").Count & "," & s.Rows("Amici").Count & "," & s.Rows("Aliases").Count & "," & s.Rows("Cases").Count

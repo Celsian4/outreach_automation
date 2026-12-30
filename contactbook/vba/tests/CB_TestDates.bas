@@ -4,17 +4,21 @@ Attribute VB_Name = "CB_TestDates"
 Option Explicit
 
 Private Function Import(ByVal s As CBFakeStore, ByVal g As CBGrid, ByVal added As String) As String
+    Import = ImportFrom(s, g, added, "past.xlsx")
+End Function
+
+Private Function ImportFrom(ByVal s As CBFakeStore, ByVal g As CBGrid, ByVal added As String, ByVal fileName As String) As String
     Dim rev As TMMap
     On Error GoTo Failed
     Set rev = CB_TestApply.Reviewed(s, g)
     If Len(added) > 0 Then rev.Add "Added", added
-    Import = CB_Apply.Apply(s, rev, 1001, "past.xlsx")
+    ImportFrom = CB_Apply.Apply(s, rev, 1001, fileName)
     Exit Function
 Failed:
-    Import = "ERROR " & Err.Description
+    ImportFrom = "ERROR " & Err.Description
 End Function
 
-' "2: 2024-03-15 2; 4: ..." : how many entries of each table have which date.
+' The dates of a table's entries, in the order of their IDs.
 Private Function DatesOf(ByVal s As CBFakeStore, ByVal table As String) As String
     Dim c As Collection, i As Long
     Set c = s.Rows(table)
@@ -57,6 +61,33 @@ Failed:
     EditError = Err.Description
 End Function
 
+' An import as an earlier version logged it: without the IDs it added.
+Private Sub Forget(ByVal s As CBFakeStore)
+    Dim c As Collection, i As Long
+    Set c = s.RowsWith("ChangeLog", "ActionName", "imported")
+    For i = c.Count To 1 Step -1
+        s.Remove "ChangeLog", c.Item(i).Item("ChangeID")
+    Next i
+End Sub
+
+' One more contact for the League, on a sheet of its own.
+Private Function OneMore(ByVal contact As String, ByVal email As String) As CBGrid
+    Dim g As CBGrid
+    Set g = New CBGrid
+    g.Init 3
+    g.AddRow Array("Organization", "Contact", "Email")
+    g.AddRow Array("Example Rights League", contact, email)
+    Set OneMore = g
+End Function
+
+Private Function Confirmed(ByVal s As CBFakeStore) As String
+    Dim c As Collection, i As Long
+    Set c = s.Rows("People")
+    For i = 1 To c.Count
+        Confirmed = Confirmed & c.Item(i).GetText("LastConfirmed") & " "
+    Next i
+End Function
+
 Private Function RowText(ByVal g As CBGrid, ByVal r As Long) As String
     Dim c As Long
     For c = 1 To g.ColCount()
@@ -75,6 +106,9 @@ Public Sub Run()
     CB_T.Has CB_Dates.Wrong("2027"), "later than today"
     CB_T.Has CB_Dates.Wrong("1889"), "before 1990"
     CB_T.Has CB_Dates.Wrong("12"), "must be a date"
+    CB_T.Has CB_Dates.Wrong("2024-02-31"), "must be a date"
+    CB_T.Has CB_Dates.Wrong("March 5"), "must be a date"
+    CB_T.Has CB_Dates.Wrong("3/15"), "must be a date"
     CB_T.Has CB_Dates.Wrong("2026-12-22; 2026-12-23"), "must be a date"
 
     CB_T.Start "ImportKeepsToday"
@@ -83,6 +117,8 @@ Public Sub Run()
     CB_T.Has Import(s, CB_TestSheets.Sample("Organization"), ""), "Added 2 amici and 4 people"
     CB_T.Eq DatesOf(s, "Amici"), "2026-12-22 2026-12-22 "
     CB_T.Eq DatesOf(s, "People"), "2026-12-22 2026-12-22 2026-12-22 2026-12-22 "
+
+    Forget s
 
     CB_T.Start "PastImportDated"
     ' The day after: two entries by hand, one of them on the day of the import, and one date changed by itself.
@@ -94,18 +130,18 @@ Public Sub Run()
     CB_T.Eq text, ""
     Set g = CB_Dates.ImportsGrid(s)
     CB_T.Eq g.RowCount(), 2
-    CB_T.Eq RowText(g, 2), "C1001|Doe v. Sample|past.xlsx|2026-12-22|2|3|2026-12-22|"
+    CB_T.Eq RowText(g, 2), "C1001|Doe v. Sample|past.xlsx|2026-12-22|2|3|2026-12-22||"
     before = s.Dump()
     CB_T.Has SaveGrid(s, g), "Import dates: 0 changed"
     CB_T.EqNote s.Dump(), before, "nothing changed"
-    g.SetCell 2, 7, "someday"
+    g.SetCell 2, 8, "someday"
     CB_T.Has SaveGrid(s, g), "ERROR Import dates sheet, row 2: Date added must be a date"
     CB_T.EqNote s.Dump(), before, "nothing saved"
-    g.SetCell 2, 7, "2023-02-01"
+    g.SetCell 2, 8, "2023-02-01"
     CB_T.Has SaveGrid(s, g), "Import dates: 1 changed, for 5 amici and people"
     CB_T.Eq DatesOf(s, "Amici"), "2023-02-01 2023-02-01 2026-12-22 "
     CB_T.EqNote DatesOf(s, "People"), "2023-02-01 2023-02-01 2020-05-01 2023-02-01 2026-12-22 ", "its own date and one typed in by hand stay"
-    CB_T.EqNote RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|past.xlsx|2026-12-22|2|3|2023-02-01|", "and can be changed again"
+    CB_T.EqNote RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|past.xlsx|2026-12-22|2|3|2023-02-01||", "and can be changed again"
 
     CB_T.Start "SameSheetAgain"
     Set more = CB_TestSheets.Sample("Organization")
@@ -113,9 +149,9 @@ Public Sub Run()
     CB_T.Has Import(s, more, "2024-03-15"), "Added 1 amicus and 1 person"
     CB_T.EqNote DatesOf(s, "Amici"), "2023-02-01 2023-02-01 2026-12-22 2024-03-15 ", "those already in the book keep theirs"
     Set g = CB_Dates.ImportsGrid(s)
-    CB_T.Eq RowText(g, 2), "C1001|Doe v. Sample|past.xlsx|2026-12-22; 2026-12-23|3|4|2023-02-01; 2024-03-15|"
+    CB_T.Eq RowText(g, 2), "C1001|Doe v. Sample|past.xlsx|2026-12-22; 2026-12-23|3|4|2023-02-01; 2024-03-15||"
     CB_T.Has SaveGrid(s, g), "Import dates: 0 changed"
-    g.SetCell 2, 7, "2022"
+    g.SetCell 2, 8, "2022"
     CB_T.Has SaveGrid(s, g), "Import dates: 1 changed, for 7 amici and people"
     CB_T.Eq DatesOf(s, "Amici"), "2022-01-01 2022-01-01 2026-12-22 2022-01-01 "
 
@@ -123,9 +159,62 @@ Public Sub Run()
     Set s = BookWithCase()
     text = Import(s, CB_TestSheets.Sample("Organization"), "2024-03-15")
     CB_T.Eq DatesOf(s, "Amici") & DatesOf(s, "People"), "2024-03-15 2024-03-15 2024-03-15 2024-03-15 2024-03-15 2024-03-15 "
-    CB_T.Eq RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|past.xlsx|2026-12-23|2|4|2024-03-15|"
+    CB_T.Eq RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|past.xlsx|2026-12-23|2|4|2024-03-15||"
     CB_Merge.MergeAmici s, 10002, 10001
-    CB_T.EqNote RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|past.xlsx|2026-12-23|1|4|2024-03-15|", "after a merge"
+    CB_T.EqNote RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|past.xlsx|2026-12-23|1|4|2024-03-15||", "after a merge"
+
+    CB_T.Start "TwoSheetsOneCase"
+    Set s = BookWithCase()
+    text = ImportFrom(s, CB_TestSheets.Sample("Organization"), "2022-01-01", "first.xlsx")
+    text = ImportFrom(s, OneMore("Zoe Kay", "zoe@example.org"), "2022-01-01", "second.xlsx")
+    CB_T.Has text, "Added 0 amici and 1 person"
+    Set g = CB_Dates.ImportsGrid(s)
+    CB_T.Eq RowText(g, 2) & RowText(g, 3), "C1001|Doe v. Sample|first.xlsx|2026-12-23|2|4|2022-01-01||C1001|Doe v. Sample|second.xlsx|2026-12-23|0|1|2022-01-01||"
+    g.SetCell 2, 8, "2020"
+    CB_T.Has SaveGrid(s, g), "Import dates: 1 changed, for 6 amici and people"
+    CB_T.EqNote s.Find("People", 10005).GetText("Added"), "2022-01-01", "the other sheet's contact"
+
+    CB_T.Start "TwoSheetsOfAnEarlierVersion"
+    Set s = BookWithCase()
+    CB_Schema.FixedToday = "2026-12-21"
+    text = ImportFrom(s, CB_TestSheets.Sample("Organization"), "", "first.xlsx")
+    CB_Schema.FixedToday = "2026-12-22"
+    text = ImportFrom(s, OneMore("Zoe Kay", "zoe@example.org"), "", "second.xlsx")
+    CB_Schema.FixedToday = "2026-12-23"
+    Forget s
+    Set g = CB_Dates.ImportsGrid(s)
+    CB_T.Eq RowText(g, 2) & RowText(g, 3), "C1001|Doe v. Sample|first.xlsx|2026-12-21|2|4|2026-12-21||C1001|Doe v. Sample|second.xlsx|2026-12-22|0|1|2026-12-22||"
+
+    CB_T.Start "SheetLeftOpen"
+    text = ImportFrom(s, OneMore("Yan Bell", "yan@example.org"), "", "first.xlsx")
+    before = s.Dump()
+    CB_T.Has SaveGrid(s, g), "Import dates: 0 changed"
+    CB_T.EqNote s.Dump(), before, "a row nobody typed in changes nothing"
+
+    CB_T.Start "ReplacedOnAReturnedSheet"
+    id = CB_Apply.SaveNewContact(s, 10001, 10001, CB_Schema.RowOf("Contact", "Una Swap", "Email", "una@example.org"))
+    CB_T.EqNote RowText(CB_Dates.ImportsGrid(s), 2), "C1001|Doe v. Sample|first.xlsx|2026-12-21; 2026-12-23|2|5|2026-12-21; 2026-12-23||", "not from the import"
+
+    CB_T.Start "CaseWithABriefDate"
+    Set s = BookWithCase()
+    s.Update "Cases", 1001, CB_Schema.RowOf("BriefDue", "2027-02-01")
+    text = Import(s, CB_TestSheets.Sample("Organization"), "")
+    CB_T.EqNote Confirmed(s), "2026-12-23  2026-12-23 2026-12-23 ", "no later than the import"
+    s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "2027-02-01")          ' as an earlier version saved it
+    s.Update "People", 10004, CB_Schema.RowOf("LastConfirmed", "2026-12-20")          ' confirmed otherwise
+    Set g = CB_Dates.ImportsGrid(s)
+    g.SetCell 2, 8, "2021"
+    text = SaveGrid(s, g)
+    CB_T.Eq Confirmed(s), "2021-01-01  2021-01-01 2026-12-20 "
+    CB_T.Eq CB_Dates.Outdated(s.Find("People", 10001), 730), "last confirmed 2021-01-01"
+    Set g = CB_Dates.ImportsGrid(s)
+    g.SetCell 2, 8, "2026-06-01"
+    text = SaveGrid(s, g)
+    CB_T.EqNote Confirmed(s), "2026-06-01  2026-06-01 2026-12-20 ", "and back"
+    Set s = BookWithCase()
+    s.Update "Cases", 1001, CB_Schema.RowOf("BriefDue", "2026-06-01")
+    text = Import(s, CB_TestSheets.Sample("Organization"), "2022-01-01")
+    CB_T.EqNote Confirmed(s), "2022-01-01  2022-01-01 2022-01-01 ", "the sheet is older than the brief"
 
     CB_T.Start "Outdated"
     Set s = CB_TestPropose.SmallBook()
