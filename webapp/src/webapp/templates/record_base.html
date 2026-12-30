@@ -16,7 +16,7 @@
     <a href="/record"{% if searching %} aria-current="page"{% endif %}>Search</a>
     <a href="/record/browse"{% if browsing %} aria-current="page"{% endif %}>Browse sources</a>
   </nav>
-  <nav>
+  <nav aria-label="This site">
     <span id="status" class="status" role="status"{% if status %} data-state="{{ status.state }}"{% endif %}>{{ status.text if status else "" }}</span>
     <a href="/record/history">Past searches</a>
     <a href="/record/corrections">Corrections</a>

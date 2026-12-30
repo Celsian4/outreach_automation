@@ -708,3 +708,6 @@ Design: docs/superpowers/specs/2026-12-30-browse-sources-design.md. Carter asked
 - Ruling: private laws and index pages are always listed, whatever the search settings — browsing is for seeing all there is — cost if wrong: a year of the Statutes is mostly private laws until narrowed.
 - Ruling: a debate whose chamber wasn't read stays where it was printed, under the chamber before it, and says "chamber not marked" — cost if wrong: it sits under the wrong chamber's heading.
 - Ruling: every debate page, from a search too, shows the trail to its day and what was printed before and after it.
+- Ruling: "Previous" and "Next" stop at the end of a day (of a year, for laws); the day's own page leads to the next day.
+- Known limit: the lists show the index's text, so an item's opening words can be from before a correction that hasn't reached the index yet; the debate page itself is right.
+- Checked on the Mac's real index (2026-12-30, read-only): every kind of page opened in under 0.2 s once the site's start-up count was done; all 182 days of the Globe's 1866 and all 164 of the Record's 1910 opened and added up to their year's totals. A second reader's findings (Appendix order, a law's way back, over-long years) are fixed.

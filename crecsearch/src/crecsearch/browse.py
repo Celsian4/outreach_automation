@@ -40,6 +40,7 @@ class Law:
     kind: str
     date: date
     parts: int      # a long law is split into parts, each a "debate" of its own
+    unit_id: str
     row: int        # its row in `units`
 
 
@@ -78,7 +79,8 @@ def _ordered(ix: Index, where: str, params: Sequence) -> list[tuple]:
     """(row, debate_id, heading, chamber) in printed order."""
     rows = ix.conn.execute("SELECT d.id, d.debate_id, d.heading, d.chamber, u.unit_id, d.ordinal "
                            f"FROM units u JOIN debates d ON d.unit=u.id WHERE {where}", tuple(params)).fetchall()
-    rows.sort(key=lambda r: (_natural(r[4]), r[5]))
+    # a session's Appendix is a unit of its own, bound behind the debates
+    rows.sort(key=lambda r: ("appendix" in r[4], _natural(r[4]), r[5]))
     return [r[:4] for r in rows]
 
 
@@ -121,7 +123,7 @@ def laws(ix: Index, source: str, year: int) -> list[Law]:
         "SELECT u.id, u.unit_id, u.volume, u.title, u.chamber, u.date, count(*) FROM units u "
         f"JOIN debates d ON d.unit=u.id WHERE {where} GROUP BY u.id", params).fetchall()
     rows.sort(key=lambda r: (r[2], _natural(r[1])))
-    return [Law(title=r[3], kind=r[4], date=date.fromisoformat(r[5]), parts=r[6], row=r[0]) for r in rows]
+    return [Law(title=r[3], kind=r[4], date=date.fromisoformat(r[5]), parts=r[6], unit_id=r[1], row=r[0]) for r in rows]
 
 
 def law_items(ix: Index, listed: Sequence[Law]) -> list[tuple[Item | None, list[tuple[str, str]]]]:

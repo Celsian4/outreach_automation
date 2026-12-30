@@ -19,6 +19,7 @@ from crecsearch.index import Index, IndexMissing
 from crecsearch.model import Debate, Unit
 
 LAWS_PER_PAGE = 100
+STAND_INS = ((1, 1), (12, 31))   # a law dated outside its volume's years is stored under their first or last day
 BEGINS = 180        # characters of an item's first words shown under its heading
 ROOT = "/record/browse"
 PAPERS = "index-pages"   # where a year's index and unnumbered pages are listed, in place of a day
@@ -72,6 +73,9 @@ def place(ix: Index, registry, debate: Debate, unit: Unit, q: str = "") -> dict:
     year = browse.year_of(debate, unit)
     by_day = info.group == RECORD_GROUP
     trail = _trail(debate.source, info.label, year, "")
+    if not by_day:   # back to the page of the year's laws this one is on
+        at = next((n for n, law in enumerate(browse.laws(ix, debate.source, year)) if law.unit_id == unit.unit_id), 0)
+        trail[-1]["href"] = url(debate.source, year, start=at // LAWS_PER_PAGE * LAWS_PER_PAGE)
     if by_day and debate.chamber in browse.PAPERS:
         trail.append({"href": url(debate.source, year, PAPERS), "label": "Index and unnumbered pages"})
     elif by_day:
@@ -103,6 +107,11 @@ def add_routes(app, *, render, search) -> None:
         if source not in facts.coverage:
             raise HTTPException(404)
         return facts.coverage[source]
+
+    def year_in(text: str) -> int:
+        if not (text.isascii() and text.isdigit() and len(text) == 4):
+            raise HTTPException(404)
+        return int(text)
 
     def steps(options: list, at, href, label) -> tuple[dict | None, dict | None]:
         """Links to the options on either side of `at` (which need not be one of them)."""
@@ -150,8 +159,10 @@ def add_routes(app, *, render, search) -> None:
         first = [*info.chamber_labels, *RECORD_CHAMBERS]
         return dict(sorted(found.items(), key=lambda kv: (first.index(kv[0]) if kv[0] in first else len(first), kv[0])))
 
-    @app.get(ROOT + "/{source}/{year:int}")
-    def browse_year(request: Request, source: str, year: int, chamber: str = "", start: str = ""):
+    @app.get(ROOT + "/{source}/{year}")
+    def browse_year(request: Request, source: str, year: str, chamber: str = "", start: str = ""):
+        year = year_in(year)
+
         def head(facts):
             years = years_of(facts, source)
             if year not in years:
@@ -192,7 +203,7 @@ def add_routes(app, *, render, search) -> None:
             at = int(start) if start.isascii() and start.isdigit() and len(start) < 7 else 0
             at = at // LAWS_PER_PAGE * LAWS_PER_PAGE if at < len(listed) else 0
             some = listed[at:at + LAWS_PER_PAGE]
-            rows = [{"title": law.title, "kind": label_of(info, law.kind), "date": short_date(law.date),
+            rows = [{"title": law.title, "kind": label_of(info, law.kind), "date": None if (law.date.month, law.date.day) in STAND_INS else short_date(law.date),
                      "first": first, "href": debate_href(first.debate_id), "begins": _begins(first.begins),
                      "parts": [{"href": debate_href(i), "heading": heading} for i, heading in parts]
                               if len(parts) > 1 else []}
@@ -210,8 +221,9 @@ def add_routes(app, *, render, search) -> None:
             return (debates if info.group == RECORD_GROUP else statutes)(ix, info, view)
         return page(request, "record_browse_year.html", build)
 
-    @app.get(ROOT + "/{source}/{year:int}/{day}")
-    def browse_day(request: Request, source: str, year: int, day: str, chamber: str = ""):
+    @app.get(ROOT + "/{source}/{year}/{day}")
+    def browse_day(request: Request, source: str, year: str, day: str, chamber: str = ""):
+        year = year_in(year)
         papers = day == PAPERS
         try:
             when = None if papers else date.fromisoformat(day)

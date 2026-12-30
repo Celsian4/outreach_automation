@@ -79,7 +79,7 @@ def test_years_link_and_a_gap_shows(few_days):
     html = few_days.get(RECORD).text
     assert f'href="{RECORD}/1875"' in html and f'href="{RECORD}/1877"' in html
     assert f'href="{RECORD}/1876"' not in html and "1876 Nothing" in text(html)
-    assert "5 passages" in html or "6 passages" in html
+    assert "1875 6 passages" in text(html) and "1877 1 passage" in text(html)
 
 
 def test_a_year_is_a_calendar_of_its_days(few_days):
@@ -122,6 +122,17 @@ def test_a_debate_with_no_chamber_marked_stays_where_it_was_printed(site_for):
     assert names(only) == ["HEADING 1 OF G1"] and "<h2>Chamber not marked</h2>" in only
 
 
+def test_a_session_s_appendix_comes_after_its_debates(site_for):
+    """The Appendix is bound behind the debates, though "appendix" sorts before "part" and before "...-2"."""
+    def unit(uid, n):
+        return f.unit_with(f.unit(uid, source="globe-paddle", day=date(1854, 5, 3), edition="bound", chamber="house",
+                                  congress=33, session=1, volume=23), [f"text {n}"])
+    ids = ["congress-33-session-1-part-1", "congress-33-session-1-part-2", "congress-33-session-1-appendix"]
+    c = site_for([unit(uid, n) for n, uid in enumerate(reversed(ids))])
+    assert names(c.get(GLOBE + "/1854/1854-05-03").text) == [f"HEADING 0 OF {uid}" for uid in ids]
+    assert f"/record/debate/{ids[2]}-d0?browse=1" in c.get(f"/record/debate/{ids[1]}-d0?browse=1").text
+
+
 def test_text_is_escaped_and_cut(rec):
     html = rec.get(RECORD + "/1875/1875-02-03").text
     assert "&lt;b&gt;wool&lt;/b&gt;" in html and "<b>wool" not in html
@@ -129,10 +140,10 @@ def test_text_is_escaped_and_cut(rec):
 
 
 @pytest.mark.parametrize("path", ["/record/browse/nope", RECORD + "/1801", RECORD + "/x", RECORD + "/1875/1875-02-04",
-                                  RECORD + "/1875/1875-13-40", RECORD + "/1875/index-pages", RECORD + "/99999999999/1875-02-03",
+                                  RECORD + "/1875/1875-13-40", RECORD + "/1875/index-pages", RECORD + "/99999999999/1875-02-03", RECORD + "/" + "9" * 5000, RECORD + "/-1", RECORD + "/0",
                                   LAWS + "/1890/1890-10-01"])
 def test_what_is_not_there_is_not_found(rec_both, path):
-    assert rec_both.get(path).status_code in (404, 422)
+    assert rec_both.get(path).status_code == 404
 
 
 def test_a_globe_debate_is_under_its_own_year(site_for):
@@ -202,6 +213,20 @@ def test_a_law_leads_on_through_its_parts_to_the_next_law(site_for):
     assert re.findall(r'class="step[^"]*" href="([^"]+)"', html) == [
         "/record/debate/STATUTE-26-Pg3-d0?browse=1", "/record/debate/STATUTE-26-Pg100-d0?browse=1"]
     assert f'href="{LAWS}/1890"' in html
+
+
+def test_a_law_leads_back_to_the_page_of_laws_it_is_on(site_for, monkeypatch):
+    monkeypatch.setattr(browse, "LAWS_PER_PAGE", 2)
+    c = site_for([law(n) for n in range(1, 6)])
+    assert f'href="{LAWS}/1890?start=4"' in c.get("/record/debate/STATUTE-26-Pg5-d0?browse=1").text
+    assert f'href="{LAWS}/1890"' in c.get("/record/debate/STATUTE-26-Pg2-d0?browse=1").text
+
+
+def test_a_law_s_stand_in_date_is_not_shown(site_for):
+    """A law signed before its volume's first year is stored under January 1; its citation has the true date."""
+    c = site_for([bound("STATUTE-26-Pg1", date(1890, 1, 1), "public-law", source="statutes", volume=26), law(3)])
+    page = text(c.get(LAWS + "/1890").text)
+    assert "January 1, 1890" not in page and "Public laws, October 1, 1890" in page
 
 
 def test_every_link_of_the_browse_pages_opens(site_for):

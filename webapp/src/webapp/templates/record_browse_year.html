@@ -22,7 +22,7 @@
   <ol class="items">
     {% for law in laws %}
     <li><a class="item-name" href="{{ law.href }}">{{ law.title }}</a>
-      <span class="item-meta">{{ law.first.citation }} <span aria-hidden="true">·</span> {{ law.kind }}, {{ law.date }}</span>
+      <span class="item-meta">{{ law.first.citation }} <span aria-hidden="true">·</span> {{ law.kind }}{% if law.date %}, {{ law.date }}{% endif %}</span>
       <span class="item-begins">{{ law.begins }}</span>
       {% if law.parts %}<details class="parts"><summary>{{ law.parts | length }} parts</summary>
         <ol>{% for part in law.parts %}<li><a href="{{ part.href }}">{{ part.heading }}</a></li>{% endfor %}</ol></details>{% endif %}</li>
