@@ -88,9 +88,17 @@ class Archive:
             self.cut = max(0, self.cut - 1)
 
 
-def _pdf(pages, dark=()):
+def _gap():
+    """Black film between two sheets, a sliver of the next page showing at its right edge."""
+    im = Image.new("L", (1000, 1300), 8)
+    im.paste(235, (840, 0, 1000, 1300))
+    return im
+
+
+def _pdf(pages, dark=(), gaps=()):
     buf = io.BytesIO()
-    ims = [Image.new("L", (1000, 1300), 8) if k in dark else film(mark=k)[0] for k in range(pages)]
+    ims = [Image.new("L", (1000, 1300), 8) if k in dark else _gap() if k in gaps else film(mark=k)[0]
+           for k in range(pages)]
     ims[0].save(buf, "PDF", save_all=True, append_images=ims[1:])
     return buf.getvalue()
 
@@ -132,6 +140,16 @@ def test_an_empty_frame_of_film_is_left_out(archive, tmp_path):
     assert [x.rsplit("n", 1)[1] for x in got["pages"]] == ["0", "1", "2"]
     assert got["left_out_dark"] == ["issue_3 n3"]
     assert ocr.page_count(out / "congress-30-session-1-debates.pdf") == 3
+
+
+def test_a_gap_between_sheets_with_a_sliver_of_page_is_left_out(archive, tmp_path):
+    archive.items["issue_3"] = {"pdf": _pdf(4, gaps={2}), "n": 4}
+    (tmp_path / "plan.json").write_text(json.dumps({"congress-30-session-1-debates": ["issue_3"]}))
+    out = tmp_path / "pdfs"
+    assert gs.main([str(tmp_path / "plan.json"), str(out), "--cache", str(tmp_path / "c"), "--width", "700"]) == 0
+    got = json.loads((out / "congress-30-session-1-debates.sources.json").read_text())
+    assert [x.rsplit("n", 1)[1] for x in got["pages"]] == ["0", "1", "3"]
+    assert got["left_out_dark"] == ["issue_3 n2"]
 
 
 def test_a_bound_volume_is_taken_page_by_page(archive, tmp_path):

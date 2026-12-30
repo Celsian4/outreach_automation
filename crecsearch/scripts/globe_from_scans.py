@@ -107,10 +107,11 @@ def page_box(image) -> tuple[int, int, int, int]:
 
 
 def unexposed(image) -> bool:
-    """A frame with no page on it: the black end of a reel or the gap between two issues."""
+    """A frame with no page on it: the black end of a reel, the gap between two issues,
+    or the gap between two sheets with only a sliver of a neighbouring page at its edge."""
     w, h = image.size
     small = image.convert("L").resize((150, max(1, round(h * 150 / w))))
-    return bool(np.percentile(np.asarray(small, dtype=float), 90) < 90)
+    return bool(np.median(np.asarray(small, dtype=float)) < 90)
 
 
 def _entry(item) -> dict:
