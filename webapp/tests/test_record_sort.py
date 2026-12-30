@@ -220,7 +220,7 @@ def test_the_order_to_start_from_is_a_setting(rec_sort, best):
         box = re.search(rf'<select name="{name}".*?</select>', page, re.S).group(0)
         assert re.findall(r'<option value="(\w+)"( selected)?>', box) == [
             ("relevance", " selected"), ("oldest", ""), ("newest", ""), ("chamber", ""), ("source", "")]
-    assert "Record search: sort results by" in page and "Record search: then by" in page
+    assert "Record search: sort results by" in page and "Record search: then sort by (for results that tie" in page
     set_settings(rec_sort, search_sort="chamber", search_sort_then="oldest")
     start = results(rec_sort)
     assert units(start) == sorted(best, key=lambda u: (chamber(u), day(u)))

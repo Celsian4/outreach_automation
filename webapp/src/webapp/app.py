@@ -148,8 +148,7 @@ SETTING_LABELS = {
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
     "search_corrector_name": "Record search: name on corrections made on a site without accounts",
     "search_sort": "Record search: sort results by",
-    "search_sort_then": "Record search: then by (the order of results level on the first; "
-                        "passed over where it cannot apply)",
+    "search_sort_then": "Record search: then sort by (for results that tie on the first)",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
     "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
                    "(a change takes effect after running update.sh on the server)",
