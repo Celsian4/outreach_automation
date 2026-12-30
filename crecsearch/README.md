@@ -109,7 +109,9 @@ prints the best debates, each with its date, chamber, heading, citation, the bes
 a link to the page's PDF. It only reads the index, so it works while a build is running. Options:
 `-n 25` (debates shown, default 10), `--from 1890 --to 1900`, `--chamber senate` (or house;
 repeat for both), `--passages 3` (up to 3 passages per debate), `--width 600` (excerpt
-length), `--meaning 40` (lean more on exact words; 100 is meaning only, 0 keywords only).
+length), `--meaning 40` (lean more on exact words; 100 is meaning only, 0 keywords only),
+`--neighbors 3` (also score every 3 passages in a row as one, to find a stretch that stays on your
+topic; `--neighbors-weight 50` is how much that counts).
 
 Words in double quotes are required: only passages that have them, in that order, are listed
 (endings aside, so "tariff" also finds "tariffs"). Terminal takes the outer quotes for itself, so
@@ -175,6 +177,9 @@ What is kept where:
   folder resets all three; the index is untouched.
 - Every default on the search page (years, sources, results at a time, how many results are kept
   for one search, the balance of exact words and meaning, and the rest) is on the page's Settings.
+- "Neighboring passages also scored together" (off at 1) finds stretches that stay on your topic.
+  At 3, every 3 passages in a row in a debate are also scored as one. Try it beside today's search
+  on the Compare settings page before turning it on for every search.
 
 What leaves the Mac: nothing you type. The words you search for and the passages found stay on
 this Mac. The only outside requests are for page images when you click "See it on the page": the

@@ -700,3 +700,14 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 ## Years of the Globe's passages (2026-12-30)
 - Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
 - `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
+
+## Neighboring passages together (2026-12-30)
+
+Carter, 2026-12-30: try searching the joined embedding of several passages in a row, from the vectors already in the index, as a setting.
+
+- Runs Ruling R1: off by default (`search_run_length` 1), and then a search is exactly what it was; the setting is on Settings, on both sides of Compare settings, and in Terminal (`--neighbors`) — why: it is a trial, and Carter hasn't compared the two yet.
+- Runs Ruling R2: a run's score is the cosine of the average vector, not the average of the scores — an average of scores can never beat the run's best passage, so it could not find a topic split over two passages.
+- Runs Ruling R3: runs make a ranking of their own, fused by rank beside the passages' own (`search_run_weight_pct` of the meaning weight, 50) — why: averaged vectors score higher than single ones whatever they say, so the two scores can't be compared directly; and a single strong passage keeps its own place.
+- Runs Ruling R4: every run has the length chosen; a debate with fewer passages is one run, all of it — else a one-passage debate would lose the runs' share of the weight.
+- Runs Ruling R5: how much of a debate "matched" is still counted passage by passage — the match cutoff means the same with the setting on or off.
+- Runs Ruling R6: with words in quotes, a run needs one passage that has them all, and only such passages gain from it; its neighbors may lack the words.

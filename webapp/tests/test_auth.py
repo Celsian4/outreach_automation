@@ -36,6 +36,7 @@ def test_settings_defaults_and_override(conn):
                            "audit_days": "14", "search_meaning_pct": "70",
                            "search_candidates": "500", "search_results": "25",
                            "search_focus_pct": "50", "search_match_threshold_pct": "60",
+                           "search_run_length": "1", "search_run_weight_pct": "50",
                            "search_year_from": "0", "search_slow_ms": "3000",
                            "update_hour": "3", "search_year_to": "0", "search_keep": "500",
                            "search_default_sources": "", "search_hide_index_pages": "1",

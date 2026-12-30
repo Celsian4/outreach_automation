@@ -642,7 +642,8 @@ def _print_search(args, deps: Deps, home: Path, embedder) -> None:
     from crecsearch.search import Filters, SearchSettings, search
 
     query = " ".join(args.query)
-    settings = SearchSettings(results=args.results, meaning_pct=args.meaning)
+    settings = SearchSettings(results=args.results, meaning_pct=args.meaning, run_length=args.neighbors,
+                              run_weight_pct=args.neighbors_weight)
     links = _links()
     with Index(home, readonly=True) as ix:
         groups = _search_groups(args, deps.registry, ix.coverage())
@@ -1133,6 +1134,10 @@ def _add_search_options(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--width", type=int, default=300, metavar="CHARS", help="excerpt length (default 300)")
     sp.add_argument("--meaning", type=int, default=70, metavar="PCT",
                     help="weight of meaning against keywords, 0-100 (default 70)")
+    sp.add_argument("--neighbors", type=int, default=1, metavar="N",
+                    help="also score this many neighboring passages together, up to 10 (default 1: each on its own)")
+    sp.add_argument("--neighbors-weight", type=int, default=50, metavar="PCT",
+                    help="how much of the meaning weight goes to neighbors together, 0-100 (default 50)")
 
 
 def build_parser() -> argparse.ArgumentParser:

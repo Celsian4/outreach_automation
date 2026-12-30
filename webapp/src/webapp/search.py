@@ -611,17 +611,19 @@ class RecordSearch:
     def lists(self, ix: Index, facts: Facts, ask: Ask, s: dict[str, str]) -> tuple[list[Group], dict[str, Ranking], bool]:
         """(groups, {tab slug: ranked list}, whether they were ranked just now)."""
         groups = self.groups(ask, s, facts)
-        candidates, focus, cutoff = (int(s[n]) for n in ("search_candidates", "search_focus_pct",
-                                                         "search_match_threshold_pct"))
+        candidates, focus, cutoff, run, run_weight = (
+            int(s[n]) for n in ("search_candidates", "search_focus_pct", "search_match_threshold_pct",
+                                "search_run_length", "search_run_weight_pct"))
         keep = max(int(s["search_keep"]), ask.per)
-        key = (facts.stamp, ask.q, ask.year_from, ask.year_to, ask.mix, candidates, focus, cutoff, keep,
+        key = (facts.stamp, ask.q, ask.year_from, ask.year_to, ask.mix, candidates, focus, cutoff, run, run_weight, keep,
                tuple((g.title, tuple(sorted(g.sources)), None if g.chambers is None else tuple(sorted(g.chambers)))
                      for g in groups))
         kept = self.kept.get(key)
         if kept is not None:
             return groups, kept, False
         settings = SearchSettings(meaning_pct=ask.mix, candidates=candidates, results=ask.per,
-                                  focus_pct=focus, threshold_pct=cutoff)
+                                  focus_pct=focus, threshold_pct=cutoff, run_length=run,
+                                  run_weight_pct=run_weight)
         ranked = self.rank_each(ix, ask.q, [(tab_slug(g.title), settings, self.filters(ask, g)) for g in groups],
                                 keep=keep, present=facts.chambers)
         self.kept.put(key, ranked)

@@ -124,6 +124,9 @@ def test_no_topic_shows_the_form_only(rec_many):
     ({"b_cut": "101"}, "Side B: the match cutoff must be a whole number from 0 to 100."),
     ({"a_mix": "-1"}, "Side A: the weight on meaning must be a whole number from 0 to 100."),
     ({"b_focus": "50.5"}, "Side B: the weight on the best passage must be a whole number from 0 to 100."),
+    ({"a_run": "0"}, "Side A: the number of neighboring passages must be a whole number from 1 to 10."),
+    ({"b_run": "11"}, "Side B: the number of neighboring passages must be a whole number from 1 to 10."),
+    ({"b_runw": "101"}, "Side B: the weight on neighboring passages must be a whole number from 0 to 100."),
     ({"a_cand": "0"}, "Side A: the passages considered must be a whole number from 1 to 10,000."),
     ({"b_cand": "10001"}, "Side B: the passages considered must be a whole number from 1 to 10,000."),
 ])
@@ -228,6 +231,20 @@ def test_saving_side_b_makes_it_the_sites_settings(rec_many, data_dir):
     changed = next(e for e in events if e.startswith("settings changed by ann: "))
     assert set(changed.split(": ")[1].split(", ")) == {"search_match_threshold_pct", "search_meaning_pct",
                                                         "search_focus_pct", "search_candidates"}
+
+
+def test_neighbors_together_on_one_side_reach_the_ranking_and_can_be_saved(rec_many, data_dir, monkeypatch):
+    asked = []
+    real = ws.search_mod.rank
+    monkeypatch.setattr(ws.search_mod, "rank", lambda *a, settings, **kw: asked.append(settings) or real(*a, settings=settings, **kw))
+    page = compare(rec_many, b_cut="60", b_run="3", b_runw="40").text
+    assert [(s.run_length, s.run_weight_pct) for s in asked] == [(1, 50), (3, 40)]
+    assert "3 neighbors together weighted 40" in text_of(column(page, "b"))
+    assert "neighbors" not in text_of(column(page, "a"))
+    assert rec_many.post("/record/compare/save", data=save_form(page, "b")).status_code == 303
+    conn = db.connect(db.db_path(data_dir))
+    assert db.get_setting(conn, "search_run_length") == "3" and db.get_setting(conn, "search_run_weight_pct") == "40"
+    conn.close()
 
 
 def test_saving_leaves_every_other_setting_alone(rec_many, data_dir):

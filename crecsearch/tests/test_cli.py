@@ -608,6 +608,17 @@ def test_search_prints_ranked_debates_with_citations(env, capsys):
     assert "Cong. Rec." in out and "PDF: " in out
 
 
+def test_search_can_score_neighbors_together(env, capsys, monkeypatch):
+    from crecsearch import search as search_mod
+    asked = []
+    real = search_mod.search
+    monkeypatch.setattr(search_mod, "search", lambda *a, settings, **kw: asked.append(settings) or real(*a, settings=settings, **kw))
+    assert env("index", "--source", "FAKEA") == 0
+    assert env("search", "tariff on wheat") == 0
+    assert env("search", "tariff on wheat", "--neighbors", "3", "--neighbors-weight", "40") == 0
+    assert [(s.run_length, s.run_weight_pct) for s in asked] == [(1, 50), (3, 40)]
+
+
 def test_search_filters_years_and_chamber(env, capsys):
     assert env("index", "--source", "FAKEA") == 0
     capsys.readouterr()
