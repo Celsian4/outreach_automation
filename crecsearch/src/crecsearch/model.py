@@ -33,6 +33,18 @@ class Unit:
         return self.volume_year if self.volume_year is not None else self.date.year
 
 
+def filed_by_debate(source: str) -> bool:
+    """Whether a source's passages are filed under their own debate's year instead of their unit's.
+    A unit of the Globe (`globe`, `globe-...`) is a whole session or reel, months over more than one
+    year; the Record is cited, and so filed, by its volume's year."""
+    return source == "globe" or source.startswith("globe-")
+
+
+def filed_year(source: str, unit_year: int, day: date) -> int:
+    """The year a passage is filed and filtered under: `unit_year` is its unit's `year`, `day` its debate's date."""
+    return day.year if filed_by_debate(source) else unit_year
+
+
 @dataclass(frozen=True)
 class Debate:
     source: str

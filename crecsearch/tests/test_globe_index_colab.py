@@ -349,3 +349,16 @@ def test_redate_corrects_dates_without_touching_text_or_vectors(drive, capsys):
     c.close()
     assert redate.main([str(drive.home), "globe-paddle", "--processes", "2"]) == 1
     assert "left as it was" in capsys.readouterr().out
+
+
+def test_redate_files_passages_under_the_corrected_year(drive, capsys):
+    assert _go(drive) == 0
+    with Index(drive.home) as ix:
+        good, vectors = ix.coverage(), sum(len(i) for _, i in ix.vectors())
+        assert ix.misfiled("globe-paddle") == 0
+        ix.conn.execute("UPDATE debates SET date='1849-01-05' WHERE unit_id=?", (STEMS[0],))
+        assert ix.refile_years("globe-paddle") > 0 and ix.coverage() != good
+    assert redate.main([str(drive.home), "globe-paddle", "--processes", "2"]) == 0
+    with Index(drive.home, readonly=True) as ix:
+        assert ix.coverage() == good and sum(len(i) for _, i in ix.vectors()) == vectors
+    assert "filed under another year" in capsys.readouterr().out

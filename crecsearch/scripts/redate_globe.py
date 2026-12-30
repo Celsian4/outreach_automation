@@ -1,11 +1,12 @@
 """Read the dates of a Globe source's debates again from the kept raw files, and correct them in
-the finished index. Nothing is embedded again: the passages' text and vectors stay as they are.
+the finished index. Nothing is embedded again: the passages' text and vectors stay the same.
 
     python crecsearch/scripts/redate_globe.py HOME SOURCE [--dry-run] [--processes 4]
 
 SOURCE is globe-paddle (the OCR'd PDFs) or globe (Internet Archive). Each unit is parsed again
 and matched passage by passage with what is stored; its debates' dates, its own date and its
-citations' years are then updated in one transaction. A unit whose passages don't match is left
+citations' years are then updated in one transaction. At the end each passage is filed under its
+debate's year (as scripts/refile_years.py does), which moves vectors between files. A unit whose passages don't match is left
 as it is and listed (exit code 1). --dry-run only counts the changes. Running it again changes
 nothing more. Refuses if an index run is going on HOME or it is away on another machine.
 """
@@ -81,7 +82,7 @@ def redate(home: Path, source: str, *, dry_run: bool = False, processes: int = 4
         raise SystemExit(f"redate_globe: {home} is marked as being away on another machine")
     if cli._running_pid(home) is not None:
         raise SystemExit(f"redate_globe: an index run is going on {home}")
-    out = {"units": 0, "debates": 0, "redated": 0, "citations": 0, "unmatched": []}
+    out = {"units": 0, "debates": 0, "redated": 0, "citations": 0, "refiled": 0, "unmatched": []}
     with Index(home, readonly=True) if dry_run else Index(home) as ix:
         units = ix.conn.execute("SELECT unit_id, package_id FROM units WHERE source=? ORDER BY unit_id",
                                 (source,)).fetchall()
@@ -98,6 +99,8 @@ def redate(home: Path, source: str, *, dry_run: bool = False, processes: int = 4
                     continue
                 for key, k in zip(("debates", "redated", "citations"), got):
                     out[key] += k
+        if not dry_run:
+            out["refiled"] = ix.refile_years(source)
     return out
 
 
@@ -111,6 +114,8 @@ def main(argv: list[str] | None = None) -> int:
     r = redate(args.home, args.source, dry_run=args.dry_run, processes=args.processes)
     print(f"{r['units']} units: {r['redated']:,} of {r['debates']:,} debates "
           f"{'would get' if args.dry_run else 'got'} another date, {r['citations']:,} citations another year.")
+    if r["refiled"]:
+        print(f"{r['refiled']:,} passages are now filed under another year.")
     for unit in r["unmatched"]:
         print(f"left as it was (its passages are cut differently now): {unit}")
     return 1 if r["unmatched"] else 0

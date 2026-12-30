@@ -430,6 +430,12 @@ and pages with no readable number `unnumbered`; `search --no-index-pages` leaves
 `globe` (Internet Archive's scans) holds the same debates, so searching both sources shows many twice:
 name one with `--source`.
 
+A Globe passage is filed, and found by `--from`/`--to`, under the year of its own debate. An index
+built before 2026-12-30 has them under the year the session began; this moves them, without
+embedding anything (`--dry-run` only counts):
+
+    .venv/bin/python crecsearch/scripts/refile_years.py ~/CRECSearch --dry-run
+
 To keep the older text only where the newer has gaps, take out what is covered, page by page
 (back up `~/CRECSearch` first; `--dry-run` only prints the table):
 

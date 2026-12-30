@@ -696,3 +696,7 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 - Q4: Ruling: a phrase is lit up whole, its words elsewhere are not, and the excerpt opens at the phrase; the page says what it required — cost if wrong: none.
 - Q5: Ruling: the match cutoff is relative to the best passage among those that have the phrases — the search behaves as if the index held no others — cost if wrong: "N of M passages are on your topic" is counted against a lower best than without quotes.
 - A phrase misread by the OCR, or cut by the end of a passage, is not found.
+
+## Years of the Globe's passages (2026-12-30)
+- Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
+- `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
