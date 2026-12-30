@@ -18,13 +18,13 @@ import time
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Sequence
 
 import numpy as np
 
 from crecsearch import table as table_mod
 from crecsearch.config import DEFAULTS, Config
-from crecsearch.model import Debate, Passage, Unit
+from crecsearch.model import Debate, Passage, Unit, filed_by_debate, filed_year
 
 DB_NAME = "record.db"
 LOCK_NAME = ".writer.lock"
@@ -375,6 +375,7 @@ class Index:
                  unit.details_url, int(unit.scanned), first, last, year)).lastrowid
             i = 0
             for d, ps in debates_passages:
+                filed = filed_year(unit.source, year, d.date)
                 debate_row = c.execute(
                     f"INSERT INTO debates(unit, {_DEBATE_COLS}) VALUES (?,?,?,?,?,?,?,?)",
                     (unit_row, d.source, d.debate_id, d.unit_id, d.heading, d.date.isoformat(),
@@ -385,9 +386,9 @@ class Index:
                         " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (unit_row, debate_row, p.source, p.passage_id, p.debate_id, p.ordinal,
                          p.text, p.page_start, p.page_end, p.citation, p.pdf_url, int(p.scanned),
-                         year, d.chamber, unit.edition)).lastrowid
+                         filed, d.chamber, unit.edition)).lastrowid
                     c.execute("INSERT INTO pending_vectors(passage, source, year, vec) VALUES (?,?,?,?)",
-                              (pid, p.source, year, vectors[i].tobytes()))
+                              (pid, p.source, filed, vectors[i].tobytes()))
                     i += 1
             c.execute("COMMIT")
         except BaseException:
@@ -593,6 +594,62 @@ class Index:
         for source, year in rewrite:
             self._rewrite(source, year)
         return removed
+
+    _MISFILED = ("FROM passages p JOIN debates d ON d.id=p.debate "
+                 "WHERE p.source=? AND p.year<>CAST(substr(d.date, 1, 4) AS INTEGER)")
+
+    def misfiled(self, source: str) -> int:
+        """How many passages `refile_years` would move."""
+        self._refuse_refile(source)
+        return self.conn.execute(f"SELECT count(*) {self._MISFILED}", (source,)).fetchone()[0]
+
+    def refile_years(self, source: str, progress: Callable[[int], None] | None = None) -> int:
+        """File each passage of a Globe source under its debate's year (an earlier version filed them
+        under their unit's, and a debate's date can be corrected). The vectors move with them;
+        nothing is embedded. A year at a time, each in one transaction: stopped half-way, the
+        index stays whole and running it again does the rest. `progress` is told how many moved
+        after each year. Returns passages moved."""
+        self._refuse_refile(source)
+        self._writable()
+        c = self.conn
+        self.flush_shards()                      # so that every vector to move is in a file
+        moved = 0
+        years = c.execute("SELECT DISTINCT year FROM passages WHERE source=? ORDER BY year", (source,)).fetchall()
+        for (year,) in years:
+            going = c.execute(f"SELECT p.id, CAST(substr(d.date, 1, 4) AS INTEGER) {self._MISFILED} "
+                              "AND p.year=? ORDER BY p.id", (source, year)).fetchall()
+            if not going:
+                continue
+            mat_path, ids_path = self._paths(source, year)
+            rows = (self._shard_row(source, year) or (0, 0))[0]
+            ids = np.load(ids_path)[:rows] if rows else np.zeros(0, dtype=np.int64)
+            at = {int(rowid): i for i, rowid in enumerate(ids)}
+            lost = next((rowid for rowid, _ in going if rowid not in at), None)
+            if lost is not None:
+                raise self._damaged(source, year, f"it has no vector for passage row {lost}")
+            mat = np.load(mat_path, mmap_mode="r")
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                c.executemany("INSERT INTO pending_vectors(passage, source, year, vec) VALUES (?,?,?,?)",
+                              ((rowid, source, to, mat[at[rowid]].tobytes()) for rowid, to in going))
+                c.executemany("UPDATE passages SET year=? WHERE id=?", ((to, rowid) for rowid, to in going))
+                rewrite = self._mark_shrunk([(source, year)])
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+            for shard in rewrite:
+                self._rewrite(*shard)
+            self.flush_shards()
+            moved += len(going)
+            if progress is not None:
+                progress(len(going))
+        return moved
+
+    @staticmethod
+    def _refuse_refile(source: str) -> None:
+        if not filed_by_debate(source):
+            raise ValueError(f"{source} is filed under its volumes' years, not its debates'")
 
     def _mark_shrunk(self, touched: Iterable[tuple[str, int]]) -> list[tuple[str, int]]:
         """Within a deletion: note the new size of each shard that lost rows; returns those to `_rewrite`."""

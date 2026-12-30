@@ -3,9 +3,10 @@
 A search needs, for hundreds of thousands of passages at a time, which debate each belongs to and
 that debate's source, year and chamber. In the database those facts sit in the rows of `passages`,
 beside each passage's text, so looking them up row by row reads much of a table of many gigabytes
-from the disk. Here they are read once, from the small tables and from an index of `passages` that
-holds no text (a passage's source is its debate's, its chamber is its debate's and its year is its
-unit's: `Index.add` writes them so), and kept as arrays by passage rowid.
+from the disk. Here they are read once, from the small tables and from the indexes of `passages`
+that hold no text (a passage's source and chamber are its debate's, and its year is its unit's, or
+for the Globe one of its debate's own: `Index.add` writes them so), and kept as arrays by passage
+rowid.
 
 A table belongs to one state of the index: `current` reads a new one when the index's stamp (see
 `Index.table`) is another than the one it was read under.
@@ -19,8 +20,11 @@ from typing import Iterable
 
 import numpy as np
 
+from crecsearch.model import filed_by_debate
+
 PASSAGES = "SELECT id, debate FROM passages"   # answered from the index on (debate, ordinal): no text is read
 DEBATES = "SELECT id, debate_id, chamber, source, unit FROM debates"
+YEARS = "SELECT id, year FROM passages INDEXED BY passages_source_year WHERE source=?"   # no text here either
 UNITS = "SELECT id, year FROM units"
 GAP_SHARE = 16      # a run of failing passages this share of the index (1/16) or longer is left out of the stretches
 MAX_STRETCHES = 8   # stretches a filter's passages are gathered into, at most
@@ -57,6 +61,14 @@ class Passing:
         return out
 
 
+def _pairs(cursor: sqlite3.Cursor) -> np.ndarray:
+    """Every row of a query of two whole numbers, as an array of two columns."""
+    parts = []
+    while rows := cursor.fetchmany(_READ_ROWS):
+        parts.append(np.array(rows, dtype=np.int64))
+    return np.concatenate(parts) if parts else np.zeros((0, 2), dtype=np.int64)
+
+
 class PassageTable:
     """`ids`: every passage rowid, ascending (a passage whose debate is gone is not counted)."""
 
@@ -78,9 +90,9 @@ class PassageTable:
     def read(cls, conn: sqlite3.Connection) -> "PassageTable":
         own = not conn.in_transaction
         if own:
-            conn.execute("BEGIN")  # the three reads see one state of the index
+            conn.execute("BEGIN")  # the reads see one state of the index
         try:
-            years = dict(conn.execute(UNITS))
+            unit_years = dict(conn.execute(UNITS))
             top = conn.execute("SELECT max(id) FROM debates").fetchone()[0] or 0
             debate_ids = np.full(top + 1, "", dtype=object)
             chamber_of = np.full(top + 1, -1, dtype=np.int32)
@@ -91,24 +103,24 @@ class PassageTable:
             cursor = conn.execute(DEBATES)
             while rows := cursor.fetchmany(_READ_ROWS):
                 for row, debate_id, chamber, source, unit in rows:
-                    if 0 < row <= top and unit in years:
+                    if 0 < row <= top and unit in unit_years:
                         debate_ids[row] = debate_id
                         chamber_of[row] = chambers.setdefault(chamber, len(chambers))
                         source_of[row] = sources.setdefault(source, len(sources))
-                        year_of[row] = years[unit]
-            parts = []
-            cursor = conn.execute(PASSAGES)
-            while rows := cursor.fetchmany(_READ_ROWS):
-                parts.append(np.array(rows, dtype=np.int64))
+                        year_of[row] = unit_years[unit]
+            pairs = _pairs(conn.execute(PASSAGES))
+            years = [_pairs(conn.execute(YEARS, (source,))) for source in sources if filed_by_debate(source)]
         finally:
             if own:
                 conn.execute("COMMIT")
-        pairs = np.concatenate(parts) if parts else np.zeros((0, 2), dtype=np.int64)
         rowids, debates = pairs[:, 0], pairs[:, 1]
         there = (rowids > 0) & (debates > 0) & (debates <= top)
         there[there] = source_of[debates[there]] >= 0
         debate_of = np.zeros(int(rowids[there].max()) + 1 if there.any() else 1, dtype=np.int32)
         debate_of[rowids[there]] = debates[there]
+        for filed in years:
+            filed = filed[(filed[:, 0] > 0) & (filed[:, 0] < len(debate_of))]
+            year_of[debate_of[filed[:, 0]]] = filed[:, 1]
         return cls(debate_of, debate_ids, chamber_of, list(chambers), source_of, list(sources), year_of)
 
     def _held(self, rowids: Iterable[int]) -> tuple[np.ndarray, np.ndarray]:
