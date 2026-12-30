@@ -943,6 +943,19 @@ class Index:
                 f"WHERE d.debate_id IN ({','.join('?' * len(chunk))}) GROUP BY d.id", chunk).fetchall())
         return out
 
+    def debate_facts(self, debate_ids: Iterable[str]) -> dict[str, tuple[date, str, str]]:
+        """{debate_id: (date, chamber, source)}: what a list of results can be put in order by.
+        One indexed query per 500 ids; unknown ids left out."""
+        ids = list(dict.fromkeys(debate_ids))
+        out: dict[str, tuple[date, str, str]] = {}
+        for start in range(0, len(ids), _CHUNK):
+            chunk = ids[start:start + _CHUNK]
+            for debate_id, day, chamber, source in self.conn.execute(
+                    "SELECT debate_id, date, chamber, source FROM debates "
+                    f"WHERE debate_id IN ({','.join('?' * len(chunk))})", chunk):
+                out[debate_id] = (date.fromisoformat(day), chamber, source)
+        return out
+
     def debate(self, debate_id: str) -> tuple[Debate, Unit, list[Passage]]:
         row = self.conn.execute(
             f"SELECT d.id, {', '.join('d.' + c.strip() for c in _DEBATE_COLS.split(','))}, "
