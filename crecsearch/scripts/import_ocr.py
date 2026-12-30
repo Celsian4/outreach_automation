@@ -15,6 +15,9 @@ text sits in the unit's text (for highlighting on the scan later). Long rows of 
 (leaders in tables, which the model sometimes repeats by the thousand) are cut to " ... ".
 Running it again rewrites the same units; with --resume, only PDFs not imported yet.
 
+A PDF put together from the Internet Archive's scans (scripts/globe_from_scans.py) has a
+<name>.sources.json beside it in --pdfs naming each page's scan; its passages link there.
+
 --pdfs DIR checks each PDF's page count first: a PDF with pages missing from OUT (or no output at
 all) is not imported and is listed, exit code 1 (--allow-missing imports it with empty pages).
 Pages are read --readers at a time, which matters when OUT is on Google Drive.
@@ -84,7 +87,7 @@ READERS = 32  # page files read at once (Google Drive answers slowly, but many a
 L4_UNITS_PER_HOUR = 4.82  # Colab units an hour for an L4 (mccormickml.com, 2024); pass --units-per-hour for another
 
 _NAME = re.compile(r"congress-(\d{1,2})-(?:session-(\d)|(?:senate-?)?special-?session-?(\d)?)"
-                   r"(?:-(appendix))?(?:-part-(\d{1,2}))?(?:-(appendix))?", re.IGNORECASE)
+                   r"(?:-debates|-(appendix))?(?:-part-(\d{1,2}))?(?:-(appendix))?", re.IGNORECASE)
 _LEADER = re.compile(r"[ \t]*(?:[-–—.·…_][ \t\n]*){6,}")
 _SUPPLEMENT = re.compile(r"\bSUPPLEMENT\s+TO\b")
 _DAY_LINE = re.compile(r"\b(?:MON|TUES|WEDNES|THURS|FRI|SATUR)DAY,\s+([A-Z]{3})[A-Z]*\.?\s+(\d{1,2}),\s+(18\d\d)",
@@ -200,6 +203,24 @@ def pdf_pages(folder: Path) -> dict[str, int]:
     return out
 
 
+SOURCES = ".sources.json"  # beside a PDF put together from other scans
+_SCAN = re.compile(r"https://archive\.org/details/[A-Za-z0-9_.-]+/page/n\d+")
+
+
+def page_links(pdfs: Path | None, stem: str, last: int) -> list[str]:
+    """Each page's own scan, from <pdf name>.sources.json ({"pages": [https://archive.org/details/
+    ITEM/page/nN, ...]}); [] for a PDF without one (Congress.gov's own)."""
+    path = Path(pdfs).expanduser() / f"{stem}{SOURCES}" if pdfs else None
+    if path is None or not path.is_file():
+        return []
+    links = json.loads(path.read_text())["pages"]
+    if len(links) != last:
+        raise SystemExit(f"{path.name} names {len(links)} pages; the PDF has {last}")
+    if bad := [x for x in links if not _SCAN.fullmatch(str(x))]:
+        raise SystemExit(f"{path.name}: {bad[0]!r} is not a page of an Internet Archive scan")
+    return links
+
+
 def _page_files(folder: Path) -> dict[int, Path]:
     found = ((re.fullmatch(r"p(\d{4,})\.json", f.name), f) for f in folder.iterdir())
     return {int(m.group(1)): f for m, f in found if m}
@@ -227,8 +248,10 @@ def _supplement_day(texts: list[str], span: tuple[date, date]) -> date | None:
     return None
 
 
-def build_unit(stem: str, engine: str, pages: dict[int, dict], last: int) -> RawUnit:
-    """One PDF's pages (1 to `last`; those not in `pages` stay empty) as a Globe unit."""
+def build_unit(stem: str, engine: str, pages: dict[int, dict], last: int,
+               links: list[str] | None = None) -> RawUnit:
+    """One PDF's pages (1 to `last`; those not in `pages` stay empty) as a Globe unit. `links`
+    (page_links): where each page's scan is, when it isn't Congress.gov's PDF."""
     congress, session, part, appendix = parse_name(stem)
     days = session_days(stem)
     info, texts = [], []
@@ -242,7 +265,8 @@ def build_unit(stem: str, engine: str, pages: dict[int, dict], last: int) -> Raw
         info.append({"leaf": n - 1, "ia": "", "head": head, "columns": 0, "boxes": boxes,
                      "size": [page.get("width"), page.get("height")],
                      "words": len(body.split()), "dropped": 0,
-                     "ocr": n in pages, "truncated": bool(page.get("truncated"))})
+                     "ocr": n in pages, "truncated": bool(page.get("truncated")),
+                     **({"link": links[n - 1]} if links else {})})
         texts.append(body)
         offset += len(body) + 1
     supplement = sum(bool(_SUPPLEMENT.search(" ".join(p["head"]))) for p in info) >= max(3, last / 5)
@@ -250,12 +274,13 @@ def build_unit(stem: str, engine: str, pages: dict[int, dict], last: int) -> Raw
     start = (_supplement_day(texts, span) if supplement else None) or span[0]
     name = (f"Congressional Globe, {congress}th Congress, "
             + (f"session {session}" if session else "special session")
-            + (f", part {part}" if part else "") + (", Appendix" if appendix else "")
+            + (", debates" if "-debates" in stem else "") + (f", part {part}" if part else "") + (", Appendix" if appendix else "")
             + (", Supplement" if supplement else ""))
     summary = {"identifier": stem, "title": name, "date": start.isoformat(),
                "year": str(start.year), "volume": "", "pages": info,
                "session": [congress, session], "appendix": appendix, "supplement": supplement,
-               "pdf_url": PDF_URL.format(stem=stem), "engine": engine,
+               "pdf_url": links[0].split("/page/")[0] if links else PDF_URL.format(stem=stem),
+               "engine": engine,
                "model": next(iter(pages.values()), {}).get("model", "")}
     if days:
         summary["session_days"] = [d.isoformat() for d in days]
@@ -265,12 +290,13 @@ def build_unit(stem: str, engine: str, pages: dict[int, dict], last: int) -> Raw
 def import_engine(out: Path, engine: str, home: Path, *, progress: bool = False,
                   expected: dict[str, int] | None = None, allow_missing: bool = False,
                   resume: bool = False, readers: int = READERS, garbled: bool = True,
-                  missing: dict[str, str] | None = None) -> tuple[list[dict], list[str]]:
+                  missing: dict[str, str] | None = None, pdfs: Path | None = None
+                  ) -> tuple[list[dict], list[str]]:
     """Write each PDF's pages for `engine` as a unit of globe-<engine> in `home`; returns
     (one summary row per file, the file names refused). Each unit is recorded as soon as it is
     written, so an interrupted import goes on with `resume`. `expected` (pdf_pages): PDFs whose
     pages aren't all there are put in `missing` ({name: what is missing}) and, unless
-    `allow_missing`, not imported."""
+    `allow_missing`, not imported. `pdfs`: the PDFs' folder, for the .sources.json of page_links."""
     out, home = Path(out).expanduser(), Path(home).expanduser()
     missing = {} if missing is None else missing
     source = f"globe-{engine}"
@@ -305,7 +331,7 @@ def import_engine(out: Path, engine: str, home: Path, *, progress: bool = False,
                         continue
             if not pages:
                 continue
-            raw = build_unit(stem, engine, pages, last)
+            raw = build_unit(stem, engine, pages, last, page_links(pdfs, stem, last))
             indexer._write_raw(home, raw)
             year = int(raw.summary["year"])
             prog.add_listed(source, date(year, 1, 1), date(year, 12, 31), [(stem, stem, year)])
@@ -364,7 +390,7 @@ def main(argv=None) -> int:
         rows, refused = import_engine(args.out, engine, home, progress=True, expected=expected,
                                       allow_missing=args.allow_missing, resume=args.resume,
                                       readers=args.readers, garbled=not args.no_garbled,
-                                      missing=(missing := {}))
+                                      missing=(missing := {}), pdfs=args.pdfs)
         missing_all.update({f"{stem} ({engine})": what for stem, what in missing.items()})
         refused_all.update(refused)
         if not rows:

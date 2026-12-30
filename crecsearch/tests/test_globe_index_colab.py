@@ -193,6 +193,19 @@ def test_the_check_names_unreadable_pdfs_before_any_ocr(drive, capsys):
     assert STEMS[0] not in str(e.value)
 
 
+def test_the_check_covers_the_list_of_scans_beside_a_pdf(drive, capsys):
+    beside = drive.trial / "pdfs" / f"{STEMS[0]}.sources.json"
+    beside.write_text(json.dumps({"pages": ["https://archive.org/details/x/page/n1"] * 5}))
+    with pytest.raises(SystemExit, match="names 5 pages; the PDF has 6"):
+        gi.main(["--check"], settings=drive)
+    beside.write_text(json.dumps({"pages": [f"https://archive.org/details/x/page/n{i}" for i in range(6)]}))
+    assert gi.main(["--check"], settings=drive) == 0
+    assert _go(drive) == 0
+    with Index(drive.home, readonly=True) as ix:
+        links = {r[0] for r in ix.conn.execute("SELECT pdf_url FROM passages WHERE citation LIKE '%33d Cong.%'")}
+    assert links and all(x.startswith("https://archive.org/details/x/page/n") for x in links)
+
+
 LAUNCH = """#!/bin/sh
 echo "$(basename "$1") $*" | sed "s#{code}/##g" >> {log}
 case "$*" in

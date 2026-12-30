@@ -714,10 +714,11 @@ def _trace_globe(raw, src, cfg, stored, check, stage, error) -> UnitTrace:
         error = why
     debates = stored or current or []
     chunks = _chunks(debates, {})
+    own = {f"{p['link']}/mode/1up": i for i, p in enumerate(info) if p.get("link")}  # other scans' pages
     for c in chunks:
-        m = _LEAF_LINK.search(next((p.pdf_url for _, ps in debates for p in ps
-                                    if p.passage_id == c.passage_id), "") or "")
-        leaf = (int(m.group(1)) if m.group(1) else int(m.group(2)) - 1) if m else None
+        link = next((p.pdf_url for _, ps in debates for p in ps if p.passage_id == c.passage_id), "") or ""
+        m = _LEAF_LINK.search(link)
+        leaf = (own.get(link) if own else int(m.group(1)) if m.group(1) else int(m.group(2)) - 1) if m else None
         c.pdf_start = c.pdf_end = leaf if leaf is not None and 0 <= leaf < len(pages) else None
     _place(pages, chunks)
     for p in pages:

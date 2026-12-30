@@ -837,6 +837,7 @@ class GlobeSource:
     def _passages(debate: Debate, group, by_leaf: dict[str, dict], raw: RawUnit, cfg: "Config",
                   supplement: bool) -> list[Passage]:
         passages = []
+        info = raw.summary["pages"]
         for i, (text, l0, l1) in enumerate(make_passages(group, cfg)):
             start, end = by_leaf[l0], by_leaf[l1]
             p0, p1 = str(start["page"]), str(end["page"])
@@ -849,7 +850,9 @@ class GlobeSource:
                 debate_id=debate.debate_id, ordinal=i, text=text, page_start=p0, page_end=p1,
                 citation=cite(start["date"], p0, p1, appendix=start["appendix"],
                               session=start["session"], supplement=supplement),
-                pdf_url=(f"{raw.summary['pdf_url']}#page={start['leaf'] + 1}"
+                pdf_url=(f"{info[start['leaf']]['link']}/mode/1up"  # a PDF made of other scans
+                         if info[start["leaf"]].get("link") else
+                         f"{raw.summary['pdf_url']}#page={start['leaf'] + 1}"
                          if raw.summary.get("pdf_url") else
                          f"{ARCHIVE}/details/{debate.unit_id}/page/n{start['leaf']}/mode/1up"),
                 scanned=True))
