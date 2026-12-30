@@ -167,6 +167,7 @@ End Function
 
 ' The saving itself, for a caller that has checked the rows and begun a change. atRow says which
 ' row was being saved when something failed. Rows that were saved get SavedAmicus and SavedPerson.
+' reviewed can hold Added, the date for what is new; without it that is today.
 Public Function SaveReviewed(ByVal store As Object, ByVal reviewed As TMMap, ByVal caseId As Long, ByVal sourceFile As String, ByRef atRow As String) As String
     Dim theCase As TMMap
     mAddedAmici = 0
@@ -181,6 +182,12 @@ Public Function SaveReviewed(ByVal store As Object, ByVal reviewed As TMMap, ByV
     SaveReviewed = "Added " & Counted(mAddedAmici, "amicus", "amici") & " and " & Counted(mAddedPeople, "person", "people") & "; matched " & mMatched & _
             "; " & mListed & " newly listed on " & CB_Schema.ShowId("Cases", caseId) & " " & theCase.GetText("ShortName") & ", " & mAlready & " already there."
     CB_Schema.LogChange store, "import", CB_Schema.ShowId("Cases", caseId), sourceFile, SaveReviewed
+    If AddedOn(reviewed) <> CB_Schema.Today() And mAddedAmici + mAddedPeople > 0 Then CB_Dates.LogDate store, caseId, sourceFile, AddedOn(reviewed)
+End Function
+
+Private Function AddedOn(ByVal from As TMMap) As String
+    AddedOn = from.GetText("Added")
+    If Len(AddedOn) = 0 Then AddedOn = CB_Schema.Today()
 End Function
 
 Private Function Counted(ByVal n As Long, ByVal one As String, ByVal many As String) As String
@@ -198,6 +205,7 @@ Private Sub SaveRows(ByVal store As Object, ByVal reviewed As TMMap, ByVal theCa
     For i = 1 To rows.Count
         Set row = rows.Item(i)
         atRow = row.GetText("SheetRow")
+        row.Add "Added", AddedOn(reviewed)
         word = ActionWord(row.GetText("Action"))
         category = row.GetText("Category")
         If replacing And category = replaceFrom Then category = replaceTo
@@ -325,7 +333,7 @@ Private Function AddAmicus(ByVal store As Object, ByVal row As TMMap) As Long
     kind = "Organization"
     If LCase$(row.GetText("AmicusKind")) = "individual" Then kind = "Individual"
     If LCase$(row.GetText("AmicusKind")) = "law firm" Then kind = "Law firm"
-    Set r = CB_Schema.RowOf("AmicusName", row.GetText("Name"), "Kind", kind, "Status", "Active", "Added", CB_Schema.Today())
+    Set r = CB_Schema.RowOf("AmicusName", row.GetText("Name"), "Kind", kind, "Status", "Active", "Added", AddedOn(row))
     r.Add "Updated", CB_Schema.Today()
     AddAmicus = store.Insert("Amici", r)
     mAddedAmici = mAddedAmici + 1
@@ -368,7 +376,7 @@ Private Function HasPrimary(ByVal store As Object, ByVal amicusId As Long) As Bo
     Next i
 End Function
 
-Private Function AddPerson(ByVal store As Object, ByVal amicusId As Long, ByVal contact As String, ByVal title As String, ByVal email As String, ByVal phone As String, ByVal confirmed As String) As Long
+Private Function AddPerson(ByVal store As Object, ByVal amicusId As Long, ByVal contact As String, ByVal title As String, ByVal email As String, ByVal phone As String, ByVal confirmed As String, ByVal added As String) As Long
     Dim r As TMMap
     Set r = CB_Text.SplitPerson(contact)
     r.Add "AmicusID", amicusId
@@ -379,7 +387,7 @@ Private Function AddPerson(ByVal store As Object, ByVal amicusId As Long, ByVal 
     r.Add "IsPrimary", "yes"
     If HasPrimary(store, amicusId) Then r.Add "IsPrimary", "no"
     r.Add "LastConfirmed", confirmed
-    r.Add "Added", CB_Schema.Today()
+    r.Add "Added", added
     r.Add "Updated", CB_Schema.Today()
     AddPerson = store.Insert("People", r)
     mAddedPeople = mAddedPeople + 1
@@ -400,7 +408,7 @@ Private Function SaveContact(ByVal store As Object, ByVal amicusId As Long, ByVa
     End If
     Set p = CB_Propose.FindPerson(store, amicusId, contact, row.GetText("Email"))
     If p Is Nothing Then
-        SaveContact = AddPerson(store, amicusId, contact, title, row.GetText("Email"), row.GetText("Phone"), caseDate)
+        SaveContact = AddPerson(store, amicusId, contact, title, row.GetText("Email"), row.GetText("Phone"), caseDate, AddedOn(row))
         Exit Function
     End If
     SaveContact = p.Item("PersonID")
@@ -431,11 +439,11 @@ Public Function SaveNewContact(ByVal store As Object, ByVal amicusId As Long, By
     If Not p Is Nothing Then id = p.Item("PersonID")
     If id = 0 Or id = oldId Then
         ' An address both use finds the one who is replaced.
-        id = AddPerson(store, amicusId, row.GetText("Contact"), row.GetText("Role"), email, row.GetText("Phone"), "")
+        id = AddPerson(store, amicusId, row.GetText("Contact"), row.GetText("Role"), email, row.GetText("Phone"), "", CB_Schema.Today())
     Else
         Set changes = New TMMap
         If Len(email) > 0 And email <> LCase$(p.GetText("Email")) Then
-            ChangeEmail p, email, changes
+            NewEmail p, email, changes
             If p.GetText("Status") <> "Current" Then changes.Add "Status", "Current"
         End If
         If Len(row.GetText("Role")) > 0 And row.GetText("Role") <> p.GetText("Title") Then changes.Add "Title", row.GetText("Role")
@@ -459,6 +467,12 @@ End Sub
 Private Sub TakeText(ByVal p As TMMap, ByVal column As String, ByVal value As String, ByVal row As TMMap, ByVal changes As TMMap)
     If Len(value) = 0 Or value = p.GetText(column) Then Exit Sub
     If Len(p.GetText(column)) = 0 Or CB_Schema.IsYes(row.GetText("TakeChanges")) Then changes.Add column, value
+End Sub
+
+' The same for an address that somebody gives today, by hand or on a reviewed sheet.
+Public Sub NewEmail(ByVal p As TMMap, ByVal email As String, ByVal changes As TMMap)
+    ChangeEmail p, email, changes
+    If Len(email) > 0 Then changes.Add "LastConfirmed", CB_Schema.Today()
 End Sub
 
 ' A new address: the old one is kept, and what was checked about it no longer applies.
@@ -492,7 +506,7 @@ Private Sub SaveExtraEmails(ByVal store As Object, ByVal amicusId As Long, ByVal
     Set list = CB_Text.EmailsIn(row.GetText("ExtraEmails"))
     For i = 1 To list.Count
         If CB_Propose.FindPerson(store, amicusId, "", list.Item(i)) Is Nothing Then
-            id = AddPerson(store, amicusId, "", "", list.Item(i), "", "")
+            id = AddPerson(store, amicusId, "", "", list.Item(i), "", "", AddedOn(row))
             AddNote store, "People", id, "Address found in the notes of an imported sheet"
         End If
     Next i

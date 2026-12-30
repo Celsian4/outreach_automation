@@ -284,7 +284,7 @@ End Function
 ' current one is only for the self-test, which upgrades such a book.
 Public Sub SeedDefaults(ByVal store As Object, Optional ByVal version As Long = BOOK_VERSION)
     SeedSetting store, "match_threshold", "80", "How alike two names must be (0-100) to be offered as a possible match"
-    SeedSetting store, "stale_contact_days", "730", "A contact not confirmed for this many days is marked stale"
+    SeedSetting store, "stale_contact_days", "730", "A contact not confirmed for this many days, or never confirmed and added that long ago, is marked as maybe outdated"
     SeedSetting store, "historical_years", "5", "Counsel found only in cases older than this are kept as history, never as recipients"
     SeedSetting store, "email_check_days", "180", "An email check older than this many days counts as old"
     SeedSetting store, "email_check_level", "warn", "warn = lists mark invalid or unchecked emails; block = leaves invalid ones out; off = says nothing"

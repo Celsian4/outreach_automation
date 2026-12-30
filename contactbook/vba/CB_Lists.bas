@@ -468,17 +468,13 @@ Public Function WhyNot(ByVal p As TMMap, ByVal level As String) As String
 End Function
 
 Private Sub NoteContact(ByVal store As Object, ByVal row As TMMap, ByVal p As TMMap, ByVal level As String)
-    Dim who As String, days As Long
+    Dim who As String, old As String
     who = ContactName(p)
     If mAvoid.Exists(LCase$(p.GetText("Email"))) Then CB_Import.AppendTo row, "Flags", who & ": same email as " & mAvoid.GetText(LCase$(p.GetText("Email"))) & ", marked Do not contact"
     If Len(p.GetText("Email")) > 0 And Not CB_Text.IsEmail(p.GetText("Email")) Then CB_Import.AppendTo row, "Flags", who & ": mistyped email"
     If level <> "off" And LCase$(p.GetText("EmailStatus")) = "invalid" Then CB_Import.AppendTo row, "Flags", who & ": email checked and invalid"
-    If Len(p.GetText("LastConfirmed")) > 0 Then
-        days = CB_Schema.DaysSince(p.GetText("LastConfirmed"))
-        If days > CB_Schema.NumberSetting(store, "stale_contact_days") Then
-            CB_Import.AppendTo row, "Flags", who & ": last confirmed " & p.GetText("LastConfirmed")
-        End If
-    End If
+    old = CB_Dates.Outdated(p, CB_Schema.NumberSetting(store, "stale_contact_days"))
+    If Len(old) > 0 Then CB_Import.AppendTo row, "Flags", who & ": " & old
 End Sub
 
 ' Once any address in the book has been checked, the ones that weren't are worth pointing out.

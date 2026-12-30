@@ -80,7 +80,7 @@ Public Function BookCheck(ByVal store As Object) As Collection
             If Len(r.GetText("Email")) > 0 And Not CB_Text.IsEmail(r.GetText("Email")) Then AddProblem out, Label("People", r), "has a mistyped email: " & r.GetText("Email")
             If InStr("|Current||Left|Bounced|Historical|", "|" & r.GetText("Status") & "|") = 0 Then AddProblem out, Label("People", r), "has the unknown status """ & r.GetText("Status") & """"
             If r.GetText("Status") = "Current" Or r.GetText("Status") = "" Then
-                If CB_Schema.DaysSince(r.GetText("LastConfirmed")) > staleDays Then AddProblem out, Label("People", r), "was last confirmed on " & r.GetText("LastConfirmed")
+                If Len(CB_Dates.Outdated(r, staleDays)) > 0 Then AddProblem out, Label("People", r), "may be outdated: " & CB_Dates.Outdated(r, staleDays)
             End If
         End If
     Next i
@@ -189,7 +189,7 @@ End Function
 Public Function ProfileGrid(ByVal p As TMMap) As CBGrid
     Dim g As CBGrid, a As TMMap, i As Long, list As Collection, r As TMMap
     Set g = New CBGrid
-    g.Init 6
+    g.Init 7
     Set a = p.Item("Amicus")
     g.AddRow Array(CB_Schema.ShowId("Amici", a.Item("AmicusID")), a.GetText("AmicusName"))
     g.AddRow Array("Kind", a.GetText("Kind"))
@@ -199,13 +199,14 @@ Public Function ProfileGrid(ByVal p As TMMap) As CBGrid
     g.AddRow Array("Website", a.GetText("Website"))
     g.AddRow Array("Track record", RecordText(p.Item("Record")))
     g.AddRow Array("Notes", a.GetText("Notes"))
+    g.AddRow Array("Date added", a.GetText("Added"))
     g.AddRow Array("")
-    g.AddRow Array("Person ID", "Name", "Title", "Email", "Status", "Last confirmed")
+    g.AddRow Array("Person ID", "Name", "Title", "Email", "Status", "Date added", "Last confirmed")
     g.SetFormat g.RowCount(), "bold"
     Set list = p.Item("People")
     For i = 1 To list.Count
         Set r = list.Item(i)
-        g.AddRow Array(CB_Schema.ShowId("People", r.Item("PersonID")), CB_Text.FullName(r), r.GetText("Title"), r.GetText("Email"), r.GetText("Status"), r.GetText("LastConfirmed"))
+        g.AddRow Array(CB_Schema.ShowId("People", r.Item("PersonID")), CB_Text.FullName(r), r.GetText("Title"), r.GetText("Email"), r.GetText("Status"), r.GetText("Added"), r.GetText("LastConfirmed"))
     Next i
     g.AddRow Array("")
     g.AddRow Array("Case", "", "Role", "Outcome", "Contacts", "Updated")

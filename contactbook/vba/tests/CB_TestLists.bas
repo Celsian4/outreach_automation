@@ -117,6 +117,8 @@ Public Sub Run()
     CB_T.Eq RowFor(s, 10001).GetText("Flags"), ""
     s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "2024-12-22")
     CB_T.Has RowFor(s, 10001).GetText("Flags"), "Ann Poe: last confirmed 2024-12-22"
+    s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "", "Added", "2023-01-05")
+    CB_T.Has RowFor(s, 10001).GetText("Flags"), "Ann Poe: added 2023-01-05 and not confirmed since"
     CB_T.Start "EmailCheck"
     s.Update "People", 10004, CB_Schema.RowOf("EmailStatus", "invalid", "EmailChecked", "2026-12-01")
     CB_T.Has RowFor(s, 10003).GetText("Flags"), "Kay Roe: email checked and invalid"

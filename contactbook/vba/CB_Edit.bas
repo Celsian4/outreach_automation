@@ -37,7 +37,7 @@ Public Function OneOf(ByVal value As String, ByVal choices As String, ByVal what
 End Function
 
 ' Saves an amicus (0 = a new one) from AmicusName, Kind, Status, DncReason, Website, Notes, Tags
-' and Aliases (both ";" apart), and returns its ID. A name that changed is kept as another name.
+' and Aliases (both ";" apart) and Added (blank = as it was, or today), and returns its ID. A name that changed is kept as another name.
 Public Function SaveAmicus(ByVal store As Object, ByVal id As Long, ByVal fields As TMMap) As Long
     Dim old As TMMap, r As TMMap, names As Variant, i As Long, tagIds As Collection, failure As String, found As Collection, list As Collection, oldName As String
     If Len(CB_Text.NormalName(fields.GetText("AmicusName"))) = 0 Then Fail "The amicus needs a name."
@@ -64,10 +64,11 @@ Public Function SaveAmicus(ByVal store As Object, ByVal id As Long, ByVal fields
         oldName = old.GetText("AmicusName")
     End If
 
+    AddDate r, old, fields.GetText("Added")
+
     store.BeginChange
     On Error GoTo Failed
     If id = 0 Then
-        r.Add "Added", CB_Schema.Today()
         id = store.Insert("Amici", r)
         CB_Schema.LogChange store, "add", CB_Schema.ShowId("Amici", id), "", r.GetText("AmicusName")
     Else
@@ -85,6 +86,16 @@ Failed:
     store.UndoChange
     Fail failure
 End Function
+
+' old = Nothing for a new entry.
+Private Sub AddDate(ByVal r As TMMap, ByVal old As TMMap, ByVal text As String)
+    If old Is Nothing Then
+        r.Add "Added", CB_Schema.Today()
+        If Len(Trim$(text)) > 0 Then r.Add "Added", CB_Dates.ReadDate(text)
+    ElseIf Len(Trim$(text)) > 0 And Trim$(text) <> old.GetText("Added") Then
+        r.Add "Added", CB_Dates.ReadDate(text)
+    End If
+End Sub
 
 Private Function Described(ByVal r As TMMap) As String
     Described = r.GetText("AmicusName") & "; " & r.GetText("Kind") & "; " & r.GetText("Status") & "; " & r.GetText("Website") & "; " & r.GetText("Notes")
@@ -117,7 +128,8 @@ End Sub
 ' ---------------------------------------------------------------- one person
 
 ' Saves a person (0 = a new one) of the amicus and returns the ID. Fields: Prefix, FirstName,
-' LastName, Title, Affiliation, Email, Phone, Status, IsPrimary, Confirmed (yes = today), Notes.
+' LastName, Title, Affiliation, Email, Phone, Status, IsPrimary, Confirmed (yes = today), Notes, Added
+' (blank = as it was, or today).
 Public Function SavePerson(ByVal store As Object, ByVal id As Long, ByVal amicusId As Long, ByVal fields As TMMap) As Long
     Dim old As TMMap, r As TMMap, names As Variant, i As Long, email As String, failure As String, all As Collection
     email = Trim$(fields.GetText("Email"))
@@ -138,10 +150,11 @@ Public Function SavePerson(ByVal store As Object, ByVal id As Long, ByVal amicus
         If old Is Nothing Then Fail "The book has no person " & CB_Schema.ShowId("People", id) & "."
         If old.GetText("Status") = "Merged" Then Fail CB_Schema.ShowId("People", id) & " was merged into " & CB_Schema.ShowId("People", old.Item("MergedInto")) & ". Edit that one."
         amicusId = old.Item("AmicusID")
-        If LCase$(email) <> LCase$(old.GetText("Email")) Then CB_Apply.ChangeEmail old, email, r
+        If LCase$(email) <> LCase$(old.GetText("Email")) Then CB_Apply.NewEmail old, email, r
     Else
         r.Add "Email", email
     End If
+    AddDate r, old, fields.GetText("Added")
 
     store.BeginChange
     On Error GoTo Failed
@@ -155,7 +168,6 @@ Public Function SavePerson(ByVal store As Object, ByVal id As Long, ByVal amicus
     End If
     If id = 0 Then
         r.Add "AmicusID", amicusId
-        r.Add "Added", CB_Schema.Today()
         id = store.Insert("People", r)
         CB_Schema.LogChange store, "add", CB_Schema.ShowId("People", id), "", PersonText(r)
     Else
@@ -286,7 +298,7 @@ Failed:
     Fail table & " sheet, row " & r & ": " & failure
 End Function
 
-' Saves every table's sheet (table name -> grid), all of them or none. A renamed tag is renamed
+' Saves every table's sheet (table name -> grid) and the Import dates sheet, all of them or none. A renamed tag is renamed
 ' wherever its name is written: the Category map and Cases sheets being saved, and saved rules.
 Public Function SaveTables(ByVal store As Object, ByVal grids As TMMap) As String
     Dim names As Variant, i As Long, renamed As TMMap, failure As String, out As String
@@ -300,6 +312,7 @@ Public Function SaveTables(ByVal store As Object, ByVal grids As TMMap) As Strin
         out = out & SaveRows(store, names(i), grids.Item(names(i))) & vbLf
     Next i
     RenameInRules store, renamed
+    If grids.Exists(CB_Dates.SHEET_NAME) Then out = out & CB_Dates.SaveImports(store, grids.Item(CB_Dates.SHEET_NAME)) & vbLf
     store.CommitChange
     SaveTables = out
     Exit Function

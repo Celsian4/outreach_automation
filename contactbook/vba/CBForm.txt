@@ -113,7 +113,8 @@ Private Sub UserForm_Initialize()
     AddChoice "cboKind", "Kind", CB_Edit.KINDS, 310, 34, 120
     AddChoice "cboStatus", "Status", CB_Edit.AMICUS_STATUSES, 520, 34, 98
     AddText "txtDncReason", "Reason", 310, 58, 376, 18
-    AddText "txtWebsite", "Website", 310, 82, 376, 18
+    AddText "txtWebsite", "Website", 310, 82, 210, 18
+    AddText "txtAdded", "Date added", 600, 82, 86, 18
     AddText "txtTags", "Tags ( ; )", 310, 106, 376, 18
     AddText "txtAliases", "Other names", 310, 130, 376, 18
     AddText "txtNotes", "Notes", 310, 154, 376, 44
@@ -134,7 +135,8 @@ Private Sub UserForm_Initialize()
     AddChoice "cboPersonStatus", "Status", CB_Edit.PERSON_STATUSES, 310, 386, 90
     AddTick "chkPrimary", "Primary contact", 490, 386, 100
     AddTick "chkConfirmed", "Confirmed today", 600, 386, 110
-    AddText "txtPersonNotes", "Notes", 310, 410, 376, 18
+    AddText "txtPersonNotes", "Notes", 310, 410, 210, 18
+    AddText "txtPersonAdded", "Date added", 600, 410, 86, 18
     Set btnNewPerson = AddButton("btnNewPerson", "New person", 310, 434, 78)
     Set btnSavePerson = AddButton("btnSavePerson", "Save person", 393, 434, 76, "main")
     Set btnMergePerson = AddButton("btnMergePerson", "", 474, 434, 100)
@@ -254,7 +256,7 @@ Private Sub ShowAmicus(ByVal id As Long)
         PutText "txtAliases", p.GetText("Aliases")
         Say CB_Schema.ShowId("Amici", mAmicus) & "  " & CB_Reports.RecordText(p.Item("Record"))
     Else
-        Set a = CB_Schema.RowOf("Kind", "Organization", "Status", "Active")
+        Set a = CB_Schema.RowOf("Kind", "Organization", "Status", "Active", "Added", CB_Schema.Today())
         mAmicus = 0
         PutText "txtTags", ""
         PutText "txtAliases", ""
@@ -264,6 +266,7 @@ Private Sub ShowAmicus(ByVal id As Long)
     PutChoice "cboStatus", IIf(Len(a.GetText("Status")) = 0, "Active", a.GetText("Status"))
     PutText "txtDncReason", a.GetText("DncReason")
     PutText "txtWebsite", a.GetText("Website")
+    PutText "txtAdded", a.GetText("Added")
     PutText "txtNotes", a.GetText("Notes")
     ShowPeople 0
     Exit Sub
@@ -276,6 +279,7 @@ Private Sub btnSave_Click()
     On Error GoTo Failed
     Set f = CB_Schema.RowOf("AmicusName", GetText("txtAmicusName"), "Kind", GetText("cboKind"), "Status", GetText("cboStatus"), "DncReason", GetText("txtDncReason"))
     f.Add "Website", GetText("txtWebsite")
+    f.Add "Added", GetText("txtAdded")
     f.Add "Tags", GetText("txtTags")
     f.Add "Aliases", GetText("txtAliases")
     f.Add "Notes", GetText("txtNotes")
@@ -353,7 +357,7 @@ Private Sub ShowPerson(ByVal given As TMMap)
     Set p = given
     mPerson = 0
     If p Is Nothing Then
-        Set p = CB_Schema.RowOf("Status", "Current")
+        Set p = CB_Schema.RowOf("Status", "Current", "Added", CB_Schema.Today())
     Else
         mPerson = p.Item("PersonID")
     End If
@@ -362,6 +366,7 @@ Private Sub ShowPerson(ByVal given As TMMap)
         PutText "txt" & names(i), p.GetText(names(i))
     Next i
     PutText "txtPersonNotes", p.GetText("Notes")
+    PutText "txtPersonAdded", p.GetText("Added")
     PutChoice "cboPersonStatus", IIf(Len(p.GetText("Status")) = 0, "Current", p.GetText("Status"))
     Me.Controls("chkPrimary").Value = CB_Schema.IsYes(p.GetText("IsPrimary"))
     Me.Controls("chkConfirmed").Value = False
@@ -386,7 +391,7 @@ Private Sub btnSavePerson_Click()
         Say "Save the amicus first."
         Exit Sub
     End If
-    Set f = CB_Schema.RowOf("Status", GetText("cboPersonStatus"), "Notes", GetText("txtPersonNotes"))
+    Set f = CB_Schema.RowOf("Status", GetText("cboPersonStatus"), "Notes", GetText("txtPersonNotes"), "Added", GetText("txtPersonAdded"))
     names = Split("Prefix FirstName LastName Title Affiliation Email Phone", " ")
     For i = 0 To UBound(names)
         f.Add names(i), GetText("txt" & names(i))

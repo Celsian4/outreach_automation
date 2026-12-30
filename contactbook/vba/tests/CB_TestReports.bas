@@ -17,7 +17,7 @@ Public Sub Run()
     s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "2024-12-23")
     CB_T.EqNote Problems(s), "", "730 days is still fresh"
     s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "2024-12-22")
-    CB_T.Eq Problems(s), "P10001 Ann Poe was last confirmed on 2024-12-22|"
+    CB_T.Eq Problems(s), "P10001 Ann Poe may be outdated: last confirmed 2024-12-22|"
     s.Update "People", 10001, CB_Schema.RowOf("LastConfirmed", "", "Email", "ann at example")
     CB_T.Eq Problems(s), "A10001 Example Rights League has no current contact with an email|P10001 Ann Poe has a mistyped email: ann at example|"
     s.Update "Amici", 10001, CB_Schema.RowOf("Status", "Do not contact")
@@ -48,6 +48,7 @@ Public Sub Run()
 
     CB_T.Start "Profile"
     CB_Apply.AddTags s, 10001, "1;2"
+    s.Update "People", 10001, CB_Schema.RowOf("Added", "2024-02-03", "LastConfirmed", "2025-02-03")
     Set p = CB_Reports.Profile(s, a)
     CB_T.Eq p.GetText("Tags"), "Academic; Advocacy organization"
     CB_T.Eq p.GetText("Aliases"), "ERL; ERL East"
@@ -56,6 +57,7 @@ Public Sub Run()
     CB_T.Eq p.Item("Cases").Item(3).GetText("Outcome"), "Signed"
     Set g = CB_Reports.ProfileGrid(p)
     CB_T.Eq g.Text(1, 1) & g.Text(1, 2), "A10001Example Rights League"
-    CB_T.Eq g.Text(11, 4), "ann@example.org"
+    CB_T.Eq g.Text(12, 4), "ann@example.org"
+    CB_T.Eq g.Text(11, 6) & " " & g.Text(12, 6) & " " & g.Text(11, 7) & " " & g.Text(12, 7), "Date added 2024-02-03 Last confirmed 2025-02-03"
     CB_T.Eq g.Text(g.RowCount(), 4), "Signed"
 End Sub

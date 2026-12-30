@@ -160,24 +160,6 @@ Private Function OtherEmails(ByVal stays As TMMap, ByVal goes As TMMap, ByVal em
     OtherEmails = list
 End Function
 
-Private Function Later(ByVal a As String, ByVal b As String) As String
-    Later = IIf(a > b, a, b)
-End Function
-
-' When the kept address was last confirmed; "" for one that neither of them had.
-Private Function ConfirmedOn(ByVal stays As TMMap, ByVal goes As TMMap, ByVal email As String) As String
-    Dim ofStays As Boolean, ofGoes As Boolean
-    ofStays = (LCase$(email) = LCase$(stays.GetText("Email")))
-    ofGoes = (LCase$(email) = LCase$(goes.GetText("Email")))
-    If Len(email) = 0 Or (ofStays And ofGoes) Then
-        ConfirmedOn = Later(stays.GetText("LastConfirmed"), goes.GetText("LastConfirmed"))
-    ElseIf ofStays Then
-        ConfirmedOn = stays.GetText("LastConfirmed")
-    ElseIf ofGoes Then
-        ConfirmedOn = goes.GetText("LastConfirmed")
-    End If
-End Function
-
 ' "Merge P10044 Anne Po into P10001 Ann Poe", from the names in the book.
 ' What to say when one of the two was deleted since the sheet was made, else "".
 Public Function Gone(ByVal store As Object, ByVal g As CBGrid) As String
@@ -263,8 +245,10 @@ Public Function Apply(ByVal store As Object, ByVal g As CBGrid) As String
     changes.Add "Status", CB_Edit.OneOf(keep.GetText("Status"), CB_Edit.PERSON_STATUSES, "Status")
     changes.Add "IsPrimary", IIf(primary, "yes", "no")
     changes.Add "AmicusID", target
-    ' When it was last confirmed, and what an email check found, belong to the address.
-    changes.Add "LastConfirmed", ConfirmedOn(stays, goes, email)
+    ' When it was added and last confirmed, and what an email check found, belong to the address.
+    changes.Add "LastConfirmed", CB_Merge.DateOf("LastConfirmed", stays, goes, email)
+    changes.Add "Added", CB_Merge.DateOf("Added", stays, goes, email)
+    If Len(changes.GetText("Added")) = 0 Then changes.Add "Added", CB_Schema.Today()      ' an address typed on the sheet is new
     If LCase$(email) <> LCase$(stays.GetText("Email")) Then
         CB_Apply.ChangeEmail stays, email, changes
         If Len(email) > 0 And LCase$(email) = LCase$(goes.GetText("Email")) Then

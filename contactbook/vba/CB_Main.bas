@@ -221,6 +221,7 @@ Private Function OpenBook() As String
         Remember "ImportPath", ""
         Remember "ImportChoices", ""
         Remember "ImportCase", ""
+        Remember "ImportAdded", ""
         Remember "ImportKind", ""
         Remember "ListCase", ""
         Remember "ListSum", ""
@@ -305,7 +306,7 @@ Private Function MayReplaceReview() As Boolean
 End Function
 
 Private Function ImportSheet() As String
-    Dim path As String, names As Collection, sheetName As String, g As CBGrid, both As TMMap, caseId As Long, fields As Variant, unknown As String, top As Long
+    Dim path As String, names As Collection, sheetName As String, g As CBGrid, both As TMMap, caseId As Long, fields As Variant, unknown As String, top As Long, added As String
     ImportSheet = CANCELLED
     Set both = Nothing
     CB_Main.Book
@@ -322,6 +323,8 @@ Private Function ImportSheet() As String
     ElseIf names.Count = 1 Then
         sheetName = names.Item(1)
     End If
+    added = AskDate(TM_Util.PathName(path))
+    If Len(added) = 0 Then Exit Function
     Set g = CB_Excel.ReadGrid(Hidden(), path, sheetName)
     fields = CB_Import.GuessFields(Book(), g)
     top = CB_Import.HeadingRow(Book(), g)
@@ -331,6 +334,7 @@ Private Function ImportSheet() As String
     Remember "ImportPath", path
     Remember "ImportTab", sheetName
     Remember "ImportCase", CB_Flow.CaseText(Book(), caseId)
+    Remember "ImportAdded", added
     If both Is Nothing Then
         CB_Screens.Wipe "Review"
         CB_Screens.Wipe "Categories"
@@ -339,10 +343,24 @@ Private Function ImportSheet() As String
         Exit Function
     End If
     PutReview both, path, caseId, ChoicesOn(CB_Import.ColumnsGrid(g, fields, top))
-    ImportSheet = REVIEW_NEXT
+    ImportSheet = REVIEW_NEXT & vbLf & vbLf & "What this sheet adds will have the date added " & added & "."
     unknown = CB_Import.UnknownHeadings(g, fields, top)
     If Len(unknown) > 0 Then ImportSheet = ImportSheet & vbLf & vbLf & "The book doesn't know these headings, so what is under them went to Notes: " & unknown & "."
     ImportSheet = ImportSheet & vbLf & vbLf & "If a column went to the wrong place, change it on the Columns sheet and press Use these columns before you edit Review."
+End Function
+
+' The Date added for what the sheet adds, asked until it is a date; "" when cancelled.
+Private Function AskDate(ByVal fileName As String) As String
+    Dim question As String, text As String
+    question = "Date added for new amici and contacts from " & fileName & ":" & vbLf & vbLf & "Keep today's date, or type an older one if the sheet is from a while ago, such as 2024-03-15 or just 2024. Contacts that nobody has confirmed since a date long ago are flagged as maybe outdated."
+    text = CB_Ask.Ask(question, CB_Schema.Today())
+    Do While Len(text) > 0
+        If Len(CB_Dates.Wrong(text)) = 0 Then
+            AskDate = CB_Dates.ReadDate(text)
+            Exit Function
+        End If
+        text = CB_Ask.Ask(CB_Dates.Wrong(text) & vbLf & vbLf & question, CB_Schema.Today())
+    Loop
 End Function
 
 ' What is under Goes to on a Columns sheet, to see later whether it was changed.
@@ -433,7 +451,7 @@ Private Function ApplyReview() As String
     Else
         saved = SaveShownList(caseId)
     End If
-    ApplyReview = saved & CB_Flow.ApplyReview(Book(), review, categories, caseId, State("ImportFile"), Len(kind) > 0)
+    ApplyReview = saved & CB_Flow.ApplyReview(Book(), review, categories, caseId, State("ImportFile"), Len(kind) > 0, State("ImportAdded"))
     ForgetReview
     ApplyReview = ApplyReview & Cleared("Review|Categories|Columns")
     If Len(kind) > 0 Then ApplyReview = ApplyReview & Refreshed(caseId) & OfferOther(caseId, kind)
@@ -444,6 +462,7 @@ Private Sub ForgetReview()
     Remember "ImportPath", ""
     Remember "ImportChoices", ""
     Remember "ImportCase", ""
+    Remember "ImportAdded", ""
     Remember "ImportKind", ""
 End Sub
 
@@ -1174,17 +1193,18 @@ Private Sub PutTables()
     For i = 1 To UBound(names)
         CB_Screens.Fill names(i), CB_Edit.TableGrid(Book(), names(i)), MarkFor(0)
     Next i
+    CB_Screens.Fill CB_Dates.SHEET_NAME, CB_Dates.ImportsGrid(Book()), MarkFor(0)
     CB_Screens.Show names(0), CB_Edit.TableGrid(Book(), names(0)), MarkFor(0), "edit these sheets, then press Save those sheets in Outlook."
     Remember "TablesSaved", ""
 End Sub
 
 Private Function ShowTables() As String
     PutTables
-    ShowTables = "There is a sheet each for " & Replace(CB_Edit.EDIT_TABLES, " ", ", ") & ". " & EDITED
+    ShowTables = "There is a sheet each for " & Replace(CB_Edit.EDIT_TABLES, " ", ", ") & " and " & CB_Dates.SHEET_NAME & " (when the entries of each imported sheet were added). " & EDITED
 End Function
 
 Private Function SaveTables() As String
-    Dim names As Variant, i As Long, grids As TMMap
+    Dim names As Variant, i As Long, grids As TMMap, dates As CBGrid, wasOpen As Boolean
     CB_Main.Book
     If State("TablesSaved") = "yes" Then Fail "These sheets were saved already. Press Cases, tags, settings to get them as they are now, then edit."
     names = Split(CB_Edit.EDIT_TABLES, " ")
@@ -1192,6 +1212,9 @@ Private Function SaveTables() As String
     For i = 0 To UBound(names)
         grids.Add names(i), SheetFor(names(i), 0)
     Next i
+    ' Sheets that an earlier version put out don't have this one.
+    Set dates = CB_Screens.ReadFor(CB_Dates.SHEET_NAME, MarkFor(0), wasOpen)
+    If Not dates Is Nothing Then grids.Add CB_Dates.SHEET_NAME, dates
     SaveTables = CB_Edit.SaveTables(Book(), grids)
     ' Until the sheets show the IDs of their new rows, saving them again would add those rows twice.
     Remember "TablesSaved", "yes"

@@ -117,11 +117,13 @@ Public Function BringBack(ByVal store As Object, ByVal back As TMMap, ByVal file
     Set BringBack = out
 End Function
 
-' Saves what the Review sheet says: an import, or the changes of a sheet that came back.
-Public Function ApplyReview(ByVal store As Object, ByVal review As CBGrid, ByVal categories As CBGrid, ByVal caseId As Long, ByVal sourceFile As String, ByVal isReturn As Boolean) As String
+' Saves what the Review sheet says: an import, or the changes of a sheet that came back. added is the
+' date for new entries, "" for today.
+Public Function ApplyReview(ByVal store As Object, ByVal review As CBGrid, ByVal categories As CBGrid, ByVal caseId As Long, ByVal sourceFile As String, ByVal isReturn As Boolean, ByVal added As String) As String
     Dim reviewed As TMMap
     Set reviewed = CB_Apply.ReadReview(review, categories)
     If reviewed.Item("Rows").Count = 0 Then Fail "The Review sheet is empty. Press " & IIf(isReturn, "Bring back a sheet", "Import a sheet") & " first."
+    If Len(added) > 0 Then reviewed.Add "Added", added
     If isReturn Then
         ApplyReview = CB_Changes.Apply(store, reviewed, caseId, sourceFile)
     Else

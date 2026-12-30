@@ -300,6 +300,8 @@ Public Sub MergeAmici(ByVal store As Object, ByVal fromId As Long, ByVal intoId 
         changes.Add "Status", "Do not contact"
         changes.Add "DncReason", gone.GetText("DncReason")
     End If
+    ' The book has had the amicus since the first of the two.
+    If Len(gone.GetText("Added")) > 0 And (gone.GetText("Added") < kept.GetText("Added") Or Len(kept.GetText("Added")) = 0) Then changes.Add "Added", gone.GetText("Added")
     changes.Add "Updated", CB_Schema.Today()
     store.Update "Amici", b, changes
     store.Update "Amici", a, CB_Schema.RowOf("Status", "Merged", "MergedInto", b, "Updated", CB_Schema.Today())
@@ -345,6 +347,21 @@ Private Sub MovePeople(ByVal store As Object, ByVal a As Long, ByVal b As Long)
     Next i
 End Sub
 
+' A date that belongs to an address (LastConfirmed, Added) when two people become one: that of whoever
+' has the address that is kept, the later one when both do, "" when neither does.
+Public Function DateOf(ByVal column As String, ByVal stays As TMMap, ByVal goes As TMMap, ByVal email As String) As String
+    Dim ofStays As Boolean, ofGoes As Boolean
+    ofStays = (LCase$(email) = LCase$(stays.GetText("Email")))
+    ofGoes = (LCase$(email) = LCase$(goes.GetText("Email")))
+    If Len(email) = 0 Or (ofStays And ofGoes) Then
+        DateOf = IIf(stays.GetText(column) > goes.GetText(column), stays.GetText(column), goes.GetText(column))
+    ElseIf ofStays Then
+        DateOf = stays.GetText(column)
+    ElseIf ofGoes Then
+        DateOf = goes.GetText(column)
+    End If
+End Function
+
 ' One person listed twice: the kept row takes whatever it lacks, and case history follows.
 Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId As Long)
     Dim gone As TMMap, kept As TMMap, changes As TMMap, cols As Variant, i As Long, notes As String
@@ -365,6 +382,7 @@ Public Sub MergePeople(ByVal store As Object, ByVal fromId As Long, ByVal intoId
     If Len(kept.GetText("Email")) > 0 And LCase$(gone.GetText("Email")) <> LCase$(kept.GetText("Email")) Then notes = CB_Apply.WithPrevious(notes, gone.GetText("Email"))
     changes.Add "PreviousEmails", notes
     If gone.GetText("LastConfirmed") > kept.GetText("LastConfirmed") Then changes.Add "LastConfirmed", gone.GetText("LastConfirmed")
+    changes.Add "Added", DateOf("Added", kept, gone, IIf(changes.Exists("Email"), changes.GetText("Email"), kept.GetText("Email")))
     changes.Add "Updated", CB_Schema.Today()
     If gone.GetText("Status") = "Current" And kept.GetText("Status") <> "Current" And Len(kept.GetText("Status")) > 0 Then changes.Add "Status", "Current"
     store.Update "People", intoId, changes

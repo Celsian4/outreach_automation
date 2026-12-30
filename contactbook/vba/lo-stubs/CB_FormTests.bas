@@ -110,6 +110,19 @@ Private Sub Saving()
     CB_T.Eq Said(), "Saved A10001."
     CB_T.EqNote Found(), "A10001 Sample Liberty Fund|", "without typing again"
     CB_T.Eq mStore.Find("Amici", 10001).GetText("AmicusName"), "Sample Liberty Fund"
+
+    CB_T.Start "DateAdded"
+    mForm.Ctl("txtAdded").Text = "2024-03-15"
+    mForm.btnSave_Click
+    CB_T.Eq mStore.Find("Amici", 10001).GetText("Added"), "2024-03-15"
+    Pick "lstPeople", "P10001"
+    mForm.Ctl("cboPersonStatus").Text = "Current"        ' the stand-in list doesn't show what was chosen for it
+    mForm.Ctl("txtPersonAdded").Text = "2023"
+    mForm.btnSavePerson_Click
+    CB_T.Eq Said(), "Saved P10001."
+    CB_T.Eq mStore.Find("People", 10001).GetText("Added") & " " & mForm.Ctl("txtPersonAdded").Text, "2023-01-01 2023-01-01"
+    mForm.btnNewPerson_Click
+    CB_T.EqNote mForm.Ctl("txtPersonAdded").Text, "2026-12-23", "today for a new one"
 End Sub
 
 Private Sub Fits()

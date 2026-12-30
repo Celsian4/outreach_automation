@@ -175,7 +175,7 @@ Private Function CameBack(ByVal store As Object) As String
     g.AddRow Array("Bright Line Forum", "Hal Orr", "Director", "hal@bright.example")
     Set back = CB_Schema.RowOf("Kind", "attorney", "Grid", g)
     Set found = CB_Flow.BringBack(store, back, "Doe v. Sample attorney sheet.xlsx", 1001, New TMMap)
-    CameBack = found.GetText("Question") & found.GetText("Summary") & " " & CB_Flow.ApplyReview(store, found.Item("Review"), found.Item("Categories"), 1001, "back.xlsx", True)
+    CameBack = found.GetText("Question") & found.GetText("Summary") & " " & CB_Flow.ApplyReview(store, found.Item("Review"), found.Item("Categories"), 1001, "back.xlsx", True, "")
 End Function
 
 Private Function Refused(ByVal store As Object) As String

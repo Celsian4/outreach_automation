@@ -95,7 +95,7 @@ End Sub
 Private Sub ExcelRefuses()
     Dim fake As Object, before As String, text As String, tables As Long
     Set fake = CB_Screens.SheetsFile
-    tables = UBound(Split(CB_Edit.EDIT_TABLES, " ")) + 1
+    tables = UBound(Split(CB_Edit.EDIT_TABLES, " ")) + 2       ' and Import dates
     CB_T.Start "ExcelRefuses"
     text = Press("Cases, tags, settings", "")
     CB_TestScreens.TypeIn "Cases", mStore.Rows("Cases").Count + 2, CB_Edit.TableGrid(mStore, "Cases").ColumnOf("ShortName"), "Poe v. City"
@@ -439,14 +439,19 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     Same "no sheet chosen", "Import a sheet", "yes|" & two & "|"
     CB_T.Has Press("Import a sheet", "yes|" & two & "|7"), "There is no sheet number 7."
     CB_T.Has mAnswers.Asked, "2  Amici"
-    text = Press("Import a sheet", "yes|" & one)
+    Same "no date", "Import a sheet", "yes|" & one & "|"
+    text = Press("Import a sheet", "yes|" & one & "|soon|2024-03-15")
+    CB_T.Has mAnswers.Asked, "not ""soon"""
+    CB_T.Has mAnswers.Asked, "Date added for new amici and contacts from past.xlsx"
+    CB_T.Has text, "will have the date added 2024-03-15"
     CB_T.Has text, "Nothing is saved yet"
     CB_T.Has text, "press Apply review"
     CB_T.Eq CB_Main.State("ImportFile") & " for " & CB_Main.State("ImportCase"), "past.xlsx for C1001 Doe v. Sample"
     Same "keep the first import", "Import a sheet", "no"
     CB_T.Has mAnswers.Asked, "The import of past.xlsx is still on the Review sheet"
     CB_T.Has Press("Apply review", ""), "Added 2 amici"
-    CB_T.EqNote CB_Main.State("ImportFile"), "", "nothing left to apply"
+    CB_T.Eq mStore.Find("Amici", 10001).GetText("Added") & " " & mStore.Find("People", 10001).GetText("Added"), "2024-03-15 2024-03-15"
+    CB_T.EqNote CB_Main.State("ImportFile") & CB_Main.State("ImportAdded"), "", "nothing left to apply"
     CB_T.Has Press("Apply review", ""), "There is nothing to apply"
 
     CB_T.Start "ColumnsPressed"
@@ -457,7 +462,7 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     CB_Excel.WriteNewWorkbook xl, odd, Array("Amici"), grids
     CB_Excel.CloseHidden xl
     CB_T.Has Press("Use these columns", ""), "There is no sheet being imported"
-    CB_T.Has Press("Import a sheet", "yes|" & odd), "type Organization under Goes to"
+    CB_T.Has Press("Import a sheet", "yes|" & odd & "|2026-12-23"), "type Organization under Goes to"
     CB_T.Truth Not CB_Main.Problem, "not a problem, a question"
     CB_T.Has Press("Apply review", ""), "Say what the columns of odd.xlsx are first"
     CB_T.Has Press("Use these columns", ""), "exactly one column"
@@ -686,10 +691,22 @@ Private Sub Steps(ByVal folder As String, ByVal files As String)
     Set sheets = CB_Screens.SheetsFile.Sheets()
     CB_T.Has CB_Excel.GridOfSheet(sheets.Item("Profile"), False).Text(2, 2) & CB_Excel.GridOfSheet(sheets.Item("Profile"), False).Text(1, 2), "Example Rights League"
 
+    CB_T.Start "ImportDates"
+    CB_T.Has Press("Cases, tags, settings", ""), "Import dates"
+    CB_T.Eq CB_Excel.GridOfSheet(sheets.Item("Import dates"), False).Text(2, 3), "past.xlsx"
+    CB_TestScreens.TypeIn "Import dates", 2, 7, "2021-06-01"
+    CB_T.Has Press("Save those sheets", ""), "Import dates: 1 changed"
+    CB_T.Eq mStore.Find("People", 10001).GetText("Added"), "2021-06-01"
+    CB_T.EqNote CB_Excel.GridOfSheet(sheets.Item("Import dates"), False).Text(2, 7), "2021-06-01", "shown as saved"
+    text = Press("Cases, tags, settings", "")
+    sheets.Item("Import dates").Cells.ClearContents
+    CB_T.Has Press("Save those sheets", ""), "Settings: 0 added"
+    CB_T.Truth Not CB_Main.Problem, "sheets of an earlier version, without Import dates, are saved too"
+
     If Not CB_TestScreens.OnReal() Then ExcelRefuses
 
     CB_T.Start "ClosedSheetsAreNotApplied"
-    text = Press("Import a sheet", "yes|" & one)
+    text = Press("Import a sheet", "yes|" & one & "|2026-12-23")
     CB_TestScreens.CloseUnsaved
     text = mStore.Dump()
     CB_T.Has Press("Apply review", ""), "had been closed, so nothing was done"
