@@ -238,9 +238,8 @@ def rank(index: Index, embedder, query: str, *, filters: Filters, settings: Sear
         ranked, above, facts, runs, scan_ms, lookup_ms = _meaning(index, qvec, filters, s.candidates, pct, table,
                                                                   required, run if run_w > 0 else 1)
         scan_ms += table_ms
-        if w > run_w:
-            for position, rowid in enumerate(ranked, 1):
-                fused[rowid] = (w - run_w) / (RRF_K + position)
+        for position, rowid in enumerate(ranked, 1):  # with all the weight on runs too: they were found
+            fused[rowid] = (w - run_w) / (RRF_K + position)
         for position, rowids in enumerate(runs, 1):
             for rowid in rowids:
                 fused[rowid] = fused.get(rowid, 0.0) + run_w / (RRF_K + position)

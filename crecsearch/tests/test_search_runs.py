@@ -103,6 +103,21 @@ def test_a_quoted_phrase_may_have_its_neighbour_beside_it_but_only_it_is_ranked(
         assert [[p.passage.passage_id for p in h.passages] for h in opened] == [["H-d0-p0"], ["L-d0-p0"]]
 
 
+@pytest.mark.parametrize("weight", [0, 50, 100])
+def test_every_passage_above_the_cutoff_is_still_found_at_any_weight(tmp_path, weight):
+    with build(tmp_path / "h", [(f.unit(f"U{n}"), [HALVES]) for n in range(6)]) as ix:
+        got = ranked(ix, replace(TOGETHER, candidates=2, run_weight_pct=weight))
+        assert got.found == 6
+
+
+def test_a_passage_the_table_does_not_hold_takes_no_runs_place():
+    mat = quantize(np.array([HALVES[0], HALVES[1], LONE[0]], dtype=np.float32))
+    q = quantize(Q).astype(np.float32).ravel()
+    for gone in ([0, 0, 7], [0, 0, 0]):       # removed by another process since the shard was opened
+        _own, _scores, runs = search_mod._run_scores(mat, None, np.array([4, 5, 6]), np.array(gone), q, 2, None)
+        assert runs.tolist() == [6 * search_mod._RUN_CODE + 1] * (gone[2] > 0)
+
+
 # ---- against a plain, slow reading of the same rules ----------------------------------------
 
 def plain_runs(rows, run, k, chambers=None, required=None):
