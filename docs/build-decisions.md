@@ -700,3 +700,11 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 ## Years of the Globe's passages (2026-12-30)
 - Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
 - `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
+
+## Browse sources (2026-12-30)
+
+Design: docs/superpowers/specs/2026-12-30-browse-sources-design.md. Carter asked for the tab; these are the builder's choices.
+- Ruling: browse goes source, year, day, debate, not by volume — the newly read Globe is only 116 units for 133,680 debates, so its volumes say nothing useful — cost if wrong: someone holding a volume number can't start from it.
+- Ruling: private laws and index pages are always listed, whatever the search settings — browsing is for seeing all there is — cost if wrong: a year of the Statutes is mostly private laws until narrowed.
+- Ruling: a debate whose chamber wasn't read stays where it was printed, under the chamber before it, and says "chamber not marked" — cost if wrong: it sits under the wrong chamber's heading.
+- Ruling: every debate page, from a search too, shows the trail to its day and what was printed before and after it.

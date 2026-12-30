@@ -1,0 +1,24 @@
+{% extends "record_base.html" %}
+{% import "_browse.html" as b %}
+{% block title %}{{ title }}, {{ info.label }} - Browse sources{% endblock %}
+{% block page %}
+<main class="browse">
+  {{ b.trail(trail) }}
+  <h1>{{ title }}</h1>
+  {{ b.steps(before, after, "day") }}
+  {{ b.choose(choices, "Show only") }}
+  <p class="muted">{{ line }}, in printed order.</p>
+  {% for section in sections %}
+  <section>
+    <h2>{{ section.label }}</h2>
+    <ol class="items">
+      {% for row in section["items"] %}
+      <li><a class="item-name" href="{{ row.href }}">{{ row.item.heading }}</a>
+        <span class="item-meta">{{ row.item.citation }} <span aria-hidden="true">·</span> {{ row.count }}{% if row.unmarked %} <span aria-hidden="true">·</span> chamber not marked{% endif %}</span>
+        <span class="item-begins">{{ row.begins }}</span></li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endfor %}
+</main>
+{% endblock %}

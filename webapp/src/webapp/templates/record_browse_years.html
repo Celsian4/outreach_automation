@@ -1,0 +1,20 @@
+{% extends "record_base.html" %}
+{% import "_browse.html" as b %}
+{% block title %}{{ info.label }} - Browse sources{% endblock %}
+{% block page %}
+<main class="browse">
+  {{ b.trail(trail) }}
+  <h1>{{ info.label }}</h1>
+  <p class="muted">{{ info.about }} {{ info.text_from }}{% if gaps %} Nothing is indexed for the greyed years.{% endif %}</p>
+  {% for decade in decades %}
+  <section class="decade">
+    <h2>{{ decade.label }}</h2>
+    <ul class="years">
+      {% for cell in decade.years %}
+      <li>{% if cell.href %}<a href="{{ cell.href }}"><strong>{{ cell.year }}</strong> <span>{{ cell.count }}</span></a>{% else %}<span class="none"><strong>{{ cell.year }}</strong> <span>Nothing</span></span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</main>
+{% endblock %}

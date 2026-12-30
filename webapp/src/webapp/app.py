@@ -34,7 +34,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
-from . import compare, corrections, history, pagepane
+from . import browse, compare, corrections, history, pagepane
 from . import search as record_search
 
 HERE = Path(__file__).parent
@@ -591,6 +591,7 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
                                          download=page_download, fetch=page_fetch, corrections=app.state.corrections,
                                          csrf=lambda request: auth.csrf_token(request.state.token, secret=secret))
+    browse.add_routes(app, render=render, search=app.state.record)
     history.add_routes(app, site=site, render=render, require_csrf=require_csrf)
     compare.add_routes(app, site=site, render=render, require_csrf=require_csrf, search=app.state.record,
                        validate=_validate_settings)

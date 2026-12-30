@@ -1,0 +1,20 @@
+{% extends "record_base.html" %}
+{% block title %}Browse sources - Record search{% endblock %}
+{% block page %}
+<main class="browse">
+  <h1>Browse sources</h1>
+  {% if problem %}<p class="message error">{{ problem }}</p>
+  {% elif not sources %}<p class="nothing">No sources are indexed yet.</p>
+  {% else %}
+  <p class="muted">Pick a source, then a year, to read what was printed.</p>
+  <ul class="shelf">
+    {% for src in sources %}
+    <li><a class="shelf-name" href="{{ src.href }}">{{ src.info.label }}</a>
+      <span class="shelf-years">{{ src.first }}{% if src.last != src.first %} to {{ src.last }}{% endif %}</span>
+      <span class="shelf-about">{{ src.info.about }} <span class="muted">{{ src.info.text_from }}</span></span>
+      <span class="shelf-count">{{ src.count }}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</main>
+{% endblock %}
