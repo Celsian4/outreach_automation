@@ -712,3 +712,8 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 - S8: Ruling: a change of order is not another past search, and a past search opens in the settings' order — cost if wrong: Carter sets the order again after opening a past search.
 - S9: Ruling: Compare settings stays best match first — it compares rankings — cost if wrong: none.
 - Not built: `crecsearch search` in the terminal has no sort option (`in_order` is there for it).
+- Sort review (2026-12-30, a separate reviewer on 1523e57..e6b1741): ready to merge, nothing Critical or Important. Fixed: the Settings label says its second order is also used when another order is picked on the page; a test pins the next results and the spreadsheet when the order comes from Settings alone.
+- Sort review: Ruling: a pair of settings that cannot apply (oldest, then newest) is saved and passed over, not refused — the second still serves when another first order is picked — cost if wrong: none.
+- Sort review: minor (deferred): choosing an order reloads the page at its top, as a change of tab does; at phone width that is a scroll back down to the results.
+- Sort review: minor (deferred): the facts a list is sorted by are read again for each page of it (2 to 4 ms for 500 debates); worth keeping only if `search_keep` grows a lot.
+- Sort review: S7 (a new search stays in the order on the page) is the one ruling to confirm with Carter.

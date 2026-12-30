@@ -220,7 +220,7 @@ def test_the_order_to_start_from_is_a_setting(rec_sort, best):
         box = re.search(rf'<select name="{name}".*?</select>', page, re.S).group(0)
         assert re.findall(r'<option value="(\w+)"( selected)?>', box) == [
             ("relevance", " selected"), ("oldest", ""), ("newest", ""), ("chamber", ""), ("source", "")]
-    assert "Record search: sort results by" in page and "Record search: then sort by (for results that tie" in page
+    assert "Record search: sort results by" in page and "Record search: then sort by" in page
     set_settings(rec_sort, search_sort="chamber", search_sort_then="oldest")
     start = results(rec_sort)
     assert units(start) == sorted(best, key=lambda u: (chamber(u), day(u)))
@@ -233,6 +233,23 @@ def test_the_order_to_start_from_is_a_setting(rec_sort, best):
     assert units(other) == sorted(best, key=lambda u: (source(u), day(u)))
     dates = results(rec_sort, sort="newest")                              # and is passed over where it cannot
     assert units(dates) == sorted(best, key=lambda u: -day(u).toordinal())
+
+
+def test_the_settings_order_reaches_the_next_results_and_the_spreadsheet(rec_many):
+    set_settings(rec_many, search_sort="newest", search_results="10")
+    assert units(results(rec_many)) == [f"M{n:02d}" for n in range(29, 19, -1)]
+    more = rec_many.get("/record/more", params={"q": "wool tariff", "start": "10"})   # no order in the address
+    assert units(more.text) == [f"M{n:02d}" for n in range(19, 9, -1)]
+    assert more.headers["X-Record-Line"] == "1 to 20 of 30 matches, newest first"
+    sheet = rec_many.get("/record/export.xlsx", params={"q": "wool tariff"})
+    rows = list(openpyxl.load_workbook(io.BytesIO(sheet.content)).active.iter_rows(values_only=True))[1:]
+    assert [row[1] for row in rows] == [f"HEADING 0 OF M{n:02d}" for n in range(29, 19, -1)]
+
+
+def test_the_setting_says_where_its_second_order_is_used(rec_sort):
+    page = html.unescape(rec_sort.get("/settings").text)
+    assert ("Record search: then sort by (for results that tie on the first; also used when you pick "
+            "another order on the results page)") in page
 
 
 @pytest.mark.parametrize("name", ["search_sort", "search_sort_then"])
