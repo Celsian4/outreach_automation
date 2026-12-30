@@ -90,7 +90,10 @@ SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
                "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
                "search_page_wait_s": 5}
 SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
-SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")  # everything else is a whole number
+SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")
+# one of a few named choices, as (stored value, what the page calls it); everything else is a whole number
+SETTING_CHOICES = {"search_sort": tuple(record_search.SORT_LABELS.items()),
+                   "search_sort_then": tuple(record_search.SORT_LABELS.items())}
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
@@ -144,6 +147,9 @@ SETTING_LABELS = {
     "search_passages": "Record search: passages shown for each result",
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
     "search_corrector_name": "Record search: name on corrections made on a site without accounts",
+    "search_sort": "Record search: sort results by",
+    "search_sort_then": "Record search: then by (the order of results level on the first; "
+                        "passed over where it cannot apply)",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
     "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
                    "(a change takes effect after running update.sh on the server)",
@@ -480,6 +486,12 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
         label = SETTING_LABELS.get(name, name)
         if name in SETTING_FLAGS:  # an unticked box sends nothing
             values[name] = "1" if text == "1" else "0"
+            continue
+        if name in SETTING_CHOICES:
+            if text not in dict(SETTING_CHOICES[name]):
+                errors.append(f"{label}: choose one of the orders listed.")
+            else:
+                values[name] = text
             continue
         if name == "search_default_sources":
             wanted = [part.strip() for part in text.split(",") if part.strip()]
@@ -884,7 +896,9 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
-                   "kind": "flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT else "number",
+                   "kind": ("flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT
+                            else "choice" if n in SETTING_CHOICES else "number"),
+                   "choices": SETTING_CHOICES.get(n, ()),
                    "max": SETTING_MAX.get(n), "min": SETTING_MIN.get(n, 1)} for n in shown_settings]
         index_settings = record_search.index_settings(record_dir)
         return render(request, "settings.html",

@@ -33,6 +33,8 @@ def search_form(page: str) -> dict:
         if 'type="checkbox"' in tag and " checked" not in tag:
             continue
         form[name] = re.search(r'value="([^"]*)"', tag).group(1)
+    for name, options in re.findall(r'<select name="([^"]+)"[^>]*>(.*?)</select>', page, re.S):
+        form[name] = re.search(r'<option value="([^"]*)" selected>', options).group(1)
     return form
 
 
