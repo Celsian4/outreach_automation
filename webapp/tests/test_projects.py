@@ -323,6 +323,7 @@ def test_passages_in_a_row_are_saved_as_one_text_with_one_citation(row):
     save(row, p="row-0", to="row-2")
     assert quotes(row) == [WHOLE] and "1 passage<" in page(row)
     assert re.search(r'class="citation">([^<]+)', page(row)).group(1) == "3 Cong. Rec. 900-902 (1875)"
+    assert 'data-passage="row-0" data-last="row-2"' in page(row)      # the pane opens the whole of it
     assert label(row, "row-0", "row-2") == "Saved in Tariff brief"
     assert label(row, "row-0") == label(row, "row-0", "row-1") == "Save to project"     # each is a text of its own
     save(row, p="row-0", to="row-2")
