@@ -46,7 +46,7 @@
     <p class="corrected"{% if not e.corrected %} hidden{% endif %}>{{ e.corrected or "" }}</p>
     <p class="cite"><span class="citation">{{ i.citation }}</span>
       <button type="button" class="copy-citation" data-citation="{{ i.citation }}">Copy citation</button>
-      {% if e.passage and not e.state %}<button type="button" class="see-page" data-passage="{{ i.passage_id }}" data-citation="{{ i.citation }}" data-q="{{ i.query }}"{% set page_from = helpers.page_from(e.passage) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>{% endif %}
+      {% if e.passage and not e.state %}<button type="button" class="see-page" data-passage="{{ i.passage_id }}"{% if i.joined %} data-last="{{ i.ids[-1] }}"{% endif %} data-citation="{{ i.citation }}" data-q="{{ i.query }}"{% set page_from = helpers.page_from(e.passage) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>{% endif %}
       {% set link = helpers.link_label(i.pdf_url) %}{% if link %}<a href="{{ i.pdf_url }}" rel="noopener noreferrer">{{ link }}</a>{% endif %}
       {% if i.details_url %}<a href="{{ i.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}
       {% if e.passage %}<a class="whole" href="/record/debate/{{ helpers.quote(e.passage.debate_id) }}?q={{ helpers.quote(i.query) }}">{{ e.whole }}</a>{% endif %}</p>

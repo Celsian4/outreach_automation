@@ -31,6 +31,7 @@ from starlette.exceptions import HTTPException
 from crecsearch import joined
 from crecsearch import search as search_mod
 from crecsearch.corrections import Effective, fingerprint
+from crecsearch.corrections import row as stretch
 from crecsearch.groups import RECORD_GROUP, source_info
 from crecsearch.index import IndexMissing
 from crecsearch.model import Passage
@@ -431,38 +432,24 @@ class Projects:
         except IndexMissing:
             raise HTTPException(404) from None
         try:
-            passage = ix.passage(first) if first else None
-            if passage is None:
-                raise HTTPException(404)
-            debate, unit, whole = ix.debate(passage.debate_id)
-            cutting = joined.Cutting.of(ix.setting)
+            row = stretch(ix, first, to or first)
+            debate, unit, _whole = ix.debate(row.passages[0].debate_id)
         except (KeyError, sqlite3.DatabaseError):
             raise HTTPException(404) from None
         finally:
             ix.close()
-        ids = [p.passage_id for p in whole]
-        start = ids.index(first)
-        try:
-            stop = ids.index(to, start) if to else start
-        except ValueError:
-            raise HTTPException(404) from None
-        chosen, extra = whole[start:stop + 1], ""
-        now = self.effective(chosen)
-        members = tuple(replace(p, text=e.text) for p, e in zip(chosen, now))
-        if len(members) == 1:
-            passage = members[0]
-        else:
-            before, last = "", stop == len(whole) - 1
-            if start:
-                earlier = self.effective([whole[start - 1]])[0]
-                before = earlier.original or earlier.text
+        near = [p for p in (row.before, *row.passages) if p is not None]
+        now = {p.passage_id: e for p, e in zip(near, self.effective(near))}
+        members = tuple(replace(p, text=now[p.passage_id].text) for p in row.passages)
+        passage, extra = members[0], ""
+        if len(members) > 1:
             try:
-                passage = joined.join(members, before=before, last=last, cutting=cutting,
-                                      originals={p.passage_id: e.original for p, e in zip(members, now)}).as_passage()
-            except ValueError:
+                passage = row.joined(now).as_passage()
+            except ValueError:                    # no one citation covers them
                 raise HTTPException(404) from None
-            extra = json.dumps({"parts": [asdict(p) for p in members], "before": before, "last": last,
-                                "cutting": astuple(cutting)})
+            before = row.before and (now[row.before.passage_id].original or row.before.text)
+            extra = json.dumps({"parts": [asdict(p) for p in members], "before": before or "",
+                                "last": row.after is None, "cutting": astuple(row.cutting)})
         return passage, members, {
             "passage_id": passage.passage_id, "debate_id": debate.debate_id, "source": debate.source, "ordinal": passage.ordinal,
             "text": passage.text, "citation": passage.citation, "heading": debate.heading,
