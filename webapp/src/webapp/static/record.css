@@ -215,7 +215,7 @@ p.scanned { margin: 0; font-size: 14px; }
 blockquote { margin: 4px 0; padding-left: 12px; border-left: 3px solid var(--line); font: 17px/1.5 var(--serif);
              overflow-wrap: anywhere; }
 mark { background: var(--mark); color: inherit; }
-.cite { margin: 0; display: flex; flex-wrap: wrap; gap: 0 14px; align-items: center; font-size: 15px; }
+.cite { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 15px; }
 .citation { font-weight: 600; }
 .cite a { display: inline-flex; align-items: center; min-height: 44px; }
 .copy-citation { min-height: 44px; padding: 8px 12px; background: #fff; border: 1px solid var(--line-strong); border-radius: 6px; }
@@ -309,6 +309,54 @@ main.plain button.quiet:hover, button.quiet:hover { background: var(--band); }
   .past { grid-template-columns: minmax(0, 1fr); }
   .past-when { grid-column: 1; grid-row: auto; text-align: left; padding-bottom: 6px; }
 }
+
+/* projects: saving a passage, the list of them, and one of them */
+.save-passage { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 12px; background: #fff; color: var(--ink);
+                border: 1px solid var(--line-strong); border-radius: 6px; text-decoration: none; overflow-wrap: anywhere; }
+.cite a.save-passage:hover { border-color: var(--navy); color: var(--ink); }
+.save-passage[aria-busy="true"] { opacity: 0.7; cursor: progress; }
+.save-box { border: 1px solid var(--navy); border-radius: 10px; padding: 12px 16px; background: var(--band); display: flex;
+            flex-direction: column; gap: 10px; max-width: 620px; font-size: 15px; }
+.save-box p { margin: 0; }
+.save-said { color: var(--good); font-weight: 600; }
+.save-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
+.save-list li { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: space-between; padding: 6px 4px;
+                border-bottom: 1px solid var(--line); }
+.save-name { flex: 1 1 180px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.save-name .sub { font-weight: 400; }
+.save-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0; }
+.save-in { color: var(--good); font-weight: 600; }
+.save-new label { flex: 1 1 100%; color: var(--muted); font-size: 14px; }
+.save-new input, .name-form input:not([type="hidden"]) { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 8px 12px; background: #fff;
+                                                         border: 1px solid var(--navy); border-radius: 8px; }
+.save-close { align-self: flex-start; }
+.name-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 20px 0 0; max-width: 620px; }
+.name-form label { flex: 1 1 100%; font-weight: 600; }
+.project .back-line { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.all-projects { display: inline-flex; align-items: center; min-height: 44px; }
+.put-back { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; background: var(--band); }
+.orders { display: flex; flex-wrap: wrap; gap: 8px; }
+.orders a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--navy); border-radius: 8px;
+            color: var(--navy); text-decoration: none; font-size: 15px; }
+.orders a[aria-current] { background: var(--navy); color: #fff; }
+.item-state { margin: 0; color: var(--warn); font-size: 14px; }
+.note-form { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0; }
+.note-form label { font-weight: 600; font-size: 14px; }
+.note-form textarea { width: 100%; min-height: 60px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px;
+                      background: #fff; resize: vertical; field-sizing: content; }
+.note-row { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 14px; }
+.note-row:not(:has(button:not([hidden]))):has(.note-said:empty) { display: none; }
+.note-said { color: var(--muted); }
+.item-foot { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; justify-content: space-between; color: var(--muted);
+             font-size: 14px; overflow-wrap: anywhere; }
+.item-foot form { margin: 0; }
+.manage { margin-top: 12px; border-top: 1px solid var(--line); }
+.manage summary { min-height: 44px; display: inline-flex; align-items: center; color: var(--link); cursor: pointer; }
+.manage .name-form { margin: 8px 0 20px; }
+.delete-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0; }
+.danger { min-height: 44px; padding: 0 18px; background: #fff; color: var(--bad); border: 1px solid var(--bad); border-radius: 8px;
+          font-weight: 600; }
+.danger:hover { background: var(--bad-bg); }
 
 /* corrections */
 .fix-list { list-style: none; margin: 0 0 20px; padding: 0; border-top: 1px solid var(--line); }

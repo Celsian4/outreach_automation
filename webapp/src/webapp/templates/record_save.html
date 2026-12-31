@@ -1,0 +1,9 @@
+{% extends "record_base.html" %}
+{% block title %}Save to project{% endblock %}
+{% block content %}
+  <p><a class="back" href="/record">Back to the search</a></p>
+  <h1>Save to project</h1>
+  <blockquote>{{ passage.text }}</blockquote>
+  <p><strong>{{ passage.citation }}</strong></p>
+  {% include "_record_save.html" %}
+{% endblock %}

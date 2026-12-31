@@ -700,3 +700,16 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 ## Years of the Globe's passages (2026-12-30)
 - Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
 - `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
+
+## Saving passages to projects (2026-12-31)
+
+Carter asked for a "project" file to save passages to and go back to later. Code: `webapp/projects.py`.
+
+- Projects Ruling: a "project" is a named collection inside the search site, not a document on disk; Export to Excel gives a file of it. Cost if wrong: another export format is added beside the Excel one.
+- Projects Ruling: projects are in a file of their own, `projects.db` in the site's data folder, as corrections are: they are work that can't be made again. Include it in any backup.
+- Projects Ruling: a saved item is a full copy (text, citation, heading, date, links), so it outlives an index rebuild. The page shows the copy with the corrections made to that reading since; when the index no longer has the passage, or reads it differently under the same id, the page says so and keeps the copy.
+- Projects Ruling: each account sees only its own projects; another's answers Not found. Sharing one with the team is left for when the site is hosted.
+- Projects Ruling: the whole passage is saved, not a selected part of it; the note is the place to say which part matters.
+- Projects Ruling: removing an item can be undone and keeps its note for 30 days; deleting a project is final and says so.
+- Projects Ruling: a new project named like an existing one, in the save box, saves to the existing one; on the Projects page it is refused.
+- Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.

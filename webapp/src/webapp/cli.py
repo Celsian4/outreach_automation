@@ -5,7 +5,7 @@
     python -m webapp.cli [--data DIR] set-totp NAME on|off
     python -m webapp.cli [--data DIR] set-correct NAME on|off   (may correct misread text)
     python -m webapp.cli [--data DIR] list-users
-    python -m webapp.cli [--data DIR] remove-user NAME   (account, sessions, batches and past searches)
+    python -m webapp.cli [--data DIR] remove-user NAME   (account, sessions, batches, past searches and projects)
     python -m webapp.cli [--data DIR] cleanup    (expired sessions, batches idle > batch_hours,
                                                   audit log entries older than audit_days)
 """
@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from webapp import auth, db, history
+from webapp import auth, db, history, projects
 from webapp.batches import BATCHES, BatchStore
 
 DATA_ENV = "TEMPLATEMERGE_DATA"
@@ -45,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     k.add_argument("name")
     k.add_argument("state", choices=["on", "off"])
     sub.add_parser("list-users", help="the accounts, and which may correct text")
-    d = sub.add_parser("remove-user", help="delete an account, its sessions, its batches and its past searches")
+    d = sub.add_parser("remove-user", help="delete an account, its sessions, its batches, its past searches and its projects")
     d.add_argument("name")
     sub.add_parser("cleanup", help="delete expired sessions, batches idle longer than the "
                    "batch_hours setting and audit log entries older than audit_days")
@@ -108,8 +108,9 @@ def main(argv: list[str] | None = None) -> int:
             name = auth.remove_user(conn, args.name)
             batches = BatchStore(Path(args.data) / BATCHES).delete_owner(name)
             searches = history.clear(conn, name)
-            print(f"Removed {name}: their sessions ended, and {batches} batch(es) and {searches} past search(es) "
-                  "were deleted.")
+            kept = projects.Store(Path(args.data) / projects.FILE_NAME).clear(name)
+            print(f"Removed {name}: their sessions ended, and {batches} batch(es), {searches} past search(es) and "
+                  f"{kept} project(s) were deleted.")
         elif args.command == "cleanup":
             now = time.time()
             removed = auth.cleanup(conn, now=now)
