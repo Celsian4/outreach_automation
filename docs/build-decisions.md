@@ -700,3 +700,16 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 ## Years of the Globe's passages (2026-12-30)
 - Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
 - `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
+
+## The line between the results and the page
+
+Asked for on 2026-12-31: drag the line between the results and the page to zoom into the page once a passage is open.
+
+- D1: Ruling: dragging the line widens the page pane and the page picture grows with it; there is no separate zoom control, and the page never runs wider than its pane — it is what was asked for — cost if wrong: a zoom button is an addition, nothing here is undone.
+- D2: Ruling: the picture is redrawn sharper as it grows, in fixed steps (1,100, 1,650, 2,200 pixels ...) up to the setting search_page_sharp_px (default 2,200; 1,100 to 4,400); any other width is a 404 — fixed steps keep the browser's copies useful and bound what one request can make the site draw — cost if wrong: larger pictures take longer to draw. A picture is never swapped for a coarser one. Internet Archive pages (the Globe) come in one size: larger, not sharper.
+- D3: Ruling: the width is remembered in the browser, as a share of the room the two columns have, not in the site's database — it depends on the screen in use — cost if wrong: each browser is set once.
+- D4: Ruling: the width a page opens at before the line is moved is the setting search_pane_pct (0 = the standard width; up to 80 percent); a double click on the line, or Enter, goes back to it.
+- D5: Ruling: both columns keep at least 320 pixels, and once the line is moved the page may run to the window's right edge instead of stopping at the 1,360-pixel layout.
+- D6: Ruling: in a window narrower than 1,100 pixels the page opens under its result as before, and there is no line.
+- D7: Ruling: while the width changes, the passage stays where it was in the pane and its result where it was in the window.
+- The script has no unit tests in this repository; it was checked in headless Chromium on made-up pages (drag, arrow keys, double click, reload, narrow and wide windows).
