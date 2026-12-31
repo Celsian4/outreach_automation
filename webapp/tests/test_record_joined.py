@@ -282,3 +282,18 @@ def test_a_joined_correction_can_be_undone_as_one(ann, record_home):
 def test_a_reader_without_permission_gets_no_editor_for_a_joined_text(app):
     bob = signed_in_client(app, "bob")
     assert pane(bob, "ROW-0", "ROW-2")["correct"] is None
+
+
+# ---- saving a joined text to a project (the saving itself: test_projects) ------------------------
+
+def test_a_joined_text_is_saved_from_the_results_as_one(ann):
+    card = cards(ann)["ROW"]
+    assert ">Save to project</a>" in card
+    assert post(ann, "/record/save", p="ROW-0", to="ROW-2", q="wool tariff", name="Tariff brief").status_code in (200, 303)
+    card = cards(ann)["ROW"]
+    assert "Saved in Tariff brief" in card and ">Save to project</a>" not in card
+    assert ">Save to project</a>" in cards(ann)["LONG"]
+    set_settings(ann, search_passages="3", search_join_passages="0")
+    assert "Saved in Tariff brief" not in cards(ann)["ROW"]        # its passages one by one are other things to save
+    project = re.sub(r"</?mark>", "", ann.get("/record/projects/1").text)
+    assert "40 Cong. Rec. 7-9 (1906)" in project and project.count("Mr. ALLEN said the tariff on wool") == 1

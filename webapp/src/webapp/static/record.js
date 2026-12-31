@@ -437,7 +437,7 @@
 
     /* The passage in the page itself (the whole debate shows all of it; a result an excerpt). */
     function refresh(card, answer) {
-      if (!card) return;
+      if (!card || card.hasAttribute("data-joined")) return;       // see refreshJoined
       var button = all(".see-page", card).filter(function (b) { return b.getAttribute("data-passage") === answer.passage; })[0];
       var cite = button && button.closest(".cite"), said = cite && cite.previousElementSibling;
       if (!cite) return;
@@ -459,6 +459,28 @@
           refresh(button.closest(".result"), answer);
         }).catch(function () { /* right again when the page is opened next */ });
       });
+    }
+
+    /* A project's texts that are made of several passages: only the site can put them together. */
+    function refreshJoined() {
+      var joined = all(".result[data-joined]");
+      if (!joined.length) return;
+      window.fetch(window.location.pathname + window.location.search, {credentials: "same-origin"})
+        .then(function (response) {
+          if (!response.ok) throw new Error("status " + response.status);
+          return response.text();
+        })
+        .then(function (html) {
+          var page = new DOMParser().parseFromString(html, "text/html");
+          joined.forEach(function (card) {
+            var now = page.getElementById(card.id);
+            if (!now) return;
+            ["blockquote", ".corrected"].forEach(function (part) {
+              card.querySelector(part).replaceWith(document.importNode(now.querySelector(part), true));
+            });
+          });
+        })
+        .catch(function () { /* right again when the page is opened next */ });
     }
 
     function send(button) {
@@ -497,6 +519,7 @@
           mine.said = got.said.message;
           mine.fresh = true;
           refreshOthers(got.said.passages.slice(1));
+          refreshJoined();
           load(mine.page);
         })
         .catch(function () { failed("This couldn't be saved. Copy your text, reload the page and try again."); });

@@ -531,9 +531,10 @@ class RecordSearch:
         """{passage id: its text as first read from the scan} for those of `passages` corrected since."""
         return self.corrections.first_read(passages) if self.corrections else {}
 
-    def saved_labels(self, request: Request, passages) -> dict[str, str]:
-        """{passage id: "Saved in Tariff brief"} for those of `passages` in the asker's projects."""
-        return self.projects.saved(request.state.user, passages) if self.projects else {}
+    def saved_labels(self, request: Request, groups) -> dict[tuple[str, ...], str]:
+        """{passage ids: "Saved in Tariff brief"} for those of `groups` in the asker's projects: each
+        a passage alone, as (passage,), or the passages of a joined text in order."""
+        return self.projects.saved(request.state.user, groups) if self.projects else {}
 
     # ---- the status line and the warm-up ----------------------------------------------------
     def status(self) -> dict[str, str]:
@@ -999,8 +1000,9 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     """The opened results as the page shows them: numbered from their place in the list. Each
     shows its passages in pieces: one passage, or passages in a row joined into one text
     (`crecsearch.joined`). A piece is {"passage": what is cited and linked (a joined text as one
-    passage: the first one's id and link, the whole text, one citation), "ids": its passages'
-    ids, "to": the last one's id when it is joined, "corrected", "excerpt"}."""
+    passage: the first one's id and link, the whole text, one citation), "members": its passages
+    as the index holds them, "ids": their ids (a tuple), "to": the last one's id when it is
+    joined, "corrected", "excerpt"}."""
     count = int(answer.settings["search_passages"])
     width = int(answer.settings["search_excerpt_chars"])
     how = answer.settings["search_join_excerpt"]
@@ -1018,7 +1020,7 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
                 ph = run[0]
                 text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width,
                                                      ph.phrases[0] if ph.phrases else None)
-                passages.append({"passage": ph.passage, "ids": [ph.passage.passage_id], "to": None,
+                passages.append({"passage": ph.passage, "members": (ph.passage,), "ids": (ph.passage.passage_id,), "to": None,
                                  "corrected": corrected.get(ph.passage.passage_id),
                                  "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
                 continue
@@ -1026,7 +1028,8 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
             one = joined_mod.join([ph.passage for ph in run], cutting=answer.cutting, originals=first_read,
                                   before=(first_read.get(earlier.passage_id) or earlier.text) if earlier else "",
                                   last=run[-1].passage.ordinal == hit.total - 1)
-            passages.append({"passage": one.as_passage(), "ids": list(one.ids), "to": one.ids[-1],
+            passages.append({"passage": one.as_passage(), "members": tuple(ph.passage for ph in run), "ids": one.ids,
+                             "to": one.ids[-1],
                              "corrected": "; ".join(labels) or None, "excerpt": joined_excerpt(one, run, width, how)})
         cards.append({
             "number": number, "hit": hit, "passages": passages, "source": info.label,
@@ -1036,8 +1039,9 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     return cards
 
 
-def shown_passages(cards: list[dict]) -> list:
-    return [shown["passage"] for card in cards for shown in card["passages"]]
+def shown_passages(cards: list[dict]) -> list[tuple]:
+    """What the results show, as `RecordSearch.saved_labels` takes it."""
+    return [shown["members"] for card in cards for shown in card["passages"]]
 
 
 def is_record(group: Group | None) -> bool:
@@ -1230,7 +1234,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
-                       "corrected": labels, "saved": search.saved_labels(request, passages), "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                       "corrected": labels, "saved": search.saved_labels(request, [(p,) for p in passages]), "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
                        "record": info.group == RECORD_GROUP})
 
