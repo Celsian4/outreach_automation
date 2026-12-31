@@ -410,6 +410,7 @@ class RecordSearch:
         self.warm_thread: threading.Thread | None = None   # the warm-up, when one was started
         self._warming = False
         self.corrections = None                            # webapp.corrections.Corrections, once the site has one
+        self.projects = None                               # webapp.projects.Projects, likewise
         self._model_problem: str | None = None             # what the last try at the model said, until one works
 
     # ---- settings and the index -------------------------------------------------------------
@@ -471,6 +472,10 @@ class RecordSearch:
     def corrected_labels(self, passages) -> dict[str, str]:
         """{passage id: "Corrected by Ann, Dec. 29, 2026"} for those of `passages` that were."""
         return self.corrections.labels(passages) if self.corrections else {}
+
+    def saved_labels(self, request: Request, passages) -> dict[str, str]:
+        """{passage id: "Saved in Tariff brief"} for those of `passages` in the asker's projects."""
+        return self.projects.saved(request.state.user, passages) if self.projects else {}
 
     # ---- the status line and the warm-up ----------------------------------------------------
     def status(self) -> dict[str, str]:
@@ -932,6 +937,10 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     return cards
 
 
+def shown_passages(cards: list[dict]) -> list:
+    return [shown["passage"] for card in cards for shown in card["passages"]]
+
+
 def is_record(group: Group | None) -> bool:
     """Whether a list is of debates (its kinds are chambers) and not, say, of statutes."""
     return group is None or group.title == RECORD_GROUP
@@ -998,6 +1007,24 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
     }
 
 
+def spreadsheet(title: str, columns, rows, filename: str) -> Response:
+    """A one-sheet workbook of these rows of text, as a download."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = title
+    ws.append(list(columns))
+    for row in rows:  # scanned OCR text is untrusted: no control characters openpyxl rejects
+        ws.append([ILLEGAL_CHARACTERS_RE.sub("", value) for value in row])
+    for row in ws.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # never a formula, whatever the text starts with
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, warm: bool = False) -> RecordSearch:
     search = RecordSearch(site, record_home, embedder_factory)
     if warm and site.local:
@@ -1040,9 +1067,10 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         except _Problem as exc:
             return form_page(request, exc.message, exc.status)
         remember(search, request, answer)
+        results = results_view(search, request.query_params, answer)
         return render(request, "record.html", {
             "form": form_view(search, answer.ask, answer.settings, answer.facts), "problem": None,
-            "results": results_view(search, request.query_params, answer), "q": answer.ask.q,
+            "results": results, "saved": search.saved_labels(request, shown_passages(results["cards"])), "q": answer.ask.q,
             "helpers": _Helpers, "compare_href": compare_href(request.query_params)})
 
     @app.get("/record/more")
@@ -1055,7 +1083,9 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
             return fragment_message(search.missing_text)
         except _Problem as exc:
             return fragment_message(exc.message, exc.status)
-        response = render(request, "_record_results.html", {"cards": cards_view(search, answer), "q": answer.ask.q,
+        cards = cards_view(search, answer)
+        response = render(request, "_record_results.html", {"cards": cards, "q": answer.ask.q,
+                                                            "saved": search.saved_labels(request, shown_passages(cards)),
                                                             "helpers": _Helpers})
         kept = len(answer.ranking.debates) if answer.ranking else 0
         response.headers["X-Record-Total"] = str(kept)
@@ -1074,30 +1104,10 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
             return form_page(request, search.missing_text)
         except _Problem as exc:
             return form_page(request, exc.message, exc.status)
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Record search"
-        ws.append(list(EXPORT_COLUMNS))
-
-        def clean(v):  # scanned OCR text is untrusted: no control characters openpyxl rejects
-            return ILLEGAL_CHARACTERS_RE.sub("", v)
-
-        for card in cards_view(search, answer):
-            hit = card["hit"]
-            for shown in card["passages"]:
-                p = shown["passage"]
-                ws.append([clean(v) for v in (
-                    p.citation, hit.debate.heading, hit.debate.date.isoformat(), card["kind"],
-                    hit.debate.source, p.text, p.pdf_url, hit.unit.details_url)])
-        for row in ws.iter_rows():
-            for cell in row:
-                if isinstance(cell.value, str):
-                    cell.data_type = "s"  # never a formula, whatever the text starts with
-        buf = io.BytesIO()
-        wb.save(buf)
-        name = f"record-search-{site.now().date().isoformat()}.xlsx"
-        return Response(buf.getvalue(), media_type=XLSX,
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        rows = [(shown["passage"].citation, card["hit"].debate.heading, card["hit"].debate.date.isoformat(), card["kind"],
+                 card["hit"].debate.source, shown["passage"].text, shown["passage"].pdf_url, card["hit"].unit.details_url)
+                for card in cards_view(search, answer) for shown in card["passages"]]
+        return spreadsheet("Record search", EXPORT_COLUMNS, rows, f"record-search-{site.now().date().isoformat()}.xlsx")
 
     @app.get("/record/debate/{debate_id}")
     def record_debate(request: Request, debate_id: str, q: str = ""):
@@ -1121,7 +1131,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
-                       "corrected": labels, "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                       "corrected": labels, "saved": search.saved_labels(request, passages), "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
                        "record": info.group == RECORD_GROUP})
 

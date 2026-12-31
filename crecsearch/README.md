@@ -169,12 +169,16 @@ What is kept where:
 - Corrections are kept in `corrections.db` in the site's own folder, with the original text. After
   an index rebuild the site puts them back by itself. Back that file up. The Corrections page
   lists them and can undo them.
+- Your projects, with the passages saved to them and your notes, are kept in `projects.db` in the
+  site's own folder. Each saved passage is a copy, so an index rebuild can't lose it. Back that
+  file up too.
 - The index folder is only read, with one exception: a correction of misread text ("Correct the
   text", beside the scanned page) is written into its passage. The site writes nothing else there, and it refuses to start if its own
   folder is inside the index folder.
 - `~/CRECSearch-site` holds the site's settings and your past searches (`site.db`) and the page
-  images it has shown (`page-cache`, kept under the size set on the Settings page). Deleting the
-  folder resets all three; the index is untouched.
+  images it has shown (`page-cache`, kept under the size set on the Settings page). Deleting
+  the folder resets all three, and deletes your corrections and projects with them; the index is
+  untouched.
 - Every default on the search page (years, sources, results at a time, how many results are kept
   for one search, the balance of exact words and meaning, and the rest) is on the page's Settings.
 - "Neighboring passages also scored together" (off at 1) finds stretches that stay on your topic.

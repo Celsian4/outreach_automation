@@ -728,3 +728,17 @@ Carter, 2026-12-30: try searching the joined embedding of several passages in a 
 - Sort review: minor (deferred): choosing an order reloads the page at its top, as a change of tab does; at phone width that is a scroll back down to the results.
 - Sort review: minor (deferred): the facts a list is sorted by are read again for each page of it (2 to 4 ms for 500 debates); worth keeping only if `search_keep` grows a lot.
 - Sort review: S7 (a new search stays in the order on the page) is the one ruling to confirm with Carter.
+
+## Saving passages to projects (2026-12-31)
+
+Carter asked for a "project" file to save passages to and go back to later. Code: `webapp/projects.py`.
+
+- Projects Ruling: a "project" is a named collection inside the search site, not a document on disk; Export to Excel gives a file of it. Cost if wrong: another export format is added beside the Excel one.
+- Projects Ruling: projects are in a file of their own, `projects.db` in the site's data folder, as corrections are: they are work that can't be made again. Include it in any backup.
+- Projects Ruling: a saved item is a full copy (text, citation, heading, date, links), so it outlives an index rebuild. The page shows the copy with the corrections made to that reading since; when the index no longer has the passage, or reads it differently under the same id, the page says so and keeps the copy.
+- Projects Ruling: each account sees only its own projects; another's answers Not found. Sharing one with the team is left for when the site is hosted.
+- Projects Ruling: the whole passage is saved, not a selected part of it; the note is the place to say which part matters.
+- Projects Ruling: removing an item can be undone and keeps its note for 30 days; deleting a project is final and says so.
+- Projects Ruling: a new project named like an existing one, in the save box, saves to the existing one; on the Projects page it is refused.
+- Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
+- Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).

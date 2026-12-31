@@ -1,0 +1,26 @@
+{% extends "record_base.html" %}
+{% block title %}Projects{% endblock %}
+{% block content %}
+  <p><a class="back" href="/record">Back to the search</a></p>
+  <h1>Projects</h1>
+  {% if problem %}<p class="message error" role="alert">{{ problem }}</p>{% endif %}
+  {% if rows %}
+  <ul class="past-list">
+    {% for row in rows %}
+    <li class="past">
+      <a class="again" href="/record/projects/{{ row.project.id }}">{{ row.project.name }}</a>
+      <span class="past-what">{{ row.count }}</span>
+      {% if row.stamp %}<span class="past-when">Last saved to <time datetime="{{ row.stamp }}">{{ row.when }}</time></span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>No projects yet. Make one here, or click "Save to project" on any passage you find.</p>
+  {% endif %}
+  <form method="post" action="/record/projects" class="name-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="new-name">New project</label>
+    <input id="new-name" name="name" maxlength="{{ max_name }}" autocomplete="off" required value="{{ name }}">
+    <button type="submit">Create</button>
+  </form>
+{% endblock %}
