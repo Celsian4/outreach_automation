@@ -740,5 +740,7 @@ Carter asked for a "project" file to save passages to and go back to later. Code
 - Projects Ruling: the whole passage is saved, not a selected part of it; the note is the place to say which part matters.
 - Projects Ruling: removing an item can be undone and keeps its note for 30 days; deleting a project is final and says so.
 - Projects Ruling: a new project named like an existing one, in the save box, saves to the existing one; on the Projects page it is refused.
+- Projects Ruling (joined texts): several passages in a row are saved as one item, with a copy of each and what `crecsearch.joined.join` needs to put them together again, because corrections are made passage by passage. The text is joined again only when one of its passages was corrected since; otherwise the saved text is shown as it was.
+- Projects Ruling (joined texts): a joined text and one of its passages are different things to save, and the button speaks only of the very text it stands under. Cost if wrong: a passage already saved alone isn't pointed out under a joined text that holds it.
 - Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
 - Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).

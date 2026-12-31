@@ -159,7 +159,7 @@ def test_the_box_takes_out_every_copy_that_reads_the_same(ann, data_dir):
     copy = {c: getattr(store.items("ann", 1)[0], c) for c in projects._COPIED}
     with store._connect() as conn:                        # two readings that corrections made alike
         conn.execute("INSERT INTO items SELECT 9, project, passage_id, debate_id, source, ordinal, text, citation, heading, day, "
-                     "chamber, congress, session, scanned, pdf_url, details_url, query, note, saved_at, removed_at FROM items")
+                     "chamber, congress, session, scanned, pdf_url, details_url, query, note, saved_at, removed_at, joined FROM items")
     assert copy["text"] == TEXT and button(ann) == "Saved in Tariff brief"
     post(ann, "/record/unsave", p=P, project="1")
     assert button(ann) == "Save to project" and "<article" not in page(ann)
@@ -273,6 +273,115 @@ def test_order_and_spreadsheet(ann, clock):
         assert tuple(rows[0]) == projects.EXPORT_COLUMNS and [r[0] for r in rows[1:]] == [unescape(c) for c in order]
     cell = next(row[6] for row in ws.iter_rows(min_row=2) if row[6].value)
     assert cell.value == "=1+1" and cell.data_type == "s"
+
+
+# ---- several passages in a row, saved as one joined text ------------------------------------
+
+SHARED = "Mr. Sherman then spoke of the wool duty at some length."
+JOINED = ["The first paragraph is about wool.\n\n" + SHARED, SHARED + "\n\nThe third one is about iron and steel.",
+          "The third one is about iron and steel.\n\nThe last is about sugar."]
+
+
+def row_unit(texts=JOINED):
+    """A scanned debate whose passages (ids row-0, row-1, ...) each repeat the paragraph before."""
+    from dataclasses import replace
+    from datetime import date
+
+    from crecsearch.citations import cite
+    from crecsearch.testing import factories as f
+
+    u = f.unit("ROW", source="CRECB-scanned", day=date(1875, 2, 3), edition="bound", chamber="senate", scanned=True,
+               congress=43, session=2, volume=3)
+    u, debates = f.unit_with(u, texts, ["another debate on wool"])
+    return u, [(d, [replace(p, passage_id=f"row-{p.ordinal}" if n == 0 else "other", page_start=str(900 + p.ordinal),
+                            page_end=str(900 + p.ordinal), citation=cite(u, str(900 + p.ordinal), str(900 + p.ordinal)))
+                    for p in ps]) for n, (d, ps) in enumerate(debates)]
+
+
+@pytest.fixture
+def row(site_for, data_dir):
+    c = site_for([row_unit()])
+    conn = db.connect(db.db_path(data_dir))
+    auth.set_correct(conn, "ann", True)
+    conn.close()
+    return c
+
+
+def quotes(c, number=1):
+    return [re.sub(r"</?mark>", "", q) for q in re.findall(r"<blockquote>(.*?)</blockquote>", page(c, number), re.S)]
+
+
+def label(c, p, to=""):
+    return unescape(re.search(r'data-label="([^"]*)"', c.get("/record/save", params={"p": p, "to": to, "part": "1"}).text).group(1))
+
+
+WHOLE = JOINED[0] + "\n\nThe third one is about iron and steel.\n\nThe last is about sugar."
+
+
+def test_passages_in_a_row_are_saved_as_one_text_with_one_citation(row):
+    assert WHOLE in unescape(row.get("/record/save?p=row-0&to=row-2").text)
+    save(row, p="row-0", to="row-2")
+    assert quotes(row) == [WHOLE] and "1 passage<" in page(row)
+    assert re.search(r'class="citation">([^<]+)', page(row)).group(1) == "3 Cong. Rec. 900-902 (1875)"
+    assert label(row, "row-0", "row-2") == "Saved in Tariff brief"
+    assert label(row, "row-0") == label(row, "row-0", "row-1") == "Save to project"     # each is a text of its own
+    save(row, p="row-0", to="row-2")
+    save(row, p="row-0")
+    save(row, p="row-1", to="row-1")                      # up to itself: that passage alone
+    assert sorted(quotes(row)) == sorted([WHOLE, *JOINED[:2]]) and label(row, "row-1") == "Saved in Tariff brief"
+    post(row, "/record/unsave", p="row-0", to="row-2", project="1")
+    assert sorted(quotes(row)) == sorted(JOINED[:2])
+    ws = openpyxl.load_workbook(io.BytesIO(row.get("/record/projects/1/export.xlsx").content)).active
+    assert ws.max_row == 3
+
+
+@pytest.mark.parametrize("p,to", [("row-1", "row-0"), ("row-0", "other"), ("row-0", "nothing"), ("nothing", "row-1")])
+def test_only_a_stretch_of_one_debate_can_be_joined(row, p, to):
+    assert row.get("/record/save", params={"p": p, "to": to}).status_code == 404
+    assert post(row, "/record/save", p=p, to=to, name="x").status_code == 404
+    assert "No projects yet" in row.get("/record/projects").text
+
+
+def fix(c, passage, before, after):
+    ask = c.get("/record/pane", params={"p": passage}).json()["correct"]
+    assert before in ask["text"]
+    r = c.post("/record/correct", data={"p": passage, "base": ask["base"], "csrf": ask["csrf"], "text": ask["text"].replace(before, after)})
+    assert r.status_code == 200, r.text
+
+
+def test_a_joined_text_follows_corrections_of_any_of_its_passages(row):
+    save(row, p="row-0", to="row-2")
+    fix(row, "row-2", "sugar", "molasses")
+    assert quotes(row) == [WHOLE.replace("sugar", "molasses")]
+    fix(row, "row-1", "wool duty", "woolen duty")         # in a paragraph two passages share: once, not twice
+    now = WHOLE.replace("sugar", "molasses").replace("wool duty", "woolen duty")
+    assert quotes(row) == [now] and "Corrected by ann" in page(row) and projects.DIFFERS not in page(row)
+    assert label(row, "row-0", "row-2") == "Saved in Tariff brief"
+    save(row, "Second", p="row-0", to="row-2")            # saved as corrected
+    for number in ("2", "1"):
+        post(row, "/record/corrections/undo", number=number)
+    assert quotes(row) == quotes(row, 2) == [WHOLE]
+
+
+def test_a_joined_text_outlives_the_index(site_for):
+    save(site_for([row_unit()]), p="row-0", to="row-2")
+    shorter = site_for([row_unit(JOINED[:2])])            # the same site data over another index
+    assert quotes(shorter) == [WHOLE] and projects.GONE in page(shorter)
+    other = site_for([row_unit([*JOINED[:2], "Cut elsewhere."])])
+    assert quotes(other) == [WHOLE] and projects.DIFFERS in page(other)
+    assert label(other, "row-0", "row-2") == "Save to project"
+    same = site_for([row_unit()])
+    assert projects.DIFFERS not in page(same) and label(same, "row-0", "row-2") == "Saved in Tariff brief"
+
+
+def test_a_file_from_before_joined_texts_still_opens(row, data_dir):
+    save(row, p="row-0")
+    store = projects.Store(data_dir / projects.FILE_NAME)
+    with store._connect() as conn:
+        conn.execute("ALTER TABLE items DROP COLUMN joined")
+    assert quotes(row) == [JOINED[0]] and label(row, "row-0") == "Saved in Tariff brief"
+    save(row, p="row-0", to="row-1")
+    assert len(quotes(row)) == 2
 
 
 def test_removing_an_account_deletes_its_projects(tmp_path, capsys, secret, monkeypatch):

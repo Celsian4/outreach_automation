@@ -34,7 +34,7 @@
   {% endif %}
   {% for e in entries %}
   {% set i = e["item"] %}
-  <article class="result passage" id="item-{{ i.id }}">
+  <article class="result passage" id="item-{{ i.id }}"{% if i.joined %} data-joined="1"{% endif %}>
     <header class="result-head">
       <h2>{{ i.heading }}</h2>
       <span class="source">{{ e.source }}</span>
