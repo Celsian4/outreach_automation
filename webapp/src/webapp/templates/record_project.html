@@ -1,0 +1,89 @@
+{% extends "record_base.html" %}
+{% block title %}{{ project.name }} - Projects{% endblock %}
+{% block page %}
+<main class="results-layout project">
+<div class="results-main">
+  <p class="back-line"><a class="back" href="/record">Back to the search</a> <a class="all-projects" href="/record/projects">All projects</a></p>
+  <header class="debate-head"><h1>{{ project.name }}</h1></header>
+  {% if problem %}<p class="message error" role="alert">{{ problem }}</p>{% endif %}
+  {% if removed %}
+  <form method="post" action="/record/projects/{{ project.id }}/put-back" class="message put-back">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}"><input type="hidden" name="item" value="{{ removed }}">
+    <span role="status">Removed from this project.</span> <button type="submit" class="linklike">Put it back</button>
+  </form>
+  {% endif %}
+  <div class="results-head">
+    <p class="results-line"><strong>{{ count }}</strong></p>
+    {% if entries %}
+    <p class="actions">
+      <button type="button" class="linklike js-only" id="copy-citations">Copy all citations</button>
+      <a href="/record/projects/{{ project.id }}/export.xlsx?order={{ order }}">Export to Excel</a>
+    </p>
+    {% endif %}
+  </div>
+  {% if entries|length > 1 %}
+  <nav class="orders" aria-label="Order">
+    {% for value, label in orders.items() %}
+    <a href="/record/projects/{{ project.id }}?order={{ value }}"{% if value == order %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% if not entries %}
+  <p class="nothing">Nothing saved here yet.</p>
+  <p class="muted">Search, then click "Save to project" under a passage.</p>
+  {% endif %}
+  {% for e in entries %}
+  {% set i = e["item"] %}
+  <article class="result passage" id="item-{{ i.id }}">
+    <header class="result-head">
+      <h2>{{ i.heading }}</h2>
+      <span class="source">{{ e.source }}</span>
+    </header>
+    <p class="meta">{{ e.kind }}, {{ e.day }} ({{ e.congress }})</p>
+    {% if i.scanned %}<p class="scanned">{{ helpers.scanned_label }}</p>{% endif %}
+    {% if e.state %}<p class="item-state">{{ e.state }}</p>{% endif %}
+    <blockquote>{{ helpers.marked(e.text, e.spans) }}</blockquote>
+    <p class="corrected"{% if not e.corrected %} hidden{% endif %}>{{ e.corrected or "" }}</p>
+    <p class="cite"><span class="citation">{{ i.citation }}</span>
+      <button type="button" class="copy-citation" data-citation="{{ i.citation }}">Copy citation</button>
+      {% if e.passage and not e.state %}<button type="button" class="see-page" data-passage="{{ i.passage_id }}" data-citation="{{ i.citation }}" data-q="{{ i.query }}"{% set page_from = helpers.page_from(e.passage) %}{% if page_from %} data-from="{{ page_from }}"{% endif %}>See it on the page</button>{% endif %}
+      {% set link = helpers.link_label(i.pdf_url) %}{% if link %}<a href="{{ i.pdf_url }}" rel="noopener noreferrer">{{ link }}</a>{% endif %}
+      {% if i.details_url %}<a href="{{ i.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}
+      {% if e.passage %}<a class="whole" href="/record/debate/{{ helpers.quote(e.passage.debate_id) }}?q={{ helpers.quote(i.query) }}">{{ e.whole }}</a>{% endif %}</p>
+    <form method="post" action="/record/projects/{{ project.id }}/note" class="note-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}"><input type="hidden" name="item" value="{{ i.id }}">
+      <input type="hidden" name="base" value="{{ fingerprint(i.note) }}">
+      <label for="note-{{ i.id }}">Note</label>
+      <textarea id="note-{{ i.id }}" name="note" rows="2" maxlength="{{ max_note }}" placeholder="Why this passage matters">
+{{ draft[1] if draft and draft[0] == i.id else i.note }}</textarea>
+      <p class="note-row"><button type="submit" class="quiet">Save note</button> <span class="note-said" role="status"></span></p>
+    </form>
+    <div class="item-foot">
+      <span>Saved <time datetime="{{ e.stamp }}">{{ e.when }}</time>{% if i.query %}, found with <a href="/record/results?q={{ helpers.quote(i.query) }}">{{ i.query }}</a>{% endif %}</span>
+      <form method="post" action="/record/projects/{{ project.id }}/remove">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}"><input type="hidden" name="item" value="{{ i.id }}">
+        <button type="submit" class="linklike">Remove from project</button>
+      </form>
+    </div>
+  </article>
+  {% endfor %}
+  <pre id="citations" hidden>{% for e in entries %}{{ e["item"].citation }}
+{% endfor %}</pre>
+  <details class="manage">
+    <summary>Rename or delete this project</summary>
+    <form method="post" action="/record/projects/{{ project.id }}/rename" class="name-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}">
+      <label for="rename">Name</label>
+      <input id="rename" name="name" maxlength="{{ max_name }}" autocomplete="off" required value="{{ name }}">
+      <button type="submit" class="primary">Rename</button>
+    </form>
+    <form method="post" action="/record/projects/{{ project.id }}/delete" class="delete-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}">
+      <span>Deleting removes the project with its {{ count }} and notes. It can't be undone.</span>
+      <button type="submit" class="danger">Delete for good</button>
+    </form>
+  </details>
+</div>
+{% include "_record_pane.html" %}
+</main>
+{% endblock %}

@@ -650,7 +650,7 @@
       all(".result.passage .see-page").forEach(function (button) {
         var passage = button.getAttribute("data-passage");
         if (passages.indexOf(passage) < 0) return;
-        ask(null, true, passage).then(function (answer) {
+        ask(null, true, passage, button.getAttribute("data-q")).then(function (answer) {
           answer.passage = passage;
           refresh(button.closest(".result"), answer);
         }).catch(function () { /* right again when the page is opened next */ });
@@ -889,9 +889,9 @@
       look(view);
     }
 
-    function ask(page, quick, passage) {
+    function ask(page, quick, passage, words) {
       var address = "/record/pane?p=" + encodeURIComponent(passage || state.passage) +
-                    "&q=" + encodeURIComponent(pane.getAttribute("data-q") || "") +
+                    "&q=" + encodeURIComponent((passage ? words : state.q) || pane.getAttribute("data-q") || "") +
                     (page === null ? "" : "&page=" + page) + (quick ? "&quick=1" : "");
       return window.fetch(address, {credentials: "same-origin"}).then(function (response) {
         if (!response.ok) throw new Error("status " + response.status);
@@ -934,6 +934,7 @@
       if (card) card.classList.add("showing");
       state = {button: button, card: card, passage: button.getAttribute("data-passage"),
                citation: button.getAttribute("data-citation"), from: button.getAttribute("data-from") || "",
+               q: button.getAttribute("data-q"),                    // a project's passages each have their own words
                heading: title ? title.textContent.replace(/^\d+\.\s+/, "") : ""};
       if (narrow.matches && card) card.insertAdjacentElement("afterend", pane);   // right under its result
       else if (pane.parentNode !== home) home.appendChild(pane);
@@ -947,6 +948,161 @@
     });
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && state && (pane.contains(document.activeElement) || (edge && document.activeElement === edge))) close();
+    });
+  }
+
+  // ---- Save to project ----------------------------------------------------------------------
+
+  function setUpSaving() {
+    if (!window.fetch) return;                                     // the link opens the same box as a page
+    var open = null;                                               // {link, box}: one at a time
+    var asked = 0;                                                 // only the box asked for last is opened
+
+    function close(refocus) {
+      if (!open) return;
+      open.box.remove();
+      open.link.setAttribute("aria-expanded", "false");
+      if (refocus) open.link.focus();
+      open = null;
+    }
+
+    function drawn(html) {
+      var holder = document.createElement("template");
+      holder.innerHTML = html;                                     // made and escaped by the site
+      var box = holder.content.querySelector(".save-box");
+      if (!box) throw new Error("no box came back");
+      var shut = el("button", "linklike save-close", "Close");
+      shut.type = "button";
+      shut.addEventListener("click", function () { close(true); });
+      box.appendChild(shut);
+      return box;
+    }
+
+    function start(link) {
+      if (open && open.link === link) { close(true); return; }
+      if (link.getAttribute("aria-busy") === "true") return;
+      var mine = ++asked;
+      link.setAttribute("aria-busy", "true");
+      window.fetch(link.href + "&part=1", {credentials: "same-origin"})
+        .then(function (response) {
+          if (!response.ok) throw new Error("status " + response.status);
+          return response.text();
+        })
+        .then(function (html) {
+          link.removeAttribute("aria-busy");
+          if (mine !== asked) return;
+          var box = drawn(html);
+          close(false);
+          link.setAttribute("aria-expanded", "true");
+          link.closest(".cite").insertAdjacentElement("afterend", box);
+          open = {link: link, box: box};
+          var first = box.querySelector("button, input:not([type=hidden])");
+          if (first) first.focus({preventScroll: true});
+          box.scrollIntoView({block: "nearest"});
+        })
+        .catch(function () {
+          link.removeAttribute("aria-busy");
+          if (mine === asked) window.location.assign(link.href);
+        });
+    }
+
+    document.addEventListener("click", function (event) {
+      var link = event.target.closest ? event.target.closest(".save-passage") : null;
+      if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+      event.preventDefault();
+      start(link);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === " " && event.target.classList && event.target.classList.contains("save-passage")) {
+        event.preventDefault();
+        start(event.target);
+      }
+      if (event.key === "Escape" && open && open.box.contains(document.activeElement)) close(true);
+    });
+    document.addEventListener("submit", function (event) {
+      if (!open || !open.box.contains(event.target)) return;
+      event.preventDefault();
+      var mine = open, form = event.target, body = new URLSearchParams(new FormData(form));
+      if (mine.busy) return;
+      mine.busy = true;
+      body.set("part", "1");
+      window.fetch(form.getAttribute("action"), {method: "POST", body: body, credentials: "same-origin", redirect: "error"})
+        .then(function (response) { return response.text(); })
+        .then(function (html) {
+          var box = drawn(html);
+          mine.box.replaceWith(box);
+          mine.box = box;
+          mine.busy = false;
+          mine.link.textContent = box.getAttribute("data-label");
+          var next = box.querySelector(".message.error") ? box.querySelector("input[name=name]") : box.querySelector(".save-close");
+          if (open === mine) next.focus({preventScroll: true});
+        })
+        .catch(function () {
+          mine.busy = false;
+          if (open !== mine) {                                     // closed meanwhile: say so where it was
+            mine.link.closest(".cite").insertAdjacentElement("afterend", el("p", "message error", "This passage couldn't be saved. Reload the page and try again."));
+            return;
+          }
+          var line = mine.box.querySelector(".save-failed") || mine.box.insertBefore(el("p", "message error save-failed"), mine.box.firstChild);
+          line.textContent = "This couldn't be saved. Reload the page and try again.";
+        });
+    });
+  }
+
+  // ---- notes on a project's passages ----------------------------------------------------------
+
+  function setUpNotes() {
+    var forms = all(".note-form");
+    if (!forms.length || !window.fetch) return;
+
+    function changed(form) {
+      var area = form.querySelector("textarea");
+      return area.value !== area.getAttribute("data-kept");
+    }
+
+    forms.forEach(function (form) {
+      var area = form.querySelector("textarea"), button = form.querySelector("button"), said = form.querySelector(".note-said");
+      area.setAttribute("data-kept", area.defaultValue);           // not .value: the browser may bring back what was typed
+      button.hidden = !changed(form);
+      area.addEventListener("input", function () {
+        button.hidden = !changed(form);
+        said.textContent = "";
+      });
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var sent = area.value, focused = document.activeElement === button, body = new URLSearchParams(new FormData(form));
+        body.set("part", "1");
+        button.disabled = true;                                    // which takes the keyboard's focus off it
+        window.fetch(form.getAttribute("action"), {method: "POST", body: body, credentials: "same-origin", redirect: "error"})
+          .then(function (response) {
+            return response.json().then(function (answer) { return {ok: response.ok, text: answer.message, base: answer.base}; });
+          })
+          .then(function (got) {
+            button.disabled = false;
+            if (got.ok) {
+              area.setAttribute("data-kept", sent);
+              form.querySelector("input[name=base]").value = got.base;
+            }
+            button.hidden = !changed(form);
+            if (focused && (!document.activeElement || document.activeElement === document.body)) {
+              (button.hidden ? area : button).focus({preventScroll: true});
+            }
+            said.textContent = got.text;
+          })
+          .catch(function () {
+            button.disabled = false;
+            if (focused) button.focus({preventScroll: true});
+            said.textContent = "This couldn't be saved. Copy your note, reload the page and try again.";
+          });
+      });
+    });
+    window.addEventListener("pageshow", function () {              // after Back, with what was typed put back in
+      window.setTimeout(function () {
+        forms.forEach(function (form) { form.querySelector("button").hidden = !changed(form); });
+      }, 0);
+    });
+    window.addEventListener("beforeunload", function (event) {
+      if (forms.some(changed)) { event.preventDefault(); event.returnValue = ""; }
     });
   }
 
@@ -994,5 +1150,7 @@
     setUpMore();
     setUpForm();
     setUpResults();
+    setUpSaving();
+    setUpNotes();
   });
 })();

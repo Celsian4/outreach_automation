@@ -729,6 +729,20 @@ Carter, 2026-12-30: try searching the joined embedding of several passages in a 
 - Sort review: minor (deferred): the facts a list is sorted by are read again for each page of it (2 to 4 ms for 500 debates); worth keeping only if `search_keep` grows a lot.
 - Sort review: S7 (a new search stays in the order on the page) is the one ruling to confirm with Carter.
 
+## Saving passages to projects (2026-12-31)
+
+Carter asked for a "project" file to save passages to and go back to later. Code: `webapp/projects.py`.
+
+- Projects Ruling: a "project" is a named collection inside the search site, not a document on disk; Export to Excel gives a file of it. Cost if wrong: another export format is added beside the Excel one.
+- Projects Ruling: projects are in a file of their own, `projects.db` in the site's data folder, as corrections are: they are work that can't be made again. Include it in any backup.
+- Projects Ruling: a saved item is a full copy (text, citation, heading, date, links), so it outlives an index rebuild. The page shows the copy with the corrections made to that reading since; when the index no longer has the passage, or reads it differently under the same id, the page says so and keeps the copy.
+- Projects Ruling: each account sees only its own projects; another's answers Not found. Sharing one with the team is left for when the site is hosted.
+- Projects Ruling: the whole passage is saved, not a selected part of it; the note is the place to say which part matters.
+- Projects Ruling: removing an item can be undone and keeps its note for 30 days; deleting a project is final and says so.
+- Projects Ruling: a new project named like an existing one, in the save box, saves to the existing one; on the Projects page it is refused.
+- Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
+- Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).
+
 ## The line between the results and the page
 
 Asked for on 2026-12-31: drag the line between the results and the page to zoom into the page once a passage is open.
@@ -739,6 +753,7 @@ Asked for on 2026-12-31: drag the line between the results and the page to zoom 
 - D4: Ruling: the width a page opens at before the line is moved is the setting search_pane_pct (0 = the standard width, or 20 to 80 percent of the room the results and the page share); a double click on the line, or Enter, goes back to it.
 - D5: Ruling: both columns keep at least 320 pixels, and once the line is moved the page may run to the window's right edge instead of stopping at the 1,360-pixel layout.
 - D6: Ruling: in a window narrower than 1,100 pixels the page opens under its result as before, and there is no line.
+- The page of a project has the line too, with the same remembered width.
 - D7: Ruling: while the width changes, and when the page is opened or closed, the passage stays where it was in the pane and its result where it was in the window.
 - The script has no unit tests in this repository; it was checked in headless Chromium on made-up pages (drag, arrow keys, double click, reload, narrow and wide windows).
 - Divider review (separate agent, 2026-12-31): opening a page at a remembered width scrolled its result out of view, Escape did nothing after a drag, a drag cut short never ended, a sharper picture that failed was not asked for again, widths of 1 to 4 percent were accepted and ignored, the line did not say its width in words: all reproduced and fixed. Not checked: Safari, the real index.
