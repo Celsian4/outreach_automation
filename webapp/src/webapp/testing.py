@@ -146,6 +146,37 @@ def many_units(count: int = 30):
     return out
 
 
+# unit: (day, chamber or kind of statute, source), for the tests of the order of results
+SORT_FACTS = {
+    "R1": ((1880, 1, 5), "senate", "CRECB-digital"),
+    "R2": ((1876, 3, 1), "house", "CRECB-digital"),
+    "R3": ((1880, 1, 5), "house", "CRECB-digital"),
+    "R4": ((1879, 6, 6), "extensions", "CRECB-digital"),
+    "G1": ((1866, 5, 10), "house", "globe"),
+    "G2": ((1860, 2, 2), "senate", "globe"),
+    "L1": ((1890, 10, 1), "public-law", "statutes"),
+    "L2": ((1870, 7, 14), "private-law", "statutes"),
+    "L3": ((1883, 3, 3), "public-law", "statutes"),
+}
+
+
+def sort_units():
+    """Six debates and three statutes on the wool tariff (`SORT_FACTS`): two sources of debates,
+    three chambers, two debates on one day, two kinds of statute. Each cites a page of its own."""
+    from datetime import date
+
+    from crecsearch.testing import factories as f
+
+    out = []
+    for n, (uid, (day, chamber, source)) in enumerate(SORT_FACTS.items()):
+        u = f.unit(uid, source=source, day=date(*day), edition="bound", chamber=chamber, congress=46,
+                   session=2, volume=10)
+        d = f.debate(u, 0, heading=f"HEADING 0 OF {uid}")
+        text = f"the wool tariff and its duties{' on wool' * (n % 4)}, matter {uid.lower()} of the day"
+        out.append((u, [(d, [f.passage(d, 0, text, page=f"S{n + 10}")])]))
+    return out
+
+
 def off_topic_units():
     """Three debates with none of the wool tariff's words that the fake model still scores
     above nothing for "wool tariff": a search by meaning lists them, one by exact words does not."""
