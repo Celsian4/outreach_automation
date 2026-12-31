@@ -437,7 +437,10 @@
       home.classList.toggle("sized", sized);
       if (sized) home.style.setProperty("--pane-wide", (wide * 100).toFixed(2) + "%");
       else home.style.removeProperty("--pane-wide");
-      if (beside()) edge.setAttribute("aria-valuenow", String(Math.round(100 * pane.getBoundingClientRect().width / room().width)));
+      if (!beside()) return;
+      var percent = Math.round(100 * pane.getBoundingClientRect().width / room().width);
+      edge.setAttribute("aria-valuenow", String(percent));
+      edge.setAttribute("aria-valuetext", "Page " + percent + " percent of the width");
     }
 
     /* A new width moves things: the page gets taller, and the results wrap differently. Keep the
@@ -497,12 +500,15 @@
     function sharpen() {                                          // a wider page gets a sharper picture
       var image = pane.querySelector(".sheet img"), answer = state && state.answer;
       if (!image || !answer || pane.hidden) return;
-      var want = across(answer, image.clientWidth);
-      if (want <= Number(image.getAttribute("data-across"))) return;   // never back to a coarser one
+      var want = across(answer, image.clientWidth), had = image.getAttribute("data-across");
+      if (want <= Number(had)) return;                            // never back to a coarser one
       image.setAttribute("data-across", String(want));
       var next = new window.Image();
       next.addEventListener("load", function () {                 // swapped once it is here: no blank page
         if (image.isConnected && Number(image.getAttribute("data-across")) === want) image.src = next.src;
+      });
+      next.addEventListener("error", function () {                // asked for again at the next change
+        if (image.getAttribute("data-across") === String(want)) image.setAttribute("data-across", had);
       });
       next.src = pictureAt(answer, want);
     }
@@ -511,7 +517,7 @@
       edge.title = "Drag to change the width of the page. Double-click to put it back.";
       var drag = null;
       edge.addEventListener("pointerdown", function (event) {
-        if (event.button !== 0 || !beside()) return;
+        if (event.button !== 0 || event.ctrlKey || !beside()) return;   // ctrl-click is a Mac's right click
         event.preventDefault();                                   // no text is selected by the drag
         edge.focus({preventScroll: true});
         edge.setPointerCapture(event.pointerId);
@@ -519,6 +525,7 @@
       });
       edge.addEventListener("pointermove", function (event) {
         if (!drag || event.pointerId !== drag.id) return;
+        if (!(event.buttons & 1)) { drop(event); return; }        // let go somewhere this page couldn't see
         if (!drag.moved && Math.abs(event.clientX - drag.from) < 3) return;   // a click is not a drag
         if (!drag.moved) {
           drag.moved = true;
@@ -549,6 +556,7 @@
       };
       edge.addEventListener("pointerup", drop);
       edge.addEventListener("pointercancel", drop);
+      edge.addEventListener("lostpointercapture", drop);
       var putBack = function () {
         var spot = reading();
         wide = share(usual);
@@ -592,8 +600,10 @@
 
     function close() {
       if (!mayLeave()) return;
+      var spot = beside() ? reading() : null;
       pane.hidden = true;
       fit();
+      if (spot) keepReading({card: spot.card, top: spot.top});
       asked += 1;
       if (!state) return;
       if (state.card) state.card.classList.remove("showing");
@@ -927,14 +937,16 @@
                heading: title ? title.textContent.replace(/^\d+\.\s+/, "") : ""};
       if (narrow.matches && card) card.insertAdjacentElement("afterend", pane);   // right under its result
       else if (pane.parentNode !== home) home.appendChild(pane);
+      var spot = reading();
       pane.hidden = false;
       fit();
+      if (beside()) keepReading({card: spot.card, top: spot.top});   // the results have just wrapped anew
       load(null);
       pane.focus({preventScroll: true});
       if (narrow.matches) pane.scrollIntoView({block: "nearest"});
     });
     document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && state && pane.contains(document.activeElement)) close();
+      if (event.key === "Escape" && state && (pane.contains(document.activeElement) || (edge && document.activeElement === edge))) close();
     });
   }
 

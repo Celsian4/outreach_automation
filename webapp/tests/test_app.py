@@ -793,7 +793,7 @@ def test_default_sources_setting_is_a_tidy_list_of_names(signed_in, data_dir):
     ("search_page_cache_mb", ["49", "100001"], ["50", "100000"]),
     ("search_page_wait_s", ["4", "601"], ["5", "600"]),
     ("search_page_sharp_px", ["1099", "4401", ""], ["1100", "4400"]),
-    ("search_pane_pct", ["-1", "81", "half"], ["0", "20", "80"]),
+    ("search_pane_pct", ["-1", "1", "19", "81", "half"], ["0", "20", "80"]),
     ("search_excerpt_chars", ["49", "2001"], ["50", "2000"]),
     ("search_year_from", ["2101", "x"], ["0", "1789", "2100"]), ("search_year_to", ["2101", ""], ["0", "2100"])])
 def test_search_page_settings_have_bounds(signed_in, data_dir, name, bad, ok):
