@@ -21,6 +21,7 @@ h3 { font-size: 1rem; }
 .narrow { max-width: 340px; }
 form.inline { display: inline; margin: 0; }
 input { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 100%; background: #fff; }
 button { font: inherit; padding: 7px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
 button.link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
 button.danger { background: var(--bad); }

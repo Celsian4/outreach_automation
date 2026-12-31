@@ -27,6 +27,7 @@ import re
 import sqlite3
 import time
 from dataclasses import dataclass, field, fields, replace
+from typing import Sequence
 
 import numpy as np
 
@@ -38,6 +39,7 @@ from crecsearch.table import PassageTable
 MAX_QUERY_CHARS = 2000
 MAX_QUERY_WORDS = 64
 RRF_K = 60
+SORTS = ("oldest", "newest", "chamber", "source")  # the orders `in_order` knows, beside best match first
 _FTS_OPERATORS = {"AND", "OR", "NOT", "NEAR"}
 _WORD = re.compile(r"\w+")
 # What stands between two quotes: straight ones, else curly ones, else one of each. A mark right
@@ -315,6 +317,41 @@ def open_page(index: Index, ranking: Ranking, start: int, count: int) -> tuple[l
                              total=rd.total, passages=[PassageHit(p, score, sp, qu) for p, (score, _rowid), sp, qu
                                                        in zip(passages, rd.hits, spans, quoted)]))
     return out, _ms(t)
+
+
+def in_order(index: Index, ranking: Ranking, by: Sequence[str], *, chambers: Sequence[str] = (),
+             sources: Sequence[str] = ()) -> Ranking:
+    """`ranking` with its kept debates in another order, for `open_page` to open as before.
+
+    `by`: what to order them by, the level that counts most first, each one of `SORTS`
+    ("oldest", "newest", "chamber", "source"). Debates level on all of them stay best match
+    first, and so does the whole list when `by` names none of them (the ranking itself comes
+    back). `chambers` and `sources`: the order to put those in; the ones not named follow, by
+    name. Debates deleted since the ranking was made go last (`open_page` skips them).
+
+    Only the debates kept are put in order: nothing is searched again."""
+    levels = [name for name in dict.fromkeys(by) if name in SORTS]
+    if not levels or not ranking.debates:
+        return ranking
+    facts = index.debate_facts(d.debate_id for d in ranking.debates)
+    places = {"chamber": {name: at for at, name in enumerate(dict.fromkeys(chambers))},
+              "source": {name: at for at, name in enumerate(dict.fromkeys(sources))}}
+
+    def key(debate: RankedDebate) -> tuple:
+        known = facts.get(debate.debate_id)
+        if known is None:
+            return (1,)
+        day, chamber, source = known
+        named = {"chamber": chamber, "source": source}
+        parts: list = []
+        for level in levels:
+            if level in named:
+                parts.append((places[level].get(named[level], len(places[level])), named[level]))
+            else:
+                parts.append(day.toordinal() if level == "oldest" else -day.toordinal())
+        return (0, *parts)
+
+    return replace(ranking, debates=tuple(sorted(ranking.debates, key=key)))  # sorted() leaves equals as ranked
 
 
 def _meaning(index: Index, qvec: np.ndarray, filters: Filters, k: int, pct: int, table: PassageTable,

@@ -64,6 +64,13 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EXPORT_COLUMNS = ("Citation", "Heading", "Date", "Chamber", "Source", "Excerpt", "PDF link",
                   "govinfo link")
 SEARCH_SETTINGS = tuple(name for name in db.DEFAULTS if name.startswith("search_"))
+# The orders results can be put in, as the menus call them: best match first, or one of the search
+# engine's orders (`crecsearch.search.SORTS`).
+SORT_LABELS = {"relevance": "Best match", "oldest": "Oldest first", "newest": "Newest first",
+               "chamber": "Chamber", "source": "Source"}
+KIND_LABEL = "Kind of statute"   # what "chamber" is in a list that is not of debates
+_ORDER_SAYS = {"oldest": "oldest first", "newest": "newest first", "chamber": "by chamber", "source": "by source"}
+_BY_DAY = ("oldest", "newest")
 _MONTHS = ("Jan.", "Feb.", "Mar.", "Apr.", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec.")
 _ORDINAL = {1: "1st", 2: "2d", 3: "3d"}
 _SPACE = re.compile(r"\s")
@@ -172,10 +179,13 @@ def steps_line(timings: Timings, mix: int) -> str:
     return f"Took {seconds(timings.total)}: " + ", ".join(f"{name} {seconds(ms)}" for name, ms in steps) + "."
 
 
-def results_line(shown: int, kept: int, found: int) -> str:
+def results_line(shown: int, kept: int, found: int, order: str = "") -> str:
+    """How many results are shown, of how many, and in what order when it is not best match
+    first (`order_text`): "1 to 25 of the 500 best matches, oldest first"."""
     if kept == 1:
         return "1 match"
-    return f"1 to {shown:,} of the {kept:,} best matches" if found > kept else f"1 to {shown:,} of {kept:,} matches"
+    line = f"1 to {shown:,} of the {kept:,} best matches" if found > kept else f"1 to {shown:,} of {kept:,} matches"
+    return f"{line}, {order}" if order else line
 
 
 def about_passages(n: int) -> str:
@@ -333,6 +343,40 @@ def _whole(value, low: int, high: int) -> int | None:
     return number if low <= number <= high else None
 
 
+def can_follow(sort: str, then: str) -> bool:
+    """Whether `then` can put in order the results that are level on `sort`: nothing is level on
+    best match, and results of one day or one chamber cannot be told apart by it again."""
+    return "relevance" not in (sort, then) and then != sort and not {sort, then} <= set(_BY_DAY)
+
+
+def order_asked(params, s: dict[str, str]) -> tuple[str, str]:
+    """The order of results an address asks for, (first, second): each from the address, else
+    from the settings. A second that cannot apply is passed over (best match stands in)."""
+    def named(name: str, setting: str) -> str:
+        asked = params.get(name, "")
+        return asked if asked in SORT_LABELS else s[setting] if s[setting] in SORT_LABELS else "relevance"
+
+    sort, then = named("sort", "search_sort"), named("then", "search_sort_then")
+    return sort, then if can_follow(sort, then) else "relevance"
+
+
+def order_text(ask: "Ask", record: bool = True) -> str:
+    """The order of the results as the results line says it: "by chamber, then oldest first"
+    ("" for best match first). `record`: a list of debates, where the kinds are chambers."""
+    says = _ORDER_SAYS if record else dict(_ORDER_SAYS, chamber="by " + KIND_LABEL.lower())
+    return ", then ".join(says[name] for name in (ask.sort, ask.then) if name != "relevance")
+
+
+def source_order(registry, coverage: dict[str, dict[int, int]]) -> list[str]:
+    """The indexed sources in the order the pages list them: the debates' sources first, then
+    by the first year each covers."""
+    def place(name: str):
+        info = source_info(registry, name)
+        return info.group != RECORD_GROUP, min(coverage[name]), info.label
+
+    return sorted(coverage, key=place)
+
+
 @dataclass(frozen=True)
 class Ask:
     """One request's search, read from the address with the site's settings filling the gaps."""
@@ -347,6 +391,8 @@ class Ask:
     per: int                          # results at a time
     tab: str
     shown: int
+    sort: str                         # the order of the results: a name in SORT_LABELS
+    then: str                         # the order of results level on `sort` ("relevance": best match first)
     problem: _Problem | None = None   # what was wrong with the address, when something was
 
 
@@ -547,9 +593,10 @@ class RecordSearch:
         per = _whole(params.get("per"), 1, MAX_PER) or int(s["search_results"])
         keep = max(int(s["search_keep"]), per)
         shown = min(max(_whole(params.get("shown"), 1, 10 ** 8) or per, per), keep)
+        sort, then = order_asked(params, s)
         return Ask(q=q.strip(), sources=sources, year_from=low, year_to=high, chamber=chamber, kinds=kinds,
                    hide_index=hide_index, mix=mix, per=per, tab=params.get("tab", ""), shown=shown,
-                   problem=problem)
+                   sort=sort, then=then, problem=problem)
 
     def groups(self, ask: Ask, s: dict[str, str], facts: Facts) -> list[Group]:
         """The lists this search is ranked into: the debates narrowed by chamber, every other
@@ -633,6 +680,17 @@ class RecordSearch:
     def filters(ask: Ask, group: Group) -> Filters:
         return Filters(ask.year_from, ask.year_to, group.chambers, group.sources)
 
+    def in_order(self, ix: Index, facts: Facts, ask: Ask, ranking: Ranking) -> Ranking:
+        """A kept list in the order asked for. Only the results kept are put in order, so nothing
+        is searched again; best match first is the list as it was ranked. Chambers come as the
+        form lists them (then the kinds of statute), sources as the Search in menu does."""
+        by = [name for name in (ask.sort, ask.then) if name != "relevance"]
+        if not by:
+            return ranking
+        chambers = [*RECORD_CHAMBERS, *(kind for kind, _label in self.kinds(facts)[0])]
+        return search_mod.in_order(ix, ranking, by, chambers=chambers,
+                                   sources=source_order(self.registry, facts.coverage))
+
     def answer(self, params, *, start: int | None = None, count: int | None = None) -> "Answer":
         """Run (or find kept) the search in the address and open the open tab's results:
         the first `shown` of them, or `count` from `start`."""
@@ -653,12 +711,16 @@ class RecordSearch:
             group = next((g for g in groups if tab_slug(g.title) == open_slug), None)
             first, many = (0, ask.shown) if start is None else (start, count if count is not None else ask.per)
             try:
+                started = time.perf_counter()
+                if ranking:
+                    ranking = self.in_order(ix, facts, ask, ranking)
+                order_ms = (time.perf_counter() - started) * 1000
                 hits, open_ms = search_mod.open_page(ix, ranking, first, many) if ranking else ([], 0.0)
             except sqlite3.DatabaseError:
                 raise IndexMissing(NOT_INDEXED) from None
         finally:
             ix.close()
-        timings = Timings(open=open_ms)
+        timings = Timings(open=open_ms + order_ms)  # putting the list in order is part of opening it
         if fresh:
             for each in ranked.values():
                 timings = timings.plus(each.timings)
@@ -672,11 +734,11 @@ class Answer:
     settings: dict
     facts: Facts
     groups: list
-    ranked: dict            # {tab slug: Ranking}
+    ranked: dict            # {tab slug: Ranking}, each best match first
     fresh: bool             # ranked for this request (else found among the kept lists)
     tab: str                # the open tab's slug ("" when no source is indexed)
     group: Group | None
-    ranking: Ranking | None
+    ranking: Ranking | None  # the open tab's list, in the order asked for
     hits: list              # the open tab's opened results (DebateHit)
     first: int              # the position of hits[0] in the ranked list, from 0
     timings: Timings
@@ -696,7 +758,7 @@ def compare_href(params) -> str:
     narrowed to, without what the comparison sets for itself."""
     if not params.get("q", "").strip():
         return "/record/compare"
-    return address("/record/compare", params, shown=None, start=None, mix=None, tab=None)
+    return address("/record/compare", params, shown=None, start=None, mix=None, tab=None, sort=None, then=None)
 
 
 def count_text(n: int) -> str:
@@ -749,7 +811,7 @@ def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | 
     """Everything the search form shows: the choices the index offers and what is chosen."""
     coverage = facts.coverage if facts else {}
     sources = []
-    for name in coverage:
+    for name in source_order(search.registry, coverage):
         info = source_info(search.registry, name)
         years = coverage[name]
         sources.append({"name": name, "label": info.label, "about": info.about, "text_from": info.text_from,
@@ -757,7 +819,6 @@ def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | 
                         "years": years_text(min(years), max(years)), "count": sum(years.values()),
                         "count_text": count_text(sum(years.values())), "checked": name in ask.sources,
                         "index_pages": info.has_index_pages})
-    sources.sort(key=lambda src: (src["group"] != RECORD_GROUP, src["first"], src["label"]))
     chosen = sum(1 for src in sources if src["checked"])
     if not sources:
         source_summary = "No sources"
@@ -784,7 +845,13 @@ def form_view(search: RecordSearch, ask: Ask, s: dict[str, str], facts: Facts | 
               for src in sources]
     more_open = (ask.mix != int(s["search_meaning_pct"]) or ask.per != int(s["search_results"])
                  or ticked != default_kinds or ask.hide_index != (s["search_hide_index_pages"] == "1"))
+    # A new search from the form stays in the order of the results on the page: the form carries
+    # whatever an address without it would not come to by the settings alone.
+    carry = [("sort", ask.sort)] if ask.sort != order_asked({}, s)[0] else []
+    if ask.then != order_asked({"sort": ask.sort}, s)[1]:
+        carry.append(("then", ask.then))
     return {
+        "carry": carry,
         "q": ask.q, "sources": sources, "source_summary": source_summary, "all_sources": chosen == len(sources),
         "from": ask.year_from or "", "to": ask.year_to or "", "year_summary": years_text(ask.year_from, ask.year_to),
         "span": span, "strip": years_strip(sources, span, ask.year_from, ask.year_to), "picks": picks,
@@ -824,9 +891,11 @@ def took_line(answer: Answer) -> str:
 
 def remember(search: RecordSearch, request: Request, answer: Answer) -> None:
     """Add this search to the asker's past searches. The address is kept without what only
-    pages through one search (`shown`, `tab`), so a reload or the next results adds nothing.
+    pages through one search or puts it in another order (`shown`, `tab`, `sort`, `then`), so a
+    reload, the next results or a change of order adds nothing.
     Never fails the search: a list that cannot be written is logged and left."""
-    params = urlencode([(k, v) for k, v in request.query_params.multi_items() if k not in ("shown", "tab", "start")])
+    params = urlencode([(k, v) for k, v in request.query_params.multi_items()
+                        if k not in ("shown", "tab", "start", "sort", "then")])
     at = search.site.now()
     try:
         conn = search.site.connect()
@@ -863,10 +932,42 @@ def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
     return cards
 
 
+def is_record(group: Group | None) -> bool:
+    """Whether a list is of debates (its kinds are chambers) and not, say, of statutes."""
+    return group is None or group.title == RECORD_GROUP
+
+
+def sort_menus(params, ask: Ask, tab: str, record: bool) -> list[dict]:
+    """The menus that change the order of the results: "Sort by", and "then by" once the first
+    is not best match. Each option is a link to the same search in that order, opened from its
+    first results; a second order the address chose stays where it still applies."""
+    labels = SORT_LABELS if record else dict(SORT_LABELS, chamber=KIND_LABEL)
+    chosen = ask.then if params.get("then", "") in SORT_LABELS else None   # the address's own choice
+
+    def link(sort: str, then: str | None) -> str:
+        return address("/record/results", params, tab=tab, shown=None, sort=sort, then=then)
+
+    def menu(what: str, now: str, options: list[tuple[str, str]]) -> dict:
+        return {"what": what, "value": labels[now],
+                "options": [{"label": labels[name], "href": href, "current": name == now} for name, href in options]}
+
+    def kept_then(sort: str) -> str | None:
+        if chosen is None or sort == "relevance":
+            return None
+        return chosen if chosen == "relevance" or can_follow(sort, chosen) else None
+
+    menus = [menu("Sort by", ask.sort, [(name, link(name, kept_then(name))) for name in SORT_LABELS])]
+    if ask.sort != "relevance":
+        menus.append(menu("then by", ask.then, [(name, link(ask.sort, name)) for name in SORT_LABELS
+                                                if name == "relevance" or can_follow(ask.sort, name)]))
+    return menus
+
+
 def results_view(search: RecordSearch, params, answer: Answer) -> dict:
     ask, ranking = answer.ask, answer.ranking
     kept = len(ranking.debates) if ranking else 0
     shown = min(ask.shown, kept)
+    record = is_record(answer.group)
     cards = cards_view(search, answer)
     tabs = []
     if len(answer.ranked) > 1:
@@ -885,7 +986,8 @@ def results_view(search: RecordSearch, params, answer: Answer) -> dict:
     quoted = phrases_text(ranking.phrases) if ranking else ""
     return {
         "tabs": tabs, "tab": answer.tab, "cards": cards, "kept": kept, "shown": shown, "per": ask.per,
-        "line": results_line(shown, kept, ranking.found) if kept else None,
+        "line": results_line(shown, kept, ranking.found, order_text(ask, record)) if kept else None,
+        "sort": sort_menus(params, ask, answer.tab, record) if kept > 1 else [],
         "steps": took_line(answer),
         "slow_note": (f"This search took {took / 1000:.1f} seconds."
                       if answer.fresh and took > int(answer.settings["search_slow_ms"]) else None),
@@ -959,7 +1061,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         response.headers["X-Record-Total"] = str(kept)
         if kept:  # the results line once these cards are added, in the page's own words
             response.headers["X-Record-Line"] = results_line(min(answer.first + len(answer.hits), kept), kept,
-                                                             answer.ranking.found)
+                                                             answer.ranking.found,
+                                                             order_text(answer.ask, is_record(answer.group)))
         return response
 
     @app.get("/record/export.xlsx")
