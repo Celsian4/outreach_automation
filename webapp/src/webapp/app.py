@@ -497,7 +497,7 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
             continue
         if name in SETTING_CHOICES:
             if text not in dict(SETTING_CHOICES[name]):
-                errors.append(f"{label}: choose one of the orders listed.")
+                errors.append(f"{label}: choose one of {'the orders' if name.startswith('search_sort') else 'those'} listed.")
             else:
                 values[name] = text
             continue

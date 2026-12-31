@@ -29,7 +29,7 @@ from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
-from crecsearch.edits import moved as _moved
+from crecsearch.edits import Edit, moved as _moved
 from crecsearch.embed import quantize
 from crecsearch.index import DB_NAME, LOCK_NAME, Index, IndexBusy, IndexMissing
 from crecsearch.joined import Cutting, Joined, join
@@ -48,6 +48,7 @@ STALE = ("This text was changed while you were editing. Copy your version, close
 ONLY_A_JOINT = ("The only change is where two passages meet, and that can't be saved: the index doesn't record "
                 "whether a new paragraph starts there.")
 EMPTIED = "That would leave one of the passages this text is made of empty."
+TOO_LONG_JOINED = f"That text is too long: at most {MAX_TEXT:,} characters in each passage."
 BUSY = "An index run or a copy of the index is going on. The correction is saved and will be added when it ends."
 NO_WRITE = "The index can't be changed right now. The correction is saved and will be added later."
 NO_INDEX = "The index isn't here right now. The correction is saved and will be added later."
@@ -245,15 +246,17 @@ def split(one: Joined, new: str) -> list[str]:
     """What each passage of the joined text `one` says once the whole is changed to `new`.
     A change inside a paragraph two passages share goes to both. Where two passages only meet,
     what is added between them goes to the first, and nothing typed is left out."""
-    count = len(one.passages)
+    count, edit = len(one.passages), Edit(one.text, new)
     starts, ends = [0] * count, [len(new)] * count
     for i in range(1, count):
         at, end = one.offsets[i], one.ends[i - 1]
         if at < end:        # from `at` to `end` both have
-            starts[i] = _moved(one.text, new, at, shared_after=True, across="before")
-            ends[i - 1] = max(_moved(one.text, new, end, shared_after=False, across="after"), starts[i])
+            starts[i] = edit.moved(at, shared_after=True, across="before")
+            ends[i - 1] = edit.moved(end, shared_after=False, across="after")
         else:
-            starts[i] = ends[i - 1] = _moved(one.text, new, at, shared_after=None, across="after")
+            starts[i] = ends[i - 1] = edit.moved(at, shared_after=None, across="after")
+        starts[i] = max(starts[i], starts[i - 1])       # in the passages' own order, and no text left between two
+        ends[i - 1] = max(ends[i - 1], starts[i], ends[i - 2] if i > 1 else 0)
     return [p.text[:skip] + new[a:b] for p, skip, a, b in zip(one.passages, one.skips, starts, ends)]
 
 
@@ -359,6 +362,8 @@ class Store:
         """Record one correction of the passages of `found` read as one text: each passage whose
         words changed, and the same fix in the passages just outside that repeat them."""
         text = tidy(text)
+        if len(text) > MAX_TEXT * len(found.passages):          # before anything is compared, which takes time
+            raise TooLong(TOO_LONG_JOINED)
         if not text:
             raise NothingToSave("The corrected text is empty.")
         around = [p for p in (found.before, *found.passages, found.after) if p is not None]
@@ -374,7 +379,7 @@ class Store:
                     raise NothingToSave("Nothing was changed.")
                 parts = [tidy(part) for part in split(one, text)]
                 if any(len(part) > MAX_TEXT for part in parts):
-                    raise TooLong(f"That text is too long: at most {MAX_TEXT:,} characters in each passage.")
+                    raise TooLong(TOO_LONG_JOINED)
                 if not all(parts):
                     raise NothingToSave(EMPTIED)
                 changes = [(p.passage_id, now[p.passage_id].text, new, now[p.passage_id].reading)

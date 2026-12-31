@@ -185,7 +185,7 @@ def joined_excerpt(one, hits, width: int, how: str) -> Markup:
         phrases = [(a - own, b - own) for a, b in ph.phrases if a >= own]
         start, end = window(ph.passage.text[own:], marks, width, phrases[0] if phrases else None)
         start, end = one.place(i, own + start), one.place(i, own + end)
-        if parts and start <= parts[-1][1]:
+        if parts and (start <= parts[-1][1] or not one.text[parts[-1][1]:start].strip()):    # they meet: no word between
             parts[-1][1] = max(parts[-1][1], end)
         elif end > start:
             parts.append([start, end])

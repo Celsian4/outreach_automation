@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from crecsearch import corrections, edits
 from crecsearch.citations import cite, span
 from crecsearch.config import Config
 from crecsearch.joined import Cutting, Meeting, join, meet, runs, shared
@@ -132,6 +133,27 @@ def test_a_repeat_by_chance_is_not_taken_for_a_shared_paragraph():
     assert how(texts, 0)[0] == "break"
 
 
+def test_a_word_or_two_repeated_is_read_as_the_repeat_when_no_reading_cuts_the_same():
+    """Review: nothing gave these two passages back when it was cut again, so the two words they
+    share were taken for chance and shown twice."""
+    paragraphs = [sentences(109), sentences(400, 1000, per=200) + " [Applause.]", sentences(299, 2000)]
+    texts = cut(*paragraphs)
+    assert texts[1].endswith(" [Applause.]") and texts[2].startswith("[Applause.]\n\n")
+    assert how(texts, 1) == ("shared", len("[Applause.]"), False)
+    assert join(passages_of(texts), last=True).text == "\n\n".join(paragraphs)
+    assert join(passages_of(texts)[1:], before=texts[0], last=True).text.count("[Applause.]") == 1
+
+
+def test_text_that_repeats_itself_is_not_taken_for_a_repeated_paragraph():
+    """A list or a table says the same words over and over: the end of one passage opens the
+    next without the index having repeated anything. Cutting it again tells the two apart."""
+    said = " ".join(["The same ten words are said here again and again today."] * 80)
+    texts = cut(said)
+    assert len(texts) == 3 and shared(texts[0], texts[1]) > 1000
+    assert [how(texts, i)[:2] for i in range(2)] == [("same", 0), ("same", 0)]
+    assert join(passages_of(texts), last=True).text == said
+
+
 def test_meeting_reads_the_cutting_settings():
     small = Cutting(words=100, min_words=50, max_words=150, overlap=1)
     c = Config(sqlite3.connect(":memory:"))
@@ -214,6 +236,153 @@ def test_a_shared_paragraph_corrected_in_one_passage_only_is_still_shown_once():
     assert k > 0 and now[1].text[k:] == one.text[one.offsets[1]:]
 
 
+HEADER = "6131 CONGRESSIONAL RECORD - HOUSE."
+
+
+def header_passages():
+    """Two passages that both hold a page header, a paragraph of its own, and the one after them."""
+    return passages_of(cut(sentences(250, 0), HEADER, "sylvama " + sentences(249, 1000), sentences(250, 2000)))
+
+
+def as_now(was, **texts: str):
+    """`was` with passage 0 or 1 saying something else now (first=, second=), joined as the site
+    does: told what each said when it was first read."""
+    now = [replace(p, text=texts.get(name, p.text)) for p, name in zip(was, ("first", "second"))]
+    return now, join(now, originals={p.passage_id: p.text for p in was[:2]})
+
+
+def test_a_correction_across_the_end_of_a_repeated_paragraph_hides_none_of_it():
+    """Review: the header was taken off the second passage and the word after it put right in
+    one go, and the joined text then left that word out."""
+    was = header_passages()
+    assert was[0].text.endswith("\n\n" + HEADER) and was[1].text.startswith(HEADER + "\n\nsylvama W1000")
+    now, one = as_now(was, second=was[1].text.replace(HEADER + "\n\nsylvama", "sylvania"))
+    assert one.text == was[0].text + "\n\n" + now[1].text
+    assert one.skips == (0, 0) and one.text[one.offsets[1]:] == now[1].text
+
+
+OPENING = "Mr. STEWART rose and said that he came here from Penn."
+
+
+def opening_passages():
+    was = passages_of(cut(sentences(250, 0), OPENING, "sylvama aud " + sentences(248, 1000), sentences(250, 2000)))
+    assert was[0].text.endswith("\n\n" + OPENING) and was[1].text.startswith(OPENING + "\n\nsylvama aud W1000")
+    return was
+
+
+def test_a_correction_that_runs_on_from_a_repeated_paragraph_is_shown():
+    """The scan broke a word in two paragraphs, and the second passage was put right across that
+    break. Its copy of the paragraph is left out only up to where the correction begins."""
+    was = opening_passages()
+    now, one = as_now(was, second=was[1].text.replace("Penn.\n\nsylvama", "Pennsylvania"))
+    assert one.text == was[0].text + " Pennsylvania aud " + sentences(248, 1000)
+    assert one.text.count("Mr. STEWART rose") == 1 and now[1].text[one.skips[1]:] == one.text[one.offsets[1]:]
+
+
+def test_what_follows_a_repeated_paragraph_follows_it_as_the_second_passage_has_it():
+    """The first passage's wording of the paragraph, then the second passage from the end of its
+    own copy on, as it stands there: here the break after it was taken out."""
+    was = opening_passages()
+    now, one = as_now(was, first=was[0].text.replace("STEWART", "STEWARD"),
+                      second=was[1].text.replace("Penn.\n\nsylvama aud", "Penn. sylvama and"))
+    assert one.text == now[0].text + " sylvama and " + sentences(248, 1000) and "STEWART" not in one.text
+
+
+def test_a_repeated_paragraph_taken_out_of_the_first_passage_only_is_still_shown():
+    """Nothing of the second passage is left out unless the first one still says it."""
+    was = header_passages()
+    now, one = as_now(was, first=was[0].text[:-len("\n\n" + HEADER)])
+    assert one.text == now[0].text + "\n\n" + was[1].text and one.skips == (0, 0)
+
+
+def test_a_word_in_common_by_chance_is_not_the_repeat_once_the_copies_differ():
+    """Review: the two copies of a repeated paragraph were corrected differently and still end
+    and begin with the same word. That word is not the whole repeat."""
+    said = "Yes. I do say Yes."
+    was = passages_of(cut(sentences(250, 0), said, sentences(250, 1000), sentences(250, 2000)))
+    assert was[0].text.endswith("\n\n" + said) and was[1].text.startswith(said + "\n\n")
+    now, one = as_now(was, second=was[1].text.replace(said, "Yes. I did say so.", 1))
+    assert shared(now[0].text, now[1].text) == len("Yes.")
+    assert one.text == was[0].text + "\n\n" + sentences(250, 1000)      # the first one's wording, once
+    assert one.skips == (0, len("Yes. I did say so."))
+
+
+def test_a_repeat_of_a_word_or_two_corrected_alike_in_both_is_still_the_repeat():
+    run_on = " ".join(f"w{i}" for i in range(299)) + ","
+    was = passages_of(cut(run_on, "Mr. STEWAET. " + sentences(280, 5000), sentences(250, 9000)))
+    assert was[0].text.endswith("\n\nMr. STEWAET.") and was[1].text.startswith("Mr. STEWAET. W5000")
+    now, one = as_now(was, first=was[0].text.replace("STEWAET", "STEWART"), second=was[1].text.replace("STEWAET", "STEWART"))
+    assert one.text == run_on + "\n\nMr. STEWART. " + sentences(280, 5000) and one.skips == (0, 0)
+    assert one.meetings[0].kind == "shared" and one.meetings[0].chars == len("Mr. STEWART.")
+
+
+def test_passages_that_only_met_share_nothing_whatever_a_correction_makes_them_say():
+    was = passages_of(cut(sentences(250, 0), sentences(250, 1000)))
+    ending = "Then he said it once more."
+    now, one = as_now(was, first=was[0].text + " " + ending, second=ending + " " + was[1].text)
+    assert one.text == now[0].text + "\n\n" + now[1].text
+
+
+# ---- a joined text corrected ---------------------------------------------------------------------
+
+def four_passages():
+    return passages_of(cut(*(sentences(n, 1000 * i) for i, n in enumerate([120, 120, 100, 120, 120, 100, 120, 120, 100]))))[:4]
+
+
+def test_a_corrected_joined_text_is_lined_up_with_the_old_one_once(monkeypatch):
+    """Review: the two texts were compared again for every place two passages meet."""
+    one = join(four_passages())
+    made, steps = [], edits._steps
+    monkeypatch.setattr(edits, "_steps", lambda *words: made.append(1) or steps(*words))
+    new = "Wo" + one.text[2:-2] + "g."                 # a letter put right at each end
+    assert new != one.text
+    parts = corrections.split(one, new)
+    assert len(made) == 1
+    assert [a == b.text for a, b in zip(parts, one.passages)] == [False, True, True, False]
+
+
+def test_a_joined_text_typed_anew_is_split_in_good_time():
+    """Review: a few hundred words typed anew took seconds to line up, inside the save: with no
+    word in common, every space of the one was tried against every space of the other."""
+    import time
+    one = join(four_passages()[:3])
+    words = one.text.split()
+    typed = " ".join(f"{'New' if i % 12 == 0 else 'new'}{i}{'.' if i % 12 == 11 else ''}" for i in range(740))
+    new = " ".join(words[:20]) + " " + typed + " " + " ".join(words[-20:])
+    start = time.monotonic()
+    parts = corrections.split(one, new)
+    assert time.monotonic() - start < 1
+    assert parts[0].startswith(" ".join(words[:20])) and parts[2].endswith(" ".join(words[-20:]))
+    assert all(typed in part for part in parts)             # nothing typed is left out
+
+
+def test_a_paragraph_taken_out_after_a_repeated_one_leaves_that_one_whole():
+    """A misread table that follows the paragraph two passages share is taken out, and a word
+    far before it put right in the same save. Both paragraphs end with a period, so the
+    comparing can as well say that the first period went: the repeated paragraph must not lose
+    its own in the first passage."""
+    said, table = "Mr. STEWART. I yield.", " ".join(f"x{i}" for i in range(160)) + "."
+    ps = passages_of(cut(sentences(250, 0), said, table, sentences(250, 1000), sentences(250, 2000)))[:2]
+    assert ps[0].text.endswith("\n\n" + said) and ps[1].text.startswith(said + "\n\n" + table + "\n\nW1000")
+    one = join(ps)
+    new = one.text.replace("w200", "w2OO").replace("\n\n" + table, "")
+    parts = corrections.split(one, new)
+    assert parts == [ps[0].text.replace("w200", "w2OO"), ps[1].text.replace("\n\n" + table, "")]
+    again = join([replace(p, text=part) for p, part in zip(ps, parts)], originals={p.passage_id: p.text for p in ps})
+    assert again.text == new and again.skips == (0, 0)
+
+
+def test_a_joined_text_far_too_long_is_refused_before_it_is_compared(tmp_path, monkeypatch):
+    ps = four_passages()
+    found = corrections.Row(tuple(ps[:2]), None, ps[2], Cutting())
+    store = corrections.Store(tmp_path / "corrections.db")
+    base = corrections.fingerprint(found.joined().text)
+    monkeypatch.setattr(corrections, "split", lambda *a, **kw: pytest.fail("compared all the same"))
+    with pytest.raises(corrections.TooLong):
+        store.save_joined(found, base, "word " * (corrections.MAX_TEXT * 2 // 5 + 1), who="ann", at=1.0)
+    assert store.listing() == []
+
+
 # ---- which passages go together ----------------------------------------------------------------
 
 def test_runs_are_passages_in_a_row():
@@ -221,6 +390,20 @@ def test_runs_are_passages_in_a_row():
     assert runs([ps[4], ps[0], ps[1], ps[3]]) == [[ps[3], ps[4]], [ps[0], ps[1]]]      # the best one's run first
     assert runs([ps[1], ps[1], ps[0]]) == [[ps[0], ps[1]]]
     assert runs([ps[2]]) == [[ps[2]]] and runs([]) == []
+
+
+def test_runs_take_passages_that_can_be_read_only_once():
+    ps = passages_of([f"Text {i}." for i in range(3)])
+    assert runs(p for p in (ps[1], ps[0])) == [[ps[0], ps[1]]]
+
+
+def test_settings_no_index_could_have_been_cut_with_are_not_followed():
+    """A passage of no words at all can never be filled: such settings would cut for ever."""
+    nonsense = {"passage_words": "0", "passage_min_words": "0", "passage_max_words": "0", "overlap_paragraphs": "1"}
+    assert Cutting.of(nonsense.__getitem__) == Cutting()
+    assert Cutting.of({**nonsense, "passage_words": "many"}.__getitem__) == Cutting()
+    with pytest.raises(ValueError):
+        Cutting(words=0, min_words=0, max_words=0)
 
 
 def test_runs_keep_debates_apart_and_end_where_no_citation_covers_both():

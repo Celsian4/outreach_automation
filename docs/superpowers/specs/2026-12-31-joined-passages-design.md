@@ -58,12 +58,16 @@ can be done later without changing what A shows.
    3, the setting `search_passages`) whose numbers in the debate follow each other, as long as one
    citation can cover them. Pieces are listed in the order of their best passage.
 2. **How two neighbours meet** (`meet`). Either the second opens with the end of the first (the
-   repeated paragraph: seen in the texts), or they only touch. For those that touch, the index does
-   not keep whether the second starts a new paragraph or goes on in the first one's last (a
-   paragraph longer than a passage, cut at a sentence end). It is worked out by cutting both
-   readings again with the index's own rules (`passages._cut`, the loop of `make_passages`) and
-   seeing which gives the two passages back. When both do, nothing in the index tells them apart,
-   and it is read as the same paragraph.
+   repeated paragraph), or they only touch. Three words or more that end the first and open the
+   second are the repeat when neither passage says them anywhere else. Everything else is worked
+   out by cutting each reading again with the index's own rules (`passages._cut`, the loop of
+   `make_passages`) and seeing which gives the two passages back: a word or two in common, words
+   a list or a table says over and over, and passages that only touch, where the index does not
+   keep whether the second starts a new paragraph or goes on in the first one's last (a paragraph
+   longer than a passage, cut at a sentence end). When both of those readings give the passages
+   back, nothing in the index tells them apart, and it is read as the same paragraph. When no
+   reading gives them back, what the two have in common is taken for the repeat, so nothing is
+   shown twice.
 3. **The citation** (`citations.span`) is made from the two stored citations alone: they must
    read the same but for their pages, and the pages become first-to-last. A statute keeps its
    first page (`18 Stat. 470, 470-471`). When no one citation covers both (another section of a
@@ -77,16 +81,25 @@ can be done later without changing what A shows.
    The passages outside the text get the same fix when they repeat a changed paragraph, as before.
 6. **How passages meet is worked out from the texts as first read**, kept by the corrections
    record, so a correction that changes how many words a passage has cannot move a paragraph break.
+7. **When the two copies of a repeated paragraph no longer say the same** (one was corrected
+   alone, which the Corrections rulings allow), the first passage's copy is the one shown. The
+   second passage's copy is left out only as far as it is still that paragraph, and only if the
+   first passage still says much the same: nothing typed is left out of the joined text unless
+   the same words are shown from the other copy. Where a correction of the second passage runs
+   on from the repeated paragraph into its own text, the whole correction is shown.
 
 ## What was measured
 
-On the test fixtures, where the real paragraphs are known (1,857 places where two passages meet):
-scanned Record 1,166 of 1,199 right (97.2%), Globe 42 of 42, modern Record 464 of 466, Statutes 149
-of 150. Every repeated paragraph was found exactly. The misses are places where both readings cut
-the same (32 of the 33 in the scanned Record are new paragraphs read as the same paragraph). In
-Carter's index (a sample of 120 debates a source, 2026-12-31) two passages in a row repeat a
-paragraph in 52% to 88% of places, are decided by cutting again in 7% to 23%, and cannot be told
-apart in 5% to 25%, most often in the old Globe scans.
+On the test fixtures, where the real paragraphs are known (1,900 places where two passages meet):
+scanned Record 1,205 of 1,238 right (97.3%), Globe 45 of 45, modern Record 464 of 466, Statutes 150
+of 151. Every repeated paragraph was found exactly, and all 180 debates join back into their own
+words, none lost and none twice. 35 of the 36 misses are new paragraphs read as the same paragraph,
+at places where both readings cut the same; one is a place read as a new paragraph that was not
+(`Meeting.sure` says how a place was decided, it is not a promise). On made-up debates with odd
+paragraphs (9,000, a quarter of them full of repeated words) no word was lost or shown twice. In
+Carter's index (a sample of 120 debates a source, 2026-12-31, with the first version of these
+rules) two passages in a row repeat a paragraph in 52% to 88% of places, are decided by cutting
+again in 7% to 23%, and cannot be told apart in 5% to 25%, most often in the old Globe scans.
 
 ## Known limits
 
@@ -95,3 +108,7 @@ apart in 5% to 25%, most often in the old Globe scans.
 - A change typed exactly at such a place (a blank line added or taken out) cannot be saved, and
   the page says so.
 - A result shows at most three passages, so a joined text is at most three passages long.
+- A repeated paragraph corrected in the second passage alone shows the first passage's wording
+  in the joined text until it is corrected there too.
+- A stretch typed anew across the place two passages meet, with no word of the old text left to
+  go by, goes whole to both passages.

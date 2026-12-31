@@ -141,6 +141,33 @@ def test_short_excerpts_of_a_joined_text_keep_its_one_citation(ann):
     assert all(part.rstrip("…") in ROW for part in parts)
 
 
+def test_short_excerpts_that_meet_are_one(ann, record_home):
+    """Review: where one passage's excerpt ended at its end and the next one's began at its
+    start, the two were shown apart, with … between them, though no word lies between."""
+    from types import SimpleNamespace
+
+    from crecsearch import joined
+    from webapp.search import joined_excerpt
+
+    with Index(record_home, readonly=True) as ix:
+        first, second = (ix.passage(f"LONG-{n}") for n in (0, 1))
+    one = joined.join([first, second])
+    assert one.meetings[0].kind == "same"
+    end, start = first.text.rindex(" ") + 1, second.text.index(" ")
+    hits = [SimpleNamespace(passage=first, highlight=[(end, len(first.text))], phrases=[]),
+            SimpleNamespace(passage=second, highlight=[(0, start)], phrases=[])]
+    shown = str(joined_excerpt(one, hits, 300, "matches"))
+    assert "…\n\n…" not in shown and shown.startswith("…") and shown.endswith("…")
+    assert f"<mark>{first.text[end:]}</mark> <mark>{second.text[:start]}</mark>" in shown
+
+
+def test_a_choice_that_is_not_offered_is_refused_in_words_that_fit_it(ann):
+    r = post(ann, "/settings", **dict(db.DEFAULTS, search_join_excerpt="sideways"))
+    assert r.status_code == 400
+    assert re.findall(r"<li>(.*?)</li>", html.unescape(r.text)) == [
+        "Record search: of passages shown as one text, show: choose one of those listed."]
+
+
 def test_joining_can_be_turned_off(ann):
     set_settings(ann, search_passages="3", search_join_passages="0")
     card = cards(ann)["ROW"]

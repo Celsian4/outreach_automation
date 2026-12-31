@@ -10,11 +10,15 @@ one of three ways:
   and cut where a sentence ends;
 - "break": the second starts a new paragraph.
 
-The first shows in the texts. The other two look the same there, and the index does not keep
+The first shows in the texts: three words or more that end one passage and open the next, and
+that neither says anywhere else. The other two look the same there, and the index does not keep
 which it was. `meet` works it out by cutting each reading again with the index's own rules and
-seeing which one gives the two passages back as they are stored. When both readings do, nothing
-in the index can tell them apart, and it says "same", which is right for about four of five such
-places in the scanned Record (`Meeting.sure` is False for those).
+seeing which one gives the two passages back as they are stored; it does the same where the two
+have only a word or two in common, or words that a list or a table says over and over. When
+both of the last two readings give the passages back, nothing in the index can tell them apart,
+and it says "same", which is right for about four of five such places in the scanned Record
+(`Meeting.sure` is False for those). When no reading does, what the two have in common is taken
+for the repeat.
 
 `join` puts passages in a row together, what they share shown once; `runs` says which of a
 result's passages are in a row. Nothing here reads or writes the index.
@@ -22,12 +26,13 @@ result's passages are in a row. Nothing here reads or writes the index.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from itertools import islice
-from typing import Callable, Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, Sequence
 
 from crecsearch.citations import span
 from crecsearch.config import DEFAULTS
-from crecsearch.edits import moved
+from crecsearch.edits import Edit, moved
 from crecsearch.model import Passage
 from crecsearch.passages import _chunks, _cut, _join, _Piece
 
@@ -35,23 +40,28 @@ __all__ = ["SHARED_WORDS", "Cutting", "Joined", "Meeting", "join", "meet", "runs
 
 SHARED_WORDS = 3        # fewer words in common at the edge of two passages can be chance
 _PROBE = 200            # characters of the second passage that a cutting must begin it with
+_LETTERS = 1000         # longer copies of a paragraph are compared word by word, not letter by letter
 _FAR = 10 ** 6          # words still to come in a debate whose end is not in sight
+
+
+def _ends(first: str, second: str) -> Iterator[int]:
+    """The length of every end of `first` that also opens `second` and is whole paragraphs,
+    sentences or words in both (white space before it in `first`, after it in `second`), the
+    longest first."""
+    at = first.find(second[0], max(len(first) - len(second), 0)) if first and second else -1
+    while at >= 0:
+        size = len(first) - at
+        if second.startswith(first[at:]) and (not at or first[at - 1].isspace()) \
+                and (size == len(second) or second[size].isspace()):
+            yield size
+        at = first.find(second[0], at + 1)
 
 
 def shared(first: str, second: str) -> int:
     """Characters at the end of `first` that also open `second`: the longest such that is whole
     paragraphs, sentences or words in both (white space before it in `first` and after it in
     `second`), however short; 0 for none."""
-    if not first or not second:
-        return 0
-    at = first.find(second[0], max(len(first) - len(second), 0))
-    while at >= 0:
-        size = len(first) - at
-        if second.startswith(first[at:]) and (not at or first[at - 1].isspace()) \
-                and (size == len(second) or second[size].isspace()):
-            return size
-        at = first.find(second[0], at + 1)
-    return 0
+    return next(_ends(first, second), 0)
 
 
 @dataclass(frozen=True)
@@ -62,17 +72,26 @@ class Cutting:
     max_words: int = int(DEFAULTS["passage_max_words"])
     overlap: int = int(DEFAULTS["overlap_paragraphs"])
 
+    def __post_init__(self) -> None:
+        if not 1 <= self.min_words <= self.words <= self.max_words or self.overlap < 0:
+            raise ValueError(f"no index is cut with {self}")
+
     @classmethod
     def of(cls, setting: Callable[[str], str]) -> "Cutting":
-        """From what reads a setting by name: `Index.setting`, `Config.get`."""
-        return cls(*(int(setting(name)) for name in ("passage_words", "passage_min_words", "passage_max_words",
-                                                     "overlap_paragraphs")))
+        """From what reads a setting by name: `Index.setting`, `Config.get`. The standard
+        settings when what it says is not something an index can be cut with."""
+        try:
+            return cls(*(int(setting(name)) for name in ("passage_words", "passage_min_words", "passage_max_words",
+                                                         "overlap_paragraphs")))
+        except ValueError:
+            return cls()
 
 
 @dataclass(frozen=True)
 class Meeting:
     """How a passage meets the one after it. `chars`: the characters they share ("shared" only).
-    `sure`: no other reading gives the two passages back when it is cut again."""
+    `sure`: this reading alone gave the two passages back when it was cut again (a measure of
+    how it was decided, not a promise: the cutting cannot always be done again from two texts)."""
     kind: str
     chars: int = 0
     sure: bool = True
@@ -114,24 +133,45 @@ def meet(first: str, second: str, *, before: str = "", last: bool = False,
          cutting: Cutting | None = None) -> Meeting:
     """How the passage `first` meets `second`, the next one of its debate. `before`: the passage
     before `first` ("" for none), which says where `first` itself began; `last`: `second` is the
-    debate's last passage."""
+    debate's last passage.
+
+    Three words or more at the end of the first that open the second are the paragraph the index
+    repeated, when neither passage says them anywhere else. With a word or two in common, or
+    with words said more than once (a list or a table says the same over and over, `do. do.
+    do.`), each reading is cut again: that the second repeats the longest end of the first that
+    opens it, that it goes on in the same paragraph, that it starts a new one. The reading that
+    gives the two passages back is taken; when none does (texts cut by other rules, or by a
+    rule that cannot be followed again from two passages alone), what they have in common is
+    taken for the repeat."""
     cutting = cutting or Cutting()
-    size = shared(first, second)
-    if size and len(second[:size].split()) >= SHARED_WORDS:
+    sizes = list(_ends(first, second))
+    size = sizes[0] if sizes else 0
+    if sum(len(second[:n].split()) >= SHARED_WORDS for n in sizes) == 1 \
+            and first.count(second[:size]) == 1 and second.count(second[:size]) == 1:
         return Meeting("shared", size)
     lead = shared(before, first) if before else 0
+    for led in dict.fromkeys((lead, 0)):    # as `first` seems to begin, then as if it repeated nothing itself
+        found = _reading(first, second, size, led, last, cutting)
+        if found is not None:
+            return found
+    return Meeting("shared", size, False) if size else Meeting("break", sure=False)
+
+
+def _reading(first: str, second: str, size: int, lead: int, last: bool, cutting: Cutting) -> Meeting | None:
+    """The reading of how two passages meet that gives them back when it is cut again, `first`
+    opening with `lead` characters repeated from the passage before it; None when none does."""
+    opening = second[:size + _PROBE]        # past what the two share: a repeat cut again begins like it too
 
     def gives(text: str) -> bool:
         made = _again(text, lead, cutting, 0 if last else _FAR)
-        return len(made) == 2 and made[0] == first and (
-            made[1] == second or (not last and made[1].startswith(second[:_PROBE])))
+        return len(made) == 2 and made[0] == first and (made[1] == second or (not last and made[1].startswith(opening)))
 
+    if size and gives(first + second[size:]):
+        return Meeting("shared", size)
     same, apart = gives(f"{first} {second}"), gives(f"{first}\n\n{second}")
-    if size and gives(first + second[size:]):       # a word or two in common, and cut so
-        return Meeting("shared", size, not (same or apart))
-    if same:
-        return Meeting("same", sure=not apart)
-    return Meeting("break", sure=apart)
+    if same or apart:
+        return Meeting("same" if same else "break", sure=same != apart)
+    return None
 
 
 @dataclass(frozen=True)
@@ -191,6 +231,37 @@ class Joined:
         return out
 
 
+def _alike(one: str, other: str) -> bool:
+    """Two copies of a paragraph that still say much the same."""
+    if not one.strip() or not other.strip():
+        return False
+    if max(len(one), len(other)) > _LETTERS:
+        one, other = one.split(), other.split()
+    return SequenceMatcher(None, one, other, autojunk=False).ratio() > 0.5
+
+
+def _corrected(was_first: str, was_second: str, first: str, second: str, chars: int) -> tuple[Meeting, int, int, str]:
+    """How two passages meet that repeated `chars` characters when first read (`was_first`,
+    `was_second`) and say `first` and `second` now: the meeting, the characters they share, the
+    characters of the second to leave out, and what stands between them.
+
+    Corrected alike, they still share the paragraph. Where the two copies differ, the first
+    passage's is the one shown, and the second's is left out: up to where its own text begins
+    or, sooner, to where a correction begins that runs on into its own text. Nothing of the
+    second is left out unless the first still says much the same."""
+    size = shared(first, second)
+    if size and (len(second[:size].split()) >= SHARED_WORDS or len(was_second[:chars].split()) < SHARED_WORDS):
+        return Meeting("shared", size), size, 0, ""     # (a word in common is chance when the repeat was longer)
+    start = moved(was_first, first, len(was_first) - chars, shared_after=True, across="after")
+    theirs = Edit(was_second, second)
+    end = theirs.moved(chars, shared_after=False, across="before")
+    if _alike(first[start:], second[:end]):
+        whole = end == theirs.moved(chars, shared_after=False, across="after")      # no correction runs on from it
+        return Meeting("shared", 0, False), 0, end, "" if whole or second[end].isspace() else " "
+    apart = "\n" in was_first[:len(was_first) - chars][-2:] + was_second[chars:chars + 2]
+    return Meeting("break" if apart else "same", sure=False), 0, 0, "\n\n" if apart else " "
+
+
 def join(passages: Sequence[Passage], *, before: str = "", last: bool = False, cutting: Cutting | None = None,
          originals: Mapping[str, str | None] | None = None) -> Joined:
     """The passages, which follow each other in one debate, as one text: what two of them share
@@ -215,21 +286,13 @@ def join(passages: Sequence[Passage], *, before: str = "", last: bool = False, c
     text, offsets, skips, meetings = passages[0].text, [0], [0], []
     for i in range(1, len(passages)):
         a, b = passages[i - 1].text, passages[i].text
-        size, skip, gap = shared(a, b), 0, ""
-        if size and len(b[:size].split()) >= SHARED_WORDS:
-            how = Meeting("shared", size)
-        else:
-            how = meet(read[i - 1], read[i], before=read[i - 2] if i > 1 else before,
-                       last=last and i == len(passages) - 1, cutting=cutting)
-            if how.kind != "shared":
-                size, gap = 0, " " if how.kind == "same" else "\n\n"
-            elif (a, b) == (read[i - 1], read[i]):
-                size = how.chars
-            elif size:                              # corrected, and still a word or two in common
-                how = replace(how, chars=size)
-            else:                                   # corrected in one of the two only: the first one's wording stays
-                skip = moved(read[i], b, how.chars, shared_after=False, across="after") or 0
-                how, gap = Meeting("shared", 0, False), "" if b[skip:skip + 1].isspace() else " "
+        how = meet(read[i - 1], read[i], before=read[i - 2] if i > 1 else before,
+                   last=last and i == len(passages) - 1, cutting=cutting)
+        size, skip, gap = how.chars, 0, ""
+        if how.kind != "shared":
+            gap = " " if how.kind == "same" else "\n\n"
+        elif (a, b) != (read[i - 1], read[i]):      # corrected since: the repeat may not be letter for letter now
+            how, size, skip, gap = _corrected(read[i - 1], read[i], a, b, how.chars)
         offsets.append(len(text) + len(gap) - size)
         skips.append(skip)
         meetings.append(how)
@@ -241,6 +304,7 @@ def runs(passages: Iterable[Passage]) -> list[list[Passage]]:
     """The passages (of one result, best first) as those that go together: each run in reading
     order, the runs in the order of their best passage. Passages go together when they follow
     each other in one debate and one citation can cover them."""
+    passages = list(passages)
     order: dict[str, int] = {}
     for n, p in enumerate(passages):
         order.setdefault(p.passage_id, n)
