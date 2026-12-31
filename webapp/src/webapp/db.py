@@ -39,6 +39,8 @@ DEFAULTS = {
     "search_history_keep": "200",
     "search_kept_lists": "20",
     "search_page_cache_mb": "2000",
+    "search_page_sharp_px": "2200",   # most pixels across a page picture (a widened page is drawn sharper, up to this)
+    "search_pane_pct": "0",           # how wide the page opens beside the results, in percent (0 = the standard width)
     "search_passages": "1",
     "search_excerpt_chars": "300",
     "search_page_wait_s": "120",

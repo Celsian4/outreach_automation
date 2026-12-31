@@ -918,6 +918,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         ask = search.ask(request.query_params, s, facts)
         return render(request, "record.html", {"form": form_view(search, ask, s, facts), "problem": problem,
                                                "results": None, "q": ask.q, "helpers": _Helpers,
+                                               "pane_wide": s["search_pane_pct"],
                                                "compare_href": compare_href(request.query_params)}, status)
 
     def fragment_message(text: str, status: int = 200) -> Response:
@@ -939,7 +940,8 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         return render(request, "record.html", {
             "form": form_view(search, answer.ask, answer.settings, answer.facts), "problem": None,
             "results": results_view(search, request.query_params, answer), "q": answer.ask.q,
-            "helpers": _Helpers, "compare_href": compare_href(request.query_params)})
+            "helpers": _Helpers, "compare_href": compare_href(request.query_params),
+            "pane_wide": answer.settings["search_pane_pct"]})
 
     @app.get("/record/more")
     def record_more(request: Request):
@@ -1018,7 +1020,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
                       {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
                        "corrected": labels, "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
-                       "record": info.group == RECORD_GROUP})
+                       "record": info.group == RECORD_GROUP, "pane_wide": search.settings()["search_pane_pct"]})
 
     return search
 

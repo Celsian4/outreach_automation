@@ -79,6 +79,8 @@ SETTING_MAX = {
     "search_history_keep": 5000,
     "search_kept_lists": 200,
     "search_page_cache_mb": 100000,
+    "search_page_sharp_px": 4400,
+    "search_pane_pct": 80,
     "search_passages": 3,
     "search_excerpt_chars": 2000,
     "search_page_wait_s": 600,
@@ -88,7 +90,7 @@ SETTING_MAX = {
 SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
                "search_year_from": 0, "search_year_to": 0, "search_slow_ms": 100,
                "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
-               "search_page_wait_s": 5}
+               "search_page_wait_s": 5, "search_page_sharp_px": 1100, "search_pane_pct": 0}
 SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
 SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")  # everything else is a whole number
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -141,6 +143,10 @@ SETTING_LABELS = {
     "search_kept_lists": "Record search: ranked lists kept in memory",
     "search_page_cache_mb": "Record search: space for page images (MB)",
     "search_page_wait_s": "Record search: longest wait for a page image to download (seconds)",
+    "search_page_sharp_px": "Record search: most pixels across a page picture (a page dragged wider is drawn "
+                            "sharper, up to this; 1,100 is the standard picture)",
+    "search_pane_pct": "Record search: how wide the page opens beside the results, in percent of the window "
+                       "(0 = the standard width; dragging the line between them changes it in your own browser)",
     "search_passages": "Record search: passages shown for each result",
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
     "search_corrector_name": "Record search: name on corrections made on a site without accounts",
