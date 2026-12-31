@@ -166,6 +166,11 @@ class Joined:
         """The whole as one passage: the first one's id and link, the joined text and citation."""
         return replace(self.passages[0], text=self.text, page_end=self.page_end, citation=self.citation)
 
+    def own(self, i: int) -> int:
+        """The character of passage `i` from which its text is its own: what comes before is
+        the paragraph it repeats from the passage before (0 when it repeats none)."""
+        return self.skips[i] + max(self.ends[i - 1] - self.offsets[i], 0) if i else 0
+
     def place(self, i: int, at: int) -> int:
         """Where character `at` of passage `i` is in the joined text."""
         return self.offsets[i] + max(at, self.skips[i]) - self.skips[i]

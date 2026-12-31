@@ -465,6 +465,7 @@
       var mine = state, draft = state.draft, form = new URLSearchParams();
       if (draft.saving) return;
       form.set("p", mine.passage);
+      if (mine.to) form.set("to", mine.to);                        // passages in a row, corrected as one text
       form.set("base", draft.base);
       form.set("csrf", draft.csrf);
       form.set("text", draft.value);
@@ -691,6 +692,7 @@
 
     function ask(page, quick, passage, words) {
       var address = "/record/pane?p=" + encodeURIComponent(passage || state.passage) +
+                    (!passage && state.to ? "&to=" + encodeURIComponent(state.to) : "") +
                     "&q=" + encodeURIComponent((passage ? words : state.q) || pane.getAttribute("data-q") || "") +
                     (page === null ? "" : "&page=" + page) + (quick ? "&quick=1" : "");
       return window.fetch(address, {credentials: "same-origin"}).then(function (response) {
@@ -733,6 +735,7 @@
       all(".result.showing").forEach(function (other) { other.classList.remove("showing"); });
       if (card) card.classList.add("showing");
       state = {button: button, card: card, passage: button.getAttribute("data-passage"),
+               to: button.getAttribute("data-last") || "",          // the last of passages shown as one text
                citation: button.getAttribute("data-citation"), from: button.getAttribute("data-from") || "",
                q: button.getAttribute("data-q"),                    // a project's passages each have their own words
                heading: title ? title.textContent.replace(/^\d+\.\s+/, "") : ""};

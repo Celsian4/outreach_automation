@@ -730,7 +730,8 @@ SEARCH_PAGE_DEFAULTS = {
     "search_hide_index_pages": "1", "search_private_laws": "0", "search_history_keep": "200",
     "search_kept_lists": "20", "search_page_cache_mb": "2000", "search_passages": "1",
     "search_excerpt_chars": "300", "search_page_wait_s": "120", "search_corrector_name": "Carter",
-    "search_sort": "relevance", "search_sort_then": "relevance"}
+    "search_sort": "relevance", "search_sort_then": "relevance",
+    "search_join_passages": "1", "search_join_excerpt": "between"}
 
 
 def _setting(data_dir, name):
@@ -751,9 +752,10 @@ def test_search_page_defaults_are_settings(signed_in, data_dir):
     assert '<input name="search_default_sources" value="">' in page  # text, not a number box
     assert "Record search: results shown at a time" in page
     assert "Record search: first year filled in on the form (0 = no limit)" in page
-    assert set(webapp_app.SETTING_FLAGS) == {"search_hide_index_pages", "search_private_laws"}
+    assert '<input type="checkbox" name="search_join_passages" value="1" checked>' in page
+    assert set(webapp_app.SETTING_FLAGS) == {"search_hide_index_pages", "search_private_laws", "search_join_passages"}
     assert set(webapp_app.SETTING_TEXT) == {"helo_name", "search_default_sources", "search_corrector_name"}
-    assert set(webapp_app.SETTING_CHOICES) == {"search_sort", "search_sort_then"}
+    assert set(webapp_app.SETTING_CHOICES) == {"search_sort", "search_sort_then", "search_join_excerpt"}
     numbers = set(db.DEFAULTS) - set(webapp_app.SETTING_FLAGS) - set(webapp_app.SETTING_TEXT) - set(webapp_app.SETTING_CHOICES)
     assert numbers == set(webapp_app.SETTING_MAX)   # every other setting is a whole number with a top
     assert all(webapp_app.SETTING_LABELS[n].startswith("Record search: ") for n in SEARCH_PAGE_DEFAULTS)

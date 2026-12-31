@@ -15,7 +15,7 @@ import re
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -28,6 +28,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from markupsafe import Markup, escape
 from starlette.exceptions import HTTPException
 
+from crecsearch import joined as joined_mod
 from crecsearch import search as search_mod
 from crecsearch.config import DEFAULTS as INDEX_DEFAULTS
 from crecsearch.embed import ModelNotInstalled
@@ -69,6 +70,9 @@ SEARCH_SETTINGS = tuple(name for name in db.DEFAULTS if name.startswith("search_
 SORT_LABELS = {"relevance": "Best match", "oldest": "Oldest first", "newest": "Newest first",
                "chamber": "Chamber", "source": "Source"}
 KIND_LABEL = "Kind of statute"   # what "chamber" is in a list that is not of debates
+# What is shown of passages joined into one text (the setting `search_join_excerpt`), as Settings calls it.
+JOIN_EXCERPTS = {"between": "everything from the first passage's excerpt to the last one's",
+                 "matches": "only an excerpt of each passage"}
 _ORDER_SAYS = {"oldest": "oldest first", "newest": "newest first", "chamber": "by chamber", "source": "by source"}
 _BY_DAY = ("oldest", "newest")
 _MONTHS = ("Jan.", "Feb.", "Mar.", "Apr.", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec.")
@@ -123,14 +127,12 @@ def phrases_text(phrases) -> str:
     return " and ".join(filter(None, [", ".join(named[:-1]), named[-1]])) if named else ""
 
 
-def excerpt(text: str, spans, width: int, at: tuple[int, int] | None = None
-            ) -> tuple[str, list[tuple[int, int]], bool, bool]:
-    """At most `width` characters of `text` around its first marked word, or around `at`, cut at
-    word ends:
-    (the cut text, the spans moved with it, whether the start was cut, whether the end was)."""
+def window(text: str, spans, width: int, at: tuple[int, int] | None = None) -> tuple[int, int]:
+    """Where at most `width` characters of `text` around its first marked word, or around `at`,
+    begin and end, cut at word ends."""
     spans = sorted(spans)
     if len(text) <= width:
-        return text, list(spans), False, False
+        return 0, len(text)
     first, first_end = at or (spans[0] if spans else (0, 0))
     start = min(max(first - width // 4, 0), len(text) - width)
     end = start + width
@@ -147,8 +149,60 @@ def excerpt(text: str, spans, width: int, at: tuple[int, int] | None = None
         start += 1
     while end > start and text[end - 1].isspace():
         end -= 1
-    moved = [(max(a, start) - start, min(b, end) - start) for a, b in spans if a < end and b > start]
-    return text[start:end], moved, start > 0, end < len(text)
+    return start, end
+
+
+def excerpt(text: str, spans, width: int, at: tuple[int, int] | None = None
+            ) -> tuple[str, list[tuple[int, int]], bool, bool]:
+    """At most `width` characters of `text` around its first marked word, or around `at`, cut at
+    word ends:
+    (the cut text, the spans moved with it, whether the start was cut, whether the end was)."""
+    start, end = window(text, spans, width, at)
+    return text[start:end], _within(spans, start, end), start > 0, end < len(text)
+
+
+def _within(spans, start: int, end: int) -> list[tuple[int, int]]:
+    """The spans of a text as spans of its part from `start` to `end`."""
+    return [(max(a, start) - start, min(b, end) - start) for a, b in sorted(spans) if a < end and b > start]
+
+
+def _cut_out(text: str, spans, start: int, end: int) -> Markup:
+    """`text[start:end]` with its marks, and … where the text goes on."""
+    return (Markup("…" if start > 0 else "") + marked(text[start:end], _within(spans, start, end))
+            + Markup("…" if end < len(text) else ""))
+
+
+def joined_excerpt(one, hits, width: int, how: str) -> Markup:
+    """What a result shows of passages joined into one text (`one`, of the passage hits `hits`).
+    Each passage has its excerpt as on its own, but taken from the part that is its own, after
+    the paragraph it repeats from the passage before. "matches": those excerpts, the ones that
+    meet as one, a blank line between the others. "between" (and anything else): everything
+    from where the first one begins to where the last one ends."""
+    parts: list[list[int]] = []
+    for i, ph in enumerate(hits):
+        own = one.own(i)
+        marks = [(a - own, b - own) for a, b in ph.highlight if a >= own]
+        phrases = [(a - own, b - own) for a, b in ph.phrases if a >= own]
+        start, end = window(ph.passage.text[own:], marks, width, phrases[0] if phrases else None)
+        start, end = one.place(i, own + start), one.place(i, own + end)
+        if parts and start <= parts[-1][1]:
+            parts[-1][1] = max(parts[-1][1], end)
+        elif end > start:
+            parts.append([start, end])
+    if how != "matches" and parts:
+        parts = [[parts[0][0], parts[-1][1]]]
+    spans = one.marks([ph.highlight for ph in hits])
+    return Markup("\n\n").join(_cut_out(one.text, spans, start, end) for start, end in parts)
+
+
+def shown_runs(hit, count: int, join: bool) -> list[list]:
+    """The passage hits a result shows (its best `count`) as the pieces it shows them in, best
+    first: with `join`, those that follow each other in the debate are one piece, in reading order."""
+    shown = hit.passages[:count]
+    if not join:
+        return [[ph] for ph in shown]
+    by_id = {ph.passage.passage_id: ph for ph in shown}
+    return [[by_id[p.passage_id] for p in run] for run in joined_mod.runs([ph.passage for ph in shown])]
 
 
 def tab_slug(title: str) -> str:
@@ -473,6 +527,10 @@ class RecordSearch:
         """{passage id: "Corrected by Ann, Dec. 29, 2026"} for those of `passages` that were."""
         return self.corrections.labels(passages) if self.corrections else {}
 
+    def first_read(self, passages) -> dict[str, str]:
+        """{passage id: its text as first read from the scan} for those of `passages` corrected since."""
+        return self.corrections.first_read(passages) if self.corrections else {}
+
     def saved_labels(self, request: Request, passages) -> dict[str, str]:
         """{passage id: "Saved in Tariff brief"} for those of `passages` in the asker's projects."""
         return self.projects.saved(request.state.user, passages) if self.projects else {}
@@ -721,6 +779,9 @@ class RecordSearch:
                     ranking = self.in_order(ix, facts, ask, ranking)
                 order_ms = (time.perf_counter() - started) * 1000
                 hits, open_ms = search_mod.open_page(ix, ranking, first, many) if ranking else ([], 0.0)
+                started = time.perf_counter()
+                before, cutting = self.around(ix, hits, s)
+                open_ms += (time.perf_counter() - started) * 1000
             except sqlite3.DatabaseError:
                 raise IndexMissing(NOT_INDEXED) from None
         finally:
@@ -730,7 +791,24 @@ class RecordSearch:
             for each in ranked.values():
                 timings = timings.plus(each.timings)
         return Answer(ask=ask, settings=s, facts=facts, groups=groups, ranked=ranked, fresh=fresh,
-                      tab=open_slug, group=group, ranking=ranking, hits=hits, first=first, timings=timings)
+                      tab=open_slug, group=group, ranking=ranking, hits=hits, first=first, timings=timings,
+                      before=before, cutting=cutting)
+
+    @staticmethod
+    def around(ix: Index, hits, s: dict[str, str]) -> tuple[dict, joined_mod.Cutting | None]:
+        """What joining a result's passages needs from the index while it is open: the passage
+        before each run of them ({the run's first passage id: that passage}), which says where
+        the run's first passage began, and the settings the index was cut with."""
+        if s["search_join_passages"] != "1":
+            return {}, None
+        before = {}
+        for hit in hits:
+            for run in shown_runs(hit, int(s["search_passages"]), True):
+                first = run[0].passage
+                if len(run) > 1 and first.ordinal > 0:
+                    for found in ix.stretch(first.debate_id, first.ordinal - 1, first.ordinal - 1):
+                        before[first.passage_id] = found
+        return before, joined_mod.Cutting.of(ix.setting)
 
 
 @dataclass(frozen=True)
@@ -747,6 +825,8 @@ class Answer:
     hits: list              # the open tab's opened results (DebateHit)
     first: int              # the position of hits[0] in the ranked list, from 0
     timings: Timings
+    before: dict = field(default_factory=dict)   # {passage id: the passage before it}, for joining (`RecordSearch.around`)
+    cutting: joined_mod.Cutting | None = None    # the index's cutting settings; None: passages are not joined
 
 
 # ---- what the pages show --------------------------------------------------------------------
@@ -916,19 +996,38 @@ def remember(search: RecordSearch, request: Request, answer: Answer) -> None:
 
 
 def cards_view(search: RecordSearch, answer: Answer) -> list[dict]:
-    """The opened results as the page shows them: numbered from their place in the list."""
+    """The opened results as the page shows them: numbered from their place in the list. Each
+    shows its passages in pieces: one passage, or passages in a row joined into one text
+    (`crecsearch.joined`). A piece is {"passage": what is cited and linked (a joined text as one
+    passage: the first one's id and link, the whole text, one citation), "ids": its passages'
+    ids, "to": the last one's id when it is joined, "corrected", "excerpt"}."""
     count = int(answer.settings["search_passages"])
     width = int(answer.settings["search_excerpt_chars"])
+    how = answer.settings["search_join_excerpt"]
     cards = []
-    corrected = search.corrected_labels([ph.passage for hit in answer.hits for ph in hit.passages[:count]])
-    for number, hit in enumerate(answer.hits, answer.first + 1):
+    runs = [shown_runs(hit, count, answer.cutting is not None) for hit in answer.hits]
+    told = [ph.passage for pieces in runs for run in pieces for ph in run]
+    corrected = search.corrected_labels(told)
+    first_read = search.first_read(told + list(answer.before.values())) if answer.cutting else {}
+    for number, (hit, pieces) in enumerate(zip(answer.hits, runs), answer.first + 1):
         info = source_info(search.registry, hit.debate.source)
         passages = []
-        for ph in hit.passages[:count]:
-            text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width,
-                                                 ph.phrases[0] if ph.phrases else None)
-            passages.append({"passage": ph.passage, "corrected": corrected.get(ph.passage.passage_id),
-                             "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
+        for run in pieces:
+            labels = list(dict.fromkeys(filter(None, (corrected.get(ph.passage.passage_id) for ph in run))))
+            if len(run) == 1:
+                ph = run[0]
+                text, spans, before, after = excerpt(ph.passage.text, ph.highlight, width,
+                                                     ph.phrases[0] if ph.phrases else None)
+                passages.append({"passage": ph.passage, "ids": [ph.passage.passage_id], "to": None,
+                                 "corrected": corrected.get(ph.passage.passage_id),
+                                 "excerpt": Markup("…" if before else "") + marked(text, spans) + Markup("…" if after else "")})
+                continue
+            earlier = answer.before.get(run[0].passage.passage_id)
+            one = joined_mod.join([ph.passage for ph in run], cutting=answer.cutting, originals=first_read,
+                                  before=(first_read.get(earlier.passage_id) or earlier.text) if earlier else "",
+                                  last=run[-1].passage.ordinal == hit.total - 1)
+            passages.append({"passage": one.as_passage(), "ids": list(one.ids), "to": one.ids[-1],
+                             "corrected": "; ".join(labels) or None, "excerpt": joined_excerpt(one, run, width, how)})
         cards.append({
             "number": number, "hit": hit, "passages": passages, "source": info.label,
             "kind": chamber_label(hit.debate.chamber, info.chamber_labels),

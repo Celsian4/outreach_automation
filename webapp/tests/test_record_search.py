@@ -701,6 +701,8 @@ def test_excerpt_and_passages_settings(rec_long):
     assert "<mark>wool</mark>" in marked[0] and "<mark>tariff</mark>" in marked[0]
     assert "3 of 3 passages are on your topic" in page
     set_settings(rec_long, search_passages="3", search_excerpt_chars="80")
+    assert len(quotes(results(rec_long).text)[1]) == 1     # three passages in a row: one text (test_record_joined)
+    set_settings(rec_long, search_passages="3", search_excerpt_chars="80", search_join_passages="0")
     marked, plain = quotes(results(rec_long).text)
     assert len(plain) == 3 and all(len(text) <= 82 and text.endswith("…") for text in plain)
     assert all("<mark>wool</mark>" in q for q in marked)

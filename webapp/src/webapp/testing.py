@@ -287,3 +287,60 @@ def pane_units():
                  [("globe-passage", "the House took up the wool tariff and its duties", PANE_LEAF)]),
             unit("STA", "statutes", date(1890, 10, 1), "public-law", False,
                  [("stat-passage", "an act to reduce the tariff duties on imported wool", PANE_STATUTE)])]
+
+
+# ---- passages in a row ----------------------------------------------------------------------
+JOINED_PDF = "https://www.govinfo.gov/content/pkg/P/pdf/J.pdf"
+
+
+def words_of(n: int, tag: str, opening: str = "") -> str:
+    """`n` words in sentences of twelve, each word its own (`tag` and a number); `opening`
+    stands in place of the first words."""
+    opened = opening.split()
+    out = [opened[i] if i < len(opened) else f"{tag}{i}" for i in range(n)]
+    return " ".join(w.capitalize() + ("" if (i + 1) % 12 and i + 1 < n else ".") if i % 12 == 0 else
+                    w + ("" if (i + 1) % 12 and i + 1 < n else ".") for i, w in enumerate(out))
+
+
+JOINED_ROW = [(words_of(120, "ab", "The wool tariff came up first"), "7"), (words_of(120, "cd"), "7"),
+              (words_of(100, "ef", "Mr. ALLEN said the tariff on wool was too high"), "7"),
+              (words_of(120, "gh"), "8"), (words_of(120, "ij", "Mr. BATES held that the wool tariff must stand"), "8"),
+              (words_of(100, "kl", "The wool tariff was then put to the vote"), "9")]
+JOINED_LONG = words_of(300, "mn", "Wool tariff speech one") + " " + words_of(300, "op", "Wool tariff speech two") + " " + \
+    words_of(300, "qr", "Wool tariff speech three")
+JOINED_GAP = [(words_of(250, "st", "The wool tariff petition was read"), "20"), (words_of(250, "uv"), "21"),
+              (words_of(250, "wx", "The wool tariff petition was laid on the table"), "22")]
+
+
+def joined_units():
+    """A scanned Record unit whose debates were cut by the index's own rules. ROW: three passages,
+    each ending with the paragraph that opens the next, all on the wool tariff. LONG: one paragraph
+    of 900 words, so three passages that go on in mid-paragraph. GAP: three paragraphs too long to
+    repeat, the middle one off the topic. PAGE: two short passages printed on the two pages of
+    `pane_pdf(PANE_SPLIT_PDF)`."""
+    import sqlite3
+    from datetime import date
+
+    from crecsearch.citations import cite
+    from crecsearch.config import Config
+    from crecsearch.model import Debate, Passage
+    from crecsearch.passages import Para, make_passages
+    from crecsearch.testing import factories as f
+
+    u = f.unit("J1", source="CRECB-scanned", day=date(1906, 5, 1), edition="bound", chamber="senate", scanned=True,
+               congress=59, session=1, volume=40)
+    cfg = Config(sqlite3.connect(":memory:"))
+    flat = lambda text: text.replace("\n", " ")  # noqa: E731
+    made = {"ROW": make_passages([Para(text, page) for text, page in JOINED_ROW], cfg),
+            "LONG": make_passages([Para(JOINED_LONG, "12")], cfg),
+            "GAP": make_passages([Para(text, page) for text, page in JOINED_GAP], cfg),
+            "PAGE": [(flat(PANE_FIRST_HALF), "30", "30"), (flat(PANE_SECOND_HALF), "31", "31")]}
+    debates = []
+    for n, (name, cut) in enumerate(made.items()):
+        d = Debate(source=u.source, debate_id=f"J1-{name}", unit_id=u.unit_id, heading=f"THE {name} DEBATE", date=u.date,
+                   chamber=u.chamber, ordinal=n)
+        link = PANE_SPLIT_PDF + "#page=1" if name == "PAGE" else ""
+        debates.append((d, [Passage(source=u.source, passage_id=f"{name}-{i}", debate_id=d.debate_id, ordinal=i, text=text,
+                                    page_start=first, page_end=last, citation=cite(u, first, last), pdf_url=link,
+                                    scanned=True) for i, (text, first, last) in enumerate(cut)]))
+    return [(u, debates)]

@@ -23,7 +23,7 @@ import re
 import sqlite3
 import threading
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
@@ -32,14 +32,22 @@ import numpy as np
 from crecsearch.edits import moved as _moved
 from crecsearch.embed import quantize
 from crecsearch.index import DB_NAME, LOCK_NAME, Index, IndexBusy, IndexMissing
+from crecsearch.joined import Cutting, Joined, join
 from crecsearch.model import Passage
 from crecsearch.passages import clean_text
 
-__all__ = ["MAX_TEXT", "CannotUndo", "Correction", "Effective", "NotScanned", "NothingToSave", "Outcome", "Refused",
-           "Saved", "Stale", "Store", "TooLong", "bring_in_line", "carry_edit", "correct", "fingerprint", "tidy"]
+__all__ = ["MAX_JOINED", "MAX_TEXT", "CannotUndo", "Correction", "Effective", "NotScanned", "NothingToSave", "Outcome",
+           "Refused", "Row", "Saved", "Stale", "Store", "TooLong", "bring_in_line", "carry_edit", "correct",
+           "correct_joined", "fingerprint", "row", "split", "tidy"]
 
 MAX_TEXT = 20_000       # characters in one corrected passage (a passage is about 300 words)
+MAX_JOINED = 10         # passages in a row that can be opened and corrected as one text
 SHARED_WORDS = 3        # fewer words in common at the edge of two passages is chance, not a shared paragraph
+STALE = ("This text was changed while you were editing. Copy your version, close the page "
+         "and open it again to see the new text.")
+ONLY_A_JOINT = ("The only change is where two passages meet, and that can't be saved: the index doesn't record "
+                "whether a new paragraph starts there.")
+EMPTIED = "That would leave one of the passages this text is made of empty."
 BUSY = "An index run or a copy of the index is going on. The correction is saved and will be added when it ends."
 NO_WRITE = "The index can't be changed right now. The correction is saved and will be added later."
 NO_INDEX = "The index isn't here right now. The correction is saved and will be added later."
@@ -91,6 +99,7 @@ class CannotUndo(Refused):
 class Saved:
     id: int
     passages: tuple[str, ...]     # the passage corrected, then neighbours that got the same fix
+    whole: bool = True            # of a joined text: it now reads as typed, where its passages meet too
 
 
 @dataclass(frozen=True)
@@ -183,6 +192,71 @@ def carry_edit(old: str, new: str, neighbour: str, side: str) -> str | None:
     return out if out and out != neighbour and out.strip() else None
 
 
+# ---- passages in a row, corrected as one text ----------------------------------------------
+
+@dataclass(frozen=True)
+class Row:
+    """Passages that follow each other in a debate, as the index holds them, with what joining
+    them takes: the passages just before and after (None at the debate's ends) and the settings
+    the index was cut with."""
+    passages: tuple[Passage, ...]
+    before: Passage | None
+    after: Passage | None
+    cutting: Cutting
+
+    def joined(self, now: dict[str, "Effective"] | None = None) -> Joined:
+        """The passages as one text: as stored, or each saying what `now` has for it. How they
+        meet is worked out from the texts as first read (`crecsearch.joined.join`)."""
+        now = now or {}
+
+        def text(p: Passage) -> str:
+            return now[p.passage_id].text if p.passage_id in now else p.text
+
+        def read(p: Passage) -> str:
+            return (now[p.passage_id].original if p.passage_id in now else None) or p.text
+
+        return join([replace(p, text=text(p)) for p in self.passages], before=read(self.before) if self.before else "",
+                    last=self.after is None, cutting=self.cutting, originals={p.passage_id: read(p) for p in self.passages})
+
+    def as_read(self, now: dict[str, "Effective"]) -> str | None:
+        """The joined text as first read from the scan, when a correction has changed it since."""
+        if all(now[p.passage_id].original in (None, now[p.passage_id].text) for p in self.passages):
+            return None
+        return join([replace(p, text=now[p.passage_id].original or now[p.passage_id].text) for p in self.passages],
+                    before=(now[self.before.passage_id].original or self.before.text) if self.before else "",
+                    last=self.after is None, cutting=self.cutting).text
+
+
+def row(index: Index, first_id: str, last_id: str) -> Row:
+    """The passages from `first_id` to `last_id`, which is later in the same debate (or the same
+    passage). KeyError when they are not that, or are more than MAX_JOINED."""
+    first, last = index.passage(first_id), index.passage(last_id)
+    if first is None or last is None or first.debate_id != last.debate_id \
+            or not 0 <= last.ordinal - first.ordinal < MAX_JOINED:
+        raise KeyError(first_id)
+    found = {p.ordinal: p for p in index.stretch(first.debate_id, first.ordinal - 1, last.ordinal + 1)}
+    if any(n not in found for n in range(first.ordinal, last.ordinal + 1)):
+        raise KeyError(first_id)
+    return Row(tuple(found[n] for n in range(first.ordinal, last.ordinal + 1)), found.get(first.ordinal - 1),
+               found.get(last.ordinal + 1), Cutting.of(index.setting))
+
+
+def split(one: Joined, new: str) -> list[str]:
+    """What each passage of the joined text `one` says once the whole is changed to `new`.
+    A change inside a paragraph two passages share goes to both. Where two passages only meet,
+    what is added between them goes to the first, and nothing typed is left out."""
+    count = len(one.passages)
+    starts, ends = [0] * count, [len(new)] * count
+    for i in range(1, count):
+        at, end = one.offsets[i], one.ends[i - 1]
+        if at < end:        # from `at` to `end` both have
+            starts[i] = _moved(one.text, new, at, shared_after=True, across="before")
+            ends[i - 1] = max(_moved(one.text, new, end, shared_after=False, across="after"), starts[i])
+        else:
+            starts[i] = ends[i - 1] = _moved(one.text, new, at, shared_after=None, across="after")
+    return [p.text[:skip] + new[a:b] for p, skip, a, b in zip(one.passages, one.skips, starts, ends)]
+
+
 # ---- the record -----------------------------------------------------------------------------
 
 class Store:
@@ -262,8 +336,7 @@ class Store:
                 current = self._effective(passage, found.get(passage.passage_id))
                 old = current.text
                 if fingerprint(old) != base:
-                    raise Stale("This text was changed while you were editing. Copy your version, close the page "
-                                "and open it again to see the new text.")
+                    raise Stale(STALE)
                 if text == tidy(old):
                     raise NothingToSave("Nothing was changed.")
                 changes = [(passage.passage_id, old, text, current.reading)]
@@ -281,6 +354,54 @@ class Store:
                 conn.execute("ROLLBACK")
                 raise
         return Saved(number, tuple(change[0] for change in changes))
+
+    def save_joined(self, found: Row, base: str, text: str, *, who: str, at: float) -> Saved:
+        """Record one correction of the passages of `found` read as one text: each passage whose
+        words changed, and the same fix in the passages just outside that repeat them."""
+        text = tidy(text)
+        if not text:
+            raise NothingToSave("The corrected text is empty.")
+        around = [p for p in (found.before, *found.passages, found.after) if p is not None]
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                histories = self._histories(conn, [p.passage_id for p in around])
+                now = {p.passage_id: self._effective(p, histories.get(p.passage_id)) for p in around}
+                one = found.joined(now)
+                if fingerprint(one.text) != base:
+                    raise Stale(STALE)
+                if text == tidy(one.text):
+                    raise NothingToSave("Nothing was changed.")
+                parts = [tidy(part) for part in split(one, text)]
+                if any(len(part) > MAX_TEXT for part in parts):
+                    raise TooLong(f"That text is too long: at most {MAX_TEXT:,} characters in each passage.")
+                if not all(parts):
+                    raise NothingToSave(EMPTIED)
+                changes = [(p.passage_id, now[p.passage_id].text, new, now[p.passage_id].reading)
+                           for p, new in zip(found.passages, parts) if new != tidy(now[p.passage_id].text)]
+                if not changes:
+                    raise NothingToSave(ONLY_A_JOINT)
+                named = next(p for p in found.passages if p.passage_id == changes[0][0])
+                changed = {passage_id: new for passage_id, _old, new, _reading in changes}
+                for side, other, mine in (("previous", found.before, found.passages[0]),
+                                          ("next", found.after, found.passages[-1])):
+                    if other is not None and mine.passage_id in changed:
+                        theirs = now[other.passage_id]
+                        carried = carry_edit(now[mine.passage_id].text, changed[mine.passage_id], theirs.text, side)
+                        if carried is not None:
+                            changes.append((other.passage_id, theirs.text, carried, theirs.reading))
+                number = conn.execute("INSERT INTO corrections(at, who, passage_id, source, citation) VALUES (?,?,?,?,?)",
+                                      (at, who, named.passage_id, named.source, named.citation)).lastrowid
+                conn.executemany("INSERT INTO changes(correction, passage_id, before, after, reading) VALUES (?,?,?,?,?)",
+                                 [(number, *change, reading or number) for *change, reading in changes])
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        after = {p.passage_id: replace(now[p.passage_id], text=changed.get(p.passage_id, now[p.passage_id].text),
+                                       original=now[p.passage_id].original or now[p.passage_id].text)
+                 for p in around}
+        return Saved(number, tuple(change[0] for change in changes), tidy(found.joined(after).text) == text)
 
     _LATER = ("EXISTS (SELECT 1 FROM changes mine JOIN changes h ON h.passage_id = mine.passage_id "
               "AND h.reading = mine.reading "
@@ -334,6 +455,16 @@ def correct(store: Store, index: Index, passage_id: str, base: str, text: str, *
     around = {p.ordinal - passage.ordinal: p for p in index.passages(index.passage_rowids(passage.debate_id))}
     neighbours = [(side, around[step]) for step, side in ((-1, "previous"), (1, "next")) if step in around]
     return store.save(passage, neighbours, base, text, who=who, at=at)
+
+
+def correct_joined(store: Store, index: Index, first_id: str, last_id: str, base: str, text: str, *, who: str,
+                   at: float) -> Saved:
+    """Save `text` as what the passages from `first_id` to `last_id` really say, read as one
+    text. `base` is the `fingerprint` of the joined text the person was shown."""
+    found = row(index, first_id, last_id)
+    if not all(p.scanned for p in found.passages):
+        raise NotScanned("This text wasn't read from a scan, so it can't be corrected here.")
+    return store.save_joined(found, base, text, who=who, at=at)
 
 
 # ---- the index ------------------------------------------------------------------------------
