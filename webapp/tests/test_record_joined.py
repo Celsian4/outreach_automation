@@ -257,6 +257,14 @@ def test_a_change_only_where_two_passages_meet_cannot_be_saved(ann):
     assert r.status_code == 409 and r.json()["message"] == corrections.record.ONLY_A_JOINT
 
 
+def test_a_change_where_two_passages_meet_is_named_when_it_is_dropped(ann):
+    typed = JOINED_LONG.replace("mn299. Wool tariff speech two", "mn299.\n\nWool tariff speech two").replace("mn7", "mn-seven")
+    r = save(ann, typed, "LONG-0", "LONG-2")
+    assert r.status_code == 200 and r.json()["passages"] == ["LONG-0"]
+    assert r.json()["message"] == corrections.SAVED + corrections.NOT_WHOLE
+    assert text_of(pane(ann, "LONG-0", "LONG-2")) == JOINED_LONG.replace("mn7", "mn-seven")
+
+
 def test_a_joined_correction_needs_the_text_it_was_opened_on(ann):
     ask = pane(ann, "ROW-0", "ROW-2")["correct"]
     assert save(ann, ROW.replace("came up first", "came up second"), "ROW-0", "ROW-2").status_code == 200

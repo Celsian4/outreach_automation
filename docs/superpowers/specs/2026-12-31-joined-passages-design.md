@@ -85,7 +85,7 @@ scanned Record 1,166 of 1,199 right (97.2%), Globe 42 of 42, modern Record 464 o
 of 150. Every repeated paragraph was found exactly. The misses are places where both readings cut
 the same (32 of the 33 in the scanned Record are new paragraphs read as the same paragraph). In
 Carter's index (a sample of 120 debates a source, 2026-12-31) two passages in a row repeat a
-paragraph in 58% to 88% of places, are decided by cutting again in 7% to 23%, and cannot be told
+paragraph in 52% to 88% of places, are decided by cutting again in 7% to 23%, and cannot be told
 apart in 5% to 25%, most often in the old Globe scans.
 
 ## Known limits
