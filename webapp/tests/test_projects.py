@@ -29,6 +29,11 @@ def ann(app):
     return signed_in_client(app)
 
 
+def note(c, text, item="1", number=1, **data):
+    base = re.search(rf'name="item" value="{item}">\s*<input type="hidden" name="base" value="(\w+)"', page(c, number)).group(1)
+    return post(c, f"/record/projects/{number}/note", item=item, note=text, **{"base": base, **data})
+
+
 def page(c, number=1, query=""):
     r = c.get(f"/record/projects/{number}{query}")
     assert r.status_code == 200, r.text
@@ -124,21 +129,62 @@ def test_what_is_not_there_is_not_found(ann, path):
 
 def test_a_note_is_kept_and_a_long_one_is_given_back(ann):
     save(ann)
-    r = post(ann, "/record/projects/1/note", item="1", note="\nFirst <b>\r\nsecond ")
+    r = note(ann, "\nFirst <b>\r\nsecond ")
     assert r.status_code == 303 and r.headers["location"] == "/record/projects/1#item-1"
     assert "First &lt;b&gt;\nsecond</textarea>" in ann.get("/record/projects/1").text
-    assert post(ann, "/record/projects/1/note", item="1", note="Third", part="1").json() == {"message": "Note saved."}
+    assert note(ann, "Third", part="1").json()["message"] == "Note saved."
     long = "y" * 5001
-    r = post(ann, "/record/projects/1/note", item="1", note=long)
+    r = note(ann, long)
     assert r.status_code == 400 and long in r.text and projects.LONG_NOTE in unescape(r.text)
     assert "Third</textarea>" in page(ann)
     biggest = "\U0001F600" * projects.MAX_NOTE            # the longest note fits the site's limit for a form
-    assert post(ann, "/record/projects/1/note", item="1", note=biggest, part="1").status_code == 200
+    assert note(ann, biggest, part="1").status_code == 200
+
+
+def test_a_note_changed_in_another_window_is_not_written_over(ann):
+    save(ann)
+    first = note(ann, "Long and careful", part="1").json()["base"]
+    assert note(ann, "More", base=first, part="1").status_code == 200      # one window can go on saving
+    r = note(ann, "x", base=first, part="1")
+    assert r.status_code == 409 and r.json() == {"message": projects.CHANGED}
+    r = note(ann, "x", base=first)
+    assert r.status_code == 409 and "\nx</textarea>" in r.text
+    assert "More</textarea>" in page(ann)
+    assert note(ann, "More", base=first).status_code == 303                # the same note again does no harm
+
+
+def test_the_box_takes_out_every_copy_that_reads_the_same(ann, data_dir):
+    save(ann)
+    store = projects.Store(data_dir / projects.FILE_NAME)
+    copy = {c: getattr(store.items("ann", 1)[0], c) for c in projects._COPIED}
+    with store._connect() as conn:                        # two readings that corrections made alike
+        conn.execute("INSERT INTO items SELECT 9, project, passage_id, debate_id, source, ordinal, text, citation, heading, day, "
+                     "chamber, congress, session, scanned, pdf_url, details_url, query, note, saved_at, removed_at FROM items")
+    assert copy["text"] == TEXT and button(ann) == "Saved in Tariff brief"
+    post(ann, "/record/unsave", p=P, project="1")
+    assert button(ann) == "Save to project" and "<article" not in page(ann)
+
+
+def test_by_date_follows_the_debate_and_the_order_stays(site_for):
+    from datetime import date
+
+    from crecsearch.testing import factories as f
+    unit = f.unit("U9", source="CRECB-digital", day=date(1875, 2, 3), edition="bound", chamber="senate", congress=43, session=2, volume=3)
+    c = site_for([f.unit_with(unit, [f"wool tariff part {n} of the debate" for n in range(12)])])
+    debate = re.search(r"/record/debate/([^?\"]+)", c.get("/record/results?q=wool").text).group(1)
+    ids = re.findall(r"/record/save\?p=([^&]+)&", c.get(f"/record/debate/{debate}").text)
+    for p in ids[::-1]:
+        save(c, p=p)
+    assert re.findall(r"part</mark> (\d+)|part (\d+)", page(c, query="?order=date")) == [("", str(n)) for n in range(12)]
+    r = post(c, "/record/projects/1/remove", item="1", order="date")
+    assert r.headers["location"] == "/record/projects/1?order=date&removed=1"
+    assert post(c, "/record/projects/1/put-back", item="1", order="date").headers["location"] == "/record/projects/1?order=date#item-1"
+    assert post(c, "/record/projects/1/put-back", item="1", order="x").headers["location"] == "/record/projects/1#item-1"
 
 
 def test_taking_out_can_be_undone_and_keeps_the_note(app, ann, clock):
     save(ann)
-    post(ann, "/record/projects/1/note", item="1", note="Mine")
+    note(ann, "Mine")
     r = post(ann, "/record/projects/1/remove", item="1")
     shown = page(ann, query=r.headers["location"].split("projects/1")[1])
     assert "Put it back" in shown and "<article" not in shown and button(ann) == "Save to project"
@@ -215,7 +261,7 @@ def test_order_and_spreadsheet(ann, clock):
     save(ann, p="stat-passage")
     clock.advance(minutes=5)
     save(ann)
-    post(ann, "/record/projects/1/note", item="2", note="=1+1")
+    note(ann, "=1+1", item="2")
     cites = lambda text: re.findall(r'class="citation">([^<]+)', text)
     latest, by_date = cites(page(ann)), cites(page(ann, query="?order=date"))
     assert len(latest) == 2 and sorted(latest) == sorted(by_date)
@@ -225,8 +271,8 @@ def test_order_and_spreadsheet(ann, clock):
         ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
         rows = [[cell.value for cell in row] for row in ws.iter_rows()]
         assert tuple(rows[0]) == projects.EXPORT_COLUMNS and [r[0] for r in rows[1:]] == [unescape(c) for c in order]
-    note = next(row[6] for row in ws.iter_rows(min_row=2) if row[6].value)
-    assert note.value == "=1+1" and note.data_type == "s"
+    cell = next(row[6] for row in ws.iter_rows(min_row=2) if row[6].value)
+    assert cell.value == "=1+1" and cell.data_type == "s"
 
 
 def test_removing_an_account_deletes_its_projects(tmp_path, capsys, secret, monkeypatch):

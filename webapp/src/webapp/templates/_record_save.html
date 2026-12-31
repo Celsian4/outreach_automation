@@ -6,11 +6,10 @@
     {% for row in rows %}
     <li>
       <span class="save-name"><a href="/record/projects/{{ row.project.id }}">{{ row.project.name }}</a> <span class="sub">{{ row.count }}</span></span>
-      {% if row["item"] %}
+      {% if row.held %}
       <form method="post" action="/record/unsave" class="save-form">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="p" value="{{ passage.passage_id }}">
         <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="project" value="{{ row.project.id }}">
-        <input type="hidden" name="item" value="{{ row["item"].id }}">
         <span class="save-in">Saved</span>
         <button type="submit" class="quiet" aria-label="Remove from {{ row.project.name }}">Remove</button>
       </form>

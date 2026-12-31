@@ -8,7 +8,7 @@
   {% if problem %}<p class="message error" role="alert">{{ problem }}</p>{% endif %}
   {% if removed %}
   <form method="post" action="/record/projects/{{ project.id }}/put-back" class="message put-back">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="item" value="{{ removed }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}"><input type="hidden" name="item" value="{{ removed }}">
     <span role="status">Removed from this project.</span> <button type="submit" class="linklike">Put it back</button>
   </form>
   {% endif %}
@@ -51,7 +51,8 @@
       {% if i.details_url %}<a href="{{ i.details_url }}" rel="noopener noreferrer">Source record</a>{% endif %}
       {% if e.passage %}<a class="whole" href="/record/debate/{{ helpers.quote(e.passage.debate_id) }}?q={{ helpers.quote(i.query) }}">{{ e.whole }}</a>{% endif %}</p>
     <form method="post" action="/record/projects/{{ project.id }}/note" class="note-form">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="item" value="{{ i.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}"><input type="hidden" name="item" value="{{ i.id }}">
+      <input type="hidden" name="base" value="{{ fingerprint(i.note) }}">
       <label for="note-{{ i.id }}">Note</label>
       <textarea id="note-{{ i.id }}" name="note" rows="2" maxlength="{{ max_note }}" placeholder="Why this passage matters">
 {{ draft[1] if draft and draft[0] == i.id else i.note }}</textarea>
@@ -60,7 +61,7 @@
     <div class="item-foot">
       <span>Saved <time datetime="{{ e.stamp }}">{{ e.when }}</time>{% if i.query %}, found with <a href="/record/results?q={{ helpers.quote(i.query) }}">{{ i.query }}</a>{% endif %}</span>
       <form method="post" action="/record/projects/{{ project.id }}/remove">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="item" value="{{ i.id }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}"><input type="hidden" name="item" value="{{ i.id }}">
         <button type="submit" class="linklike">Remove from project</button>
       </form>
     </div>
@@ -71,13 +72,13 @@
   <details class="manage">
     <summary>Rename or delete this project</summary>
     <form method="post" action="/record/projects/{{ project.id }}/rename" class="name-form">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}">
       <label for="rename">Name</label>
       <input id="rename" name="name" maxlength="{{ max_name }}" autocomplete="off" required value="{{ name }}">
       <button type="submit" class="primary">Rename</button>
     </form>
     <form method="post" action="/record/projects/{{ project.id }}/delete" class="delete-form">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order" value="{{ order }}">
       <span>Deleting removes the project with its {{ count }} and notes. It can't be undone.</span>
       <button type="submit" class="danger">Delete for good</button>
     </form>

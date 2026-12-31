@@ -713,3 +713,4 @@ Carter asked for a "project" file to save passages to and go back to later. Code
 - Projects Ruling: removing an item can be undone and keeps its note for 30 days; deleting a project is final and says so.
 - Projects Ruling: a new project named like an existing one, in the save box, saves to the existing one; on the Projects page it is refused.
 - Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
+- Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).

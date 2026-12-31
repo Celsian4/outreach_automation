@@ -18,12 +18,14 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Iterable, Sequence
+from urllib.parse import urlencode
 
 from fastapi import Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException
 
 from crecsearch import search as search_mod
+from crecsearch.corrections import fingerprint
 from crecsearch.groups import RECORD_GROUP, source_info
 from crecsearch.index import IndexMissing
 from crecsearch.model import Passage
@@ -42,6 +44,8 @@ DIFFERS = "The search index now reads this passage differently. This is the text
 NO_NAME = "Type a name for the project."
 LONG_NAME = f"That name is too long: at most {MAX_NAME} characters."
 LONG_NOTE = f"That note is too long: at most {MAX_NOTE:,} characters. It wasn't saved."
+CHANGED = ("This note was changed in another window since you opened this page. It wasn't saved. Copy your version, then "
+           "reload the page to see the other one.")
 TAKEN = "You already have a project with that name."
 ORDERS = {"saved": "Last saved first", "date": "Oldest first"}
 EXPORT_COLUMNS = ("Citation", "Heading", "Date", "Chamber", "Source", "Passage", "Note", "Found with", "Saved",
@@ -56,7 +60,7 @@ CREATE TABLE IF NOT EXISTS items(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     passage_id TEXT NOT NULL, debate_id TEXT NOT NULL, source TEXT NOT NULL,
-    text TEXT NOT NULL, citation TEXT NOT NULL, heading TEXT NOT NULL, day TEXT NOT NULL,
+    ordinal INTEGER NOT NULL, text TEXT NOT NULL, citation TEXT NOT NULL, heading TEXT NOT NULL, day TEXT NOT NULL,
     chamber TEXT NOT NULL, congress INTEGER NOT NULL, session INTEGER NOT NULL,
     scanned INTEGER NOT NULL, pdf_url TEXT NOT NULL, details_url TEXT NOT NULL,
     query TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', saved_at REAL NOT NULL, removed_at REAL);
@@ -67,6 +71,10 @@ CREATE INDEX IF NOT EXISTS items_passage ON items(passage_id);
 
 class Refused(ValueError):
     """Something that can't be saved; the message is for the person who asked."""
+
+
+class Changed(Refused):
+    """A note that is no longer the one the page was opened with."""
 
 
 @dataclass(frozen=True)
@@ -84,6 +92,7 @@ class Item:
     passage_id: str
     debate_id: str
     source: str
+    ordinal: int                  # its place in the debate
     text: str
     citation: str
     heading: str
@@ -102,15 +111,15 @@ class Item:
     @property
     def passage(self) -> Passage:
         """The saved copy as a passage, for what is worked out from a passage's text."""
-        return Passage(source=self.source, passage_id=self.passage_id, debate_id=self.debate_id, ordinal=0,
+        return Passage(source=self.source, passage_id=self.passage_id, debate_id=self.debate_id, ordinal=self.ordinal,
                        text=self.text, page_start="", page_end="", citation=self.citation, pdf_url=self.pdf_url,
                        scanned=self.scanned)
 
 
-_ITEM_COLS = ("id", "project", "passage_id", "debate_id", "source", "text", "citation", "heading", "day", "chamber",
-              "congress", "session", "scanned", "pdf_url", "details_url", "query", "note", "saved_at")
-_COPIED = ("passage_id", "debate_id", "source", "text", "citation", "heading", "day", "chamber", "congress", "session",
-           "scanned", "pdf_url", "details_url")
+_ITEM_COLS = ("id", "project", "passage_id", "debate_id", "source", "ordinal", "text", "citation", "heading", "day",
+              "chamber", "congress", "session", "scanned", "pdf_url", "details_url", "query", "note", "saved_at")
+_COPIED = ("passage_id", "debate_id", "source", "ordinal", "text", "citation", "heading", "day", "chamber", "congress",
+           "session", "scanned", "pdf_url", "details_url")
 
 
 def tidy_name(name: str) -> str:
@@ -255,17 +264,37 @@ class Store:
                 raise
         return item
 
+    @staticmethod
+    def _plain(text: str) -> str:
+        return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
     def _change(self, user: str, number: int, item: int, sql: str, *values) -> None:
         with closing(self._connect()) as conn:
             self._own(conn, user, number)
             if not conn.execute(f"UPDATE items SET {sql} WHERE id=? AND project=?", (*values, item, number)).rowcount:
                 raise KeyError(item)
 
-    def note(self, user: str, number: int, item: int, text: str) -> None:
-        text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    def note(self, user: str, number: int, item: int, text: str, base: str) -> str:
+        """Keep `text` as the item's note, unless the note is no longer the one with the
+        fingerprint `base`; returns the new one's fingerprint."""
+        text = self._plain(text)
         if len(text) > MAX_NOTE:
             raise Refused(LONG_NOTE)
-        self._change(user, number, item, "note=?", text)
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")     # look and write in one step: two windows can't both win
+            try:
+                self._own(conn, user, number)
+                row = conn.execute("SELECT note FROM items WHERE id=? AND project=?", (item, number)).fetchone()
+                if row is None:
+                    raise KeyError(item)
+                if row["note"] != text and fingerprint(row["note"]) != base:
+                    raise Changed(CHANGED)
+                conn.execute("UPDATE items SET note=? WHERE id=?", (text, item))
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        return fingerprint(text)
 
     def remove(self, user: str, number: int, item: int, at: float) -> None:
         self._change(user, number, item, "removed_at=?", at)
@@ -317,10 +346,10 @@ class Projects:
 
     def saved(self, user: str, passages: Sequence[Passage]) -> dict[str, str]:
         """{passage id: what its button says} for those of `passages` in one of `user`'s projects."""
-        names: dict[str, list[str]] = {}
+        names: dict[str, dict[int, str]] = {}   # by project: one may hold two readings that now say the same
         for item in self.same(self.store.holding(user, [p.passage_id for p in passages]), passages):
-            names.setdefault(item.passage_id, []).append(item.project_name)
-        return {pid: f"Saved in {found[0]}" if len(found) == 1 else f"Saved in {len(found)} projects"
+            names.setdefault(item.passage_id, {})[item.project] = item.project_name
+        return {pid: f"Saved in {next(iter(found.values()))}" if len(found) == 1 else f"Saved in {len(found)} projects"
                 for pid, found in names.items()}
 
     def copy(self, passage_id: str) -> tuple[Passage, dict]:
@@ -340,7 +369,7 @@ class Projects:
             ix.close()
         passage = replace(passage, text=self.as_corrected([passage])[0])
         return passage, {
-            "passage_id": passage.passage_id, "debate_id": debate.debate_id, "source": debate.source,
+            "passage_id": passage.passage_id, "debate_id": debate.debate_id, "source": debate.source, "ordinal": passage.ordinal,
             "text": passage.text, "citation": passage.citation, "heading": debate.heading,
             "day": debate.date.isoformat(), "chamber": debate.chamber, "congress": unit.congress,
             "session": unit.session, "scanned": int(unit.scanned or passage.scanned), "pdf_url": passage.pdf_url,
@@ -391,17 +420,21 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
         except KeyError:
             raise HTTPException(404) from None
 
-    def to_project(number: int, extra: str = "") -> RedirectResponse:
-        return RedirectResponse(f"/record/projects/{number}{extra}", status_code=303)
+    def to_project(number: int, order: str = "", *, item: int | None = None, removed: int | None = None) -> RedirectResponse:
+        """To the project's page, in the order it was in, at an item or saying one was removed."""
+        asked = {"order": order if order in ORDERS and order != "saved" else None, "removed": removed}
+        query = urlencode({name: value for name, value in asked.items() if value is not None})
+        return RedirectResponse(f"/record/projects/{number}" + (f"?{query}" if query else "")
+                                + (f"#item-{item}" if item is not None else ""), status_code=303)
 
     # ---- saving a passage --------------------------------------------------------------------
     def save_page(request: Request, passage: Passage, q: str, part: str, *, message: str | None = None,
                   problem: str | None = None, name: str = "", status: int = 200):
         user = request.state.user
-        held = {i.project: i for i in mine.same(store.holding(user, [passage.passage_id]), [passage])}
+        held = {i.project for i in mine.same(store.holding(user, [passage.passage_id]), [passage])}
         return render(request, "_record_save.html" if part == "1" else "record_save.html", {
             "passage": passage, "q": q, "message": message, "problem": problem, "name": name, "max_name": MAX_NAME,
-            "rows": [{"project": p, "item": held.get(p.id), "count": count_text(p.count)} for p in store.projects(user)],
+            "rows": [{"project": p, "held": p.id in held, "count": count_text(p.count)} for p in store.projects(user)],
             "label": mine.saved(user, [passage]).get(passage.passage_id, SAVE_LABEL)}, status)
 
     @app.get("/record/save")
@@ -428,13 +461,15 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
 
     @app.post("/record/unsave")
     def unsave(request: Request, csrf: str = Form(""), p: str = Form(""), q: str = Form(""), project: str = Form(""),
-               item: str = Form(""), part: str = Form("")):
+               part: str = Form("")):
         require_csrf(request, csrf)
         user, number = request.state.user, _number(project)
         passage = mine.copy(p)[0]
-        found(store.remove, user, number, _number(item), mine.now())
-        return save_page(request, passage, q[:MAX_QUERY], part,
-                         message=f"Removed from {store.project(user, number).name}.")
+        name = found(store.project, user, number).name
+        for each in mine.same(store.holding(user, [passage.passage_id]), [passage]):
+            if each.project == number:
+                found(store.remove, user, number, each.id, mine.now())
+        return save_page(request, passage, q[:MAX_QUERY], part, message=f"Removed from {name}.")
 
     # ---- the list of projects ----------------------------------------------------------------
     def list_page(request: Request, *, problem: str | None = None, name: str = "", status: int = 200):
@@ -464,7 +499,7 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
         order = order if order in ORDERS else "saved"
         items = found(store.items, request.state.user, number)
         if order == "date":
-            items = sorted(items, key=lambda i: (i.day, i.debate_id, i.passage_id))
+            items = sorted(items, key=lambda i: (i.day, i.debate_id, i.ordinal))
         return project, order, mine.view(items)
 
     def project_page(request: Request, number: int, *, problem: str | None = None, name: str | None = None,
@@ -473,7 +508,7 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
         gone = request.query_params.get("removed", "")
         gone = gone if gone.isascii() and gone.isdigit() and all(str(e["item"].id) != gone for e in entries) else None
         return render(request, "record_project.html", {
-            "project": project, "entries": entries, "count": count_text(len(entries)), "problem": problem,
+            "project": project, "entries": entries, "count": count_text(len(entries)), "problem": problem, "fingerprint": fingerprint,
             "name": project.name if name is None else name, "draft": draft, "max_name": MAX_NAME, "max_note": MAX_NOTE,
             "orders": ORDERS, "order": order, "removed": gone, "helpers": _Helpers}, status)
 
@@ -490,13 +525,13 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
         return spreadsheet("Saved passages", EXPORT_COLUMNS, rows, f"{name}-{site.now().date().isoformat()}.xlsx")
 
     @app.post("/record/projects/{number}/rename")
-    def project_rename(request: Request, number: str, csrf: str = Form(""), name: str = Form("")):
+    def project_rename(request: Request, number: str, csrf: str = Form(""), name: str = Form(""), order: str = Form("")):
         require_csrf(request, csrf)
         try:
             found(store.rename, request.state.user, _number(number), name)
         except Refused as exc:
             return project_page(request, _number(number), problem=str(exc), name=name, status=400)
-        return to_project(_number(number))
+        return to_project(_number(number), order)
 
     @app.post("/record/projects/{number}/delete")
     def project_delete(request: Request, number: str, csrf: str = Form("")):
@@ -506,29 +541,30 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
 
     @app.post("/record/projects/{number}/note")
     def item_note(request: Request, number: str, csrf: str = Form(""), item: str = Form(""), note: str = Form(""),
-                  part: str = Form("")):
+                  base: str = Form(""), order: str = Form(""), part: str = Form("")):
         """Keep a note on a passage. `part`: asked by the page's script, which wants only the outcome."""
         require_csrf(request, csrf)
         try:
-            found(store.note, request.state.user, _number(number), _number(item), note)
+            now = found(store.note, request.state.user, _number(number), _number(item), note, base)
         except Refused as exc:
             if part == "1":
-                return JSONResponse({"message": str(exc)}, 400)
-            return project_page(request, _number(number), problem=str(exc), draft=(_number(item), note), status=400)
+                return JSONResponse({"message": str(exc)}, 409 if isinstance(exc, Changed) else 400)
+            return project_page(request, _number(number), problem=str(exc), draft=(_number(item), note),
+                                status=409 if isinstance(exc, Changed) else 400)
         if part == "1":
-            return JSONResponse({"message": "Note saved."})
-        return to_project(_number(number), f"#item-{_number(item)}")
+            return JSONResponse({"message": "Note saved.", "base": now})
+        return to_project(_number(number), order, item=_number(item))
 
     @app.post("/record/projects/{number}/remove")
-    def item_remove(request: Request, number: str, csrf: str = Form(""), item: str = Form("")):
+    def item_remove(request: Request, number: str, csrf: str = Form(""), item: str = Form(""), order: str = Form("")):
         require_csrf(request, csrf)
         found(store.remove, request.state.user, _number(number), _number(item), mine.now())
-        return to_project(_number(number), f"?removed={_number(item)}")
+        return to_project(_number(number), order, removed=_number(item))
 
     @app.post("/record/projects/{number}/put-back")
-    def item_put_back(request: Request, number: str, csrf: str = Form(""), item: str = Form("")):
+    def item_put_back(request: Request, number: str, csrf: str = Form(""), item: str = Form(""), order: str = Form("")):
         require_csrf(request, csrf)
         found(store.put_back, request.state.user, _number(number), _number(item))
-        return to_project(_number(number), f"#item-{_number(item)}")
+        return to_project(_number(number), order, item=_number(item))
 
     return mine

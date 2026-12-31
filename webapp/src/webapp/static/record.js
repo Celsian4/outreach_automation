@@ -454,7 +454,7 @@
       all(".result.passage .see-page").forEach(function (button) {
         var passage = button.getAttribute("data-passage");
         if (passages.indexOf(passage) < 0) return;
-        ask(null, true, passage).then(function (answer) {
+        ask(null, true, passage, button.getAttribute("data-q")).then(function (answer) {
           answer.passage = passage;
           refresh(button.closest(".result"), answer);
         }).catch(function () { /* right again when the page is opened next */ });
@@ -689,9 +689,9 @@
       look(view);
     }
 
-    function ask(page, quick, passage) {
+    function ask(page, quick, passage, words) {
       var address = "/record/pane?p=" + encodeURIComponent(passage || state.passage) +
-                    "&q=" + encodeURIComponent((state && state.q) || pane.getAttribute("data-q") || "") +
+                    "&q=" + encodeURIComponent((passage ? words : state.q) || pane.getAttribute("data-q") || "") +
                     (page === null ? "" : "&page=" + page) + (quick ? "&quick=1" : "");
       return window.fetch(address, {credentials: "same-origin"}).then(function (response) {
         if (!response.ok) throw new Error("status " + response.status);
@@ -753,6 +753,7 @@
   function setUpSaving() {
     if (!window.fetch) return;                                     // the link opens the same box as a page
     var open = null;                                               // {link, box}: one at a time
+    var asked = 0;                                                 // only the box asked for last is opened
 
     function close(refocus) {
       if (!open) return;
@@ -777,6 +778,7 @@
     function start(link) {
       if (open && open.link === link) { close(true); return; }
       if (link.getAttribute("aria-busy") === "true") return;
+      var mine = ++asked;
       link.setAttribute("aria-busy", "true");
       window.fetch(link.href + "&part=1", {credentials: "same-origin"})
         .then(function (response) {
@@ -784,9 +786,10 @@
           return response.text();
         })
         .then(function (html) {
+          link.removeAttribute("aria-busy");
+          if (mine !== asked) return;
           var box = drawn(html);
           close(false);
-          link.removeAttribute("aria-busy");
           link.setAttribute("aria-expanded", "true");
           link.closest(".cite").insertAdjacentElement("afterend", box);
           open = {link: link, box: box};
@@ -794,7 +797,10 @@
           if (first) first.focus({preventScroll: true});
           box.scrollIntoView({block: "nearest"});
         })
-        .catch(function () { window.location.assign(link.href); });
+        .catch(function () {
+          link.removeAttribute("aria-busy");
+          if (mine === asked) window.location.assign(link.href);
+        });
     }
 
     document.addEventListener("click", function (event) {
@@ -830,6 +836,10 @@
         })
         .catch(function () {
           mine.busy = false;
+          if (open !== mine) {                                     // closed meanwhile: say so where it was
+            mine.link.closest(".cite").insertAdjacentElement("afterend", el("p", "message error", "This passage couldn't be saved. Reload the page and try again."));
+            return;
+          }
           var line = mine.box.querySelector(".save-failed") || mine.box.insertBefore(el("p", "message error save-failed"), mine.box.firstChild);
           line.textContent = "This couldn't be saved. Reload the page and try again.";
         });
@@ -857,25 +867,36 @@
       });
       form.addEventListener("submit", function (event) {
         event.preventDefault();
-        var sent = area.value, body = new URLSearchParams(new FormData(form));
+        var sent = area.value, focused = document.activeElement === button, body = new URLSearchParams(new FormData(form));
         body.set("part", "1");
-        button.disabled = true;
+        button.disabled = true;                                    // which takes the keyboard's focus off it
         window.fetch(form.getAttribute("action"), {method: "POST", body: body, credentials: "same-origin", redirect: "error"})
           .then(function (response) {
-            return response.json().then(function (answer) { return {ok: response.ok, text: answer.message}; });
+            return response.json().then(function (answer) { return {ok: response.ok, text: answer.message, base: answer.base}; });
           })
           .then(function (got) {
             button.disabled = false;
-            if (got.ok) area.setAttribute("data-kept", sent);
-            if (got.ok && !changed(form) && document.activeElement === button) area.focus({preventScroll: true});
+            if (got.ok) {
+              area.setAttribute("data-kept", sent);
+              form.querySelector("input[name=base]").value = got.base;
+            }
             button.hidden = !changed(form);
+            if (focused && (!document.activeElement || document.activeElement === document.body)) {
+              (button.hidden ? area : button).focus({preventScroll: true});
+            }
             said.textContent = got.text;
           })
           .catch(function () {
             button.disabled = false;
+            if (focused) button.focus({preventScroll: true});
             said.textContent = "This couldn't be saved. Copy your note, reload the page and try again.";
           });
       });
+    });
+    window.addEventListener("pageshow", function () {              // after Back, with what was typed put back in
+      window.setTimeout(function () {
+        forms.forEach(function (form) { form.querySelector("button").hidden = !changed(form); });
+      }, 0);
     });
     window.addEventListener("beforeunload", function (event) {
       if (forms.some(changed)) { event.preventDefault(); event.returnValue = ""; }
