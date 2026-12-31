@@ -744,3 +744,19 @@ Carter asked for a "project" file to save passages to and go back to later. Code
 - Projects Ruling (joined texts): a joined text and one of its passages are different things to save, and the button speaks only of the very text it stands under. Cost if wrong: a passage already saved alone isn't pointed out under a joined text that holds it.
 - Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
 - Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).
+
+## Passages in a row as one text (2026-12-31)
+
+Carter asked that a result's passages be shown as "a singular piece of text" with "a singular citation", paragraphs kept. Design: `docs/superpowers/specs/2026-12-31-joined-passages-design.md`. Code: `crecsearch/joined.py`, `citations.span`, `edits.py`, `corrections.Row`/`split`/`save_joined`; `webapp/search.py` (`shown_runs`, `joined_excerpt`, `cards_view`), `pagepane.py`, `corrections.py`. Not yet confirmed by Carter.
+
+- J1: Ruling: only passages whose numbers follow each other are joined; one off-topic passage between two matches keeps them apart — Carter asked about passages shown together, and filling a gap would show text the search did not pick — cost if wrong: a setting to bridge a gap of one.
+- J2: Ruling: the index is not changed. Whether two passages that only touch are one paragraph is worked out by cutting both readings again with the index's own rules; when both cut the same it is read as one paragraph (right about four times in five on the scanned fixtures) — cost if wrong: a paragraph break is missing or extra at such a place; exact needs the index to record it at build time.
+- J3: Ruling: the joined citation is made from the stored citations by replacing the pages, not from the unit's facts — one rule for every source, and a citation Carter corrected by hand upstream is kept — when the two citations differ in more than their pages, the passages stay separate.
+- J4: Ruling: joined texts show everything from the first passage's excerpt to the last one's (`search_join_excerpt` = between), so a result can be three passages long — Carter asked for one text; "…" in its middle is not one text — cost if wrong: one setting, "only an excerpt of each passage".
+- J5: Ruling: in a joined text a passage's excerpt is taken from the part that is its own, after the paragraph it repeats — otherwise the last passage is often shown only by the paragraph the one before already has.
+- J6: Ruling: paragraph breaks are shown everywhere passages are shown (`white-space: pre-line` on the quotes) — they were in the text all along.
+- J7: Ruling: a correction of a joined text is saved passage by passage as one correction (one entry on the Corrections page, undone as one), named by the first passage it changed — the record and the index stay as they were built.
+- J8: Ruling: how passages meet is worked out from the texts as first read, not as corrected — a correction changes word counts, and the cutting rules count words.
+- J9: Ruling: a change exactly where two passages only touch is refused with its reason when it is the only change, and dropped with a note when it comes with others — neither passage can hold it.
+- J10: Ruling: the page pane and Correct the text take any stretch of up to 10 passages of one debate (`corrections.MAX_JOINED`); the results page asks for at most 3.
+- Not built: the Whole debate page still lists passages one by one, repeats included; `crecsearch search` in the terminal is unchanged.
