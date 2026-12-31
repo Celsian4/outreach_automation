@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
+from crecsearch.search import MAX_RUN_LENGTH
 from templatemerge.fonts import FontError, parse_font
 from templatemerge.msgfile import FileAdapter
 from templatemerge.workbook import WorkbookError, write_starter
@@ -71,6 +72,8 @@ SETTING_MAX = {
     "search_results": 200,
     "search_focus_pct": 100,
     "search_match_threshold_pct": 100,
+    "search_run_length": MAX_RUN_LENGTH,
+    "search_run_weight_pct": 100,
     "search_year_from": 2100,
     "search_slow_ms": 600000,
     "update_hour": 23,
@@ -85,7 +88,7 @@ SETTING_MAX = {
 }
 # Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, no year limit,
 # no past searches kept).
-SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
+SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "search_run_weight_pct": 0, "update_hour": 0,
                "search_year_from": 0, "search_year_to": 0, "search_slow_ms": 100,
                "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
                "search_page_wait_s": 5}
@@ -134,6 +137,8 @@ SETTING_LABELS = {
     "search_results": "Record search: results shown at a time",
     "search_focus_pct": "Record search: percent weight on the best passage (the rest is debate focus)",
     "search_match_threshold_pct": "Record search: a passage matches at this percent of the best score",
+    "search_run_length": "Record search: neighboring passages also scored together (1 = each passage on its own)",
+    "search_run_weight_pct": "Record search: percent of the meaning weight that goes to neighboring passages together",
     "search_year_from": "Record search: first year filled in on the form (0 = no limit)",
     "search_year_to": "Record search: last year filled in on the form (0 = no limit)",
     "search_keep": "Record search: most results kept for one search",

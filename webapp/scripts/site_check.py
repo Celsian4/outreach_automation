@@ -175,7 +175,9 @@ def main(argv=None) -> int:
         settings = record.settings()
         engine = SearchSettings(meaning_pct=int(settings["search_meaning_pct"]), candidates=int(settings["search_candidates"]),
                                 results=int(settings["search_results"]), focus_pct=int(settings["search_focus_pct"]),
-                                threshold_pct=int(settings["search_match_threshold_pct"]))
+                                threshold_pct=int(settings["search_match_threshold_pct"]),
+                                run_length=int(settings["search_run_length"]),
+                                run_weight_pct=int(settings["search_run_weight_pct"]))
         report["settings"] = {name: value for name, value in settings.items() if name.startswith("search_")}
         ix = Index(index, readonly=True)
         try:
@@ -409,8 +411,11 @@ def _against_before(before: Path, out: Path, index: Path, questions, tabs, engin
     with that copy's crecsearch on its path, given the vectors this process's model made) and
     through this code's, and compare what each returns and how long it takes."""
     import numpy as np
-    from dataclasses import asdict
+    from dataclasses import asdict, replace
 
+    # neighbours together is newer than the code before: both sides search without it
+    engine = replace(engine, run_length=1)
+    engine_for_before = {k: v for k, v in asdict(engine).items() if not k.startswith("run_")}
     source = before / "crecsearch" / "src"
     say(f"2b. The same searches through the code in {before} ...")
     if not (source / "crecsearch" / "search.py").exists():
@@ -419,7 +424,7 @@ def _against_before(before: Path, out: Path, index: Path, questions, tabs, engin
     vectors = {q: np.asarray(embedder.query(q), dtype=np.float32).tolist() for q in questions}
     job, answer, driver = out / "before-job.json", out / "before-answer.json", out / "before_driver.py"
     job.write_text(json.dumps({"index": str(index), "questions": list(questions), "tabs": tabs,
-                               "settings": asdict(engine), "vectors": vectors}))
+                               "settings": engine_for_before, "vectors": vectors}))
     driver.write_text(_BEFORE_DRIVER)
     answer.unlink(missing_ok=True)
     done = subprocess.run([sys.executable, str(driver), str(job), str(answer)], env={**os.environ, "PYTHONPATH": str(source)})

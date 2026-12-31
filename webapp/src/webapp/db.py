@@ -27,6 +27,8 @@ DEFAULTS = {
     "search_results": "25",
     "search_focus_pct": "50",
     "search_match_threshold_pct": "60",
+    "search_run_length": "1",          # neighbouring passages also scored together (1: off)
+    "search_run_weight_pct": "50",
     "search_year_from": "0",
     "search_slow_ms": "3000",
     "update_hour": "3",
