@@ -45,6 +45,10 @@ DEFAULTS = {
     "search_excerpt_chars": "300",
     "search_page_wait_s": "120",
     "search_corrector_name": "Carter",  # who a correction is by on a site without accounts
+    # the order results start in: "relevance" (best match), "oldest", "newest", "chamber" or "source";
+    # the second sets the order of results level on the first
+    "search_sort": "relevance",
+    "search_sort_then": "relevance",
 }
 
 _SCHEMA = """

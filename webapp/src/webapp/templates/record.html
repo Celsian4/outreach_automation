@@ -10,6 +10,8 @@
   </div>
   <p class="ask-hint">Put words in quotes to see only passages that have them.</p>
   {% if results is not none and results.tab %}<input type="hidden" name="tab" value="{{ results.tab }}">{% endif %}
+  {% for name, value in form.carry %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+  {% endfor %}
   <div class="filters">
     <details class="menu" id="sources-menu" data-need="Choose at least one source to search in.">
       <summary><span class="what">Search in</span> <span class="value" id="sources-summary">{{ form.source_summary }}</span></summary>
@@ -154,6 +156,20 @@
       <a id="export" href="{{ results.export }}">Export to Excel</a>
     </p>
   </div>
+  {% if results.sort %}
+  <div class="sort" id="sort">
+    {% for menu in results.sort %}
+    <details class="menu sort-menu">
+      <summary><span class="what">{{ menu.what }}</span> <span class="value">{{ menu.value }}</span></summary>
+      <div class="panel sort-panel">
+        {% for option in menu.options %}
+        <a href="{{ option.href }}"{% if option.current %} aria-current="true"{% endif %}>{{ option.label }}</a>
+        {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div id="cards" class="cards">
   {% with cards = results.cards %}{% include "_record_results.html" %}{% endwith %}
   </div>
