@@ -24,12 +24,12 @@ import sqlite3
 import threading
 from contextlib import closing
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 import numpy as np
 
+from crecsearch.edits import moved as _moved
 from crecsearch.embed import quantize
 from crecsearch.index import DB_NAME, LOCK_NAME, Index, IndexBusy, IndexMissing
 from crecsearch.model import Passage
@@ -45,9 +45,7 @@ NO_WRITE = "The index can't be changed right now. The correction is saved and wi
 NO_INDEX = "The index isn't here right now. The correction is saved and will be added later."
 NO_MODEL = "The search model isn't available. The correction is saved and will be added later."
 _CHUNK = 500
-_LONG = 2000            # words and spaces: longer texts are compared less closely, or it takes seconds
 _EMBED = 64             # passages embedded and written at a time
-_TOKEN = re.compile(r"\s+|[^\W_]+|.", re.S)
 _applying = threading.Lock()
 log = logging.getLogger(__name__)
 
@@ -169,46 +167,6 @@ def _shared(first: str, second: str) -> int:
             if whole:
                 return size if len(second[:size].split()) >= SHARED_WORDS else 0
     return 0
-
-
-def _moved(old: str, new: str, at: int, *, shared_after: bool) -> int | None:
-    """Where character `at` of `old` is in `new`; None when an edit runs across it. Words added
-    exactly there belong to the shared side, unless they are a paragraph of their own."""
-    kept_before = new.startswith(old[:at])
-    kept_after = len(new) >= len(old) - at and new.endswith(old[at:])
-    if kept_before and kept_after and len(new) >= len(old):     # nothing changed but words added right here
-        end = len(new) - (len(old) - at)
-        return at if shared_after != ("\n\n" in new[at:end]) else end
-    if kept_before:
-        return at
-    if kept_after:
-        return len(new) - (len(old) - at)
-    a, b = _TOKEN.findall(old), _TOKEN.findall(new)             # changes on both sides: line up the words
-    starts_a, starts_b = [0], [0]
-    for tokens, starts in ((a, starts_a), (b, starts_b)):
-        for token in tokens:
-            starts.append(starts[-1] + len(token))
-    if at not in starts_a:
-        return None
-    pos = starts_a.index(at)
-    head = tail = 0                                             # what is the same at both ends needs no comparing
-    while head < min(len(a), len(b)) and a[head] == b[head]:
-        head += 1
-    while tail < min(len(a), len(b)) - head and a[-1 - tail] == b[-1 - tail]:
-        tail += 1
-    end_a, end_b = len(a) - tail, len(b) - tail
-    steps = [("equal", 0, head, 0, head), ("equal", end_a, len(a), end_b, len(b))]
-    steps += [(tag, i1 + head, i2 + head, j1 + head, j2 + head) for tag, i1, i2, j1, j2 in
-              SequenceMatcher(None, a[head:end_a], b[head:end_b], autojunk=len(a) > _LONG).get_opcodes()]
-    spots: list[int] = []
-    for tag, i1, i2, j1, j2 in steps:
-        if tag == "equal" and i1 <= pos <= i2:
-            spots.append(j1 + pos - i1)
-        elif tag != "equal" and i1 < pos < i2:
-            return None
-        elif tag != "equal" and pos in (i1, i2):
-            spots += [j1] * (pos == i1) + [j2] * (pos == i2)
-    return starts_b[min(spots) if shared_after else max(spots)] if spots else None
 
 
 def carry_edit(old: str, new: str, neighbour: str, side: str) -> str | None:

@@ -932,6 +932,13 @@ class Index:
             "SELECT p.id FROM debates d JOIN passages p ON p.debate = d.id "
             "WHERE d.debate_id=? ORDER BY p.ordinal", (debate_id,))]
 
+    def stretch(self, debate_id: str, first: int, last: int) -> list[Passage]:
+        """A debate's passages numbered `first` to `last` (their `ordinal`), in order."""
+        return [_passage(row) for row in self.conn.execute(
+            f"SELECT {', '.join('p.' + c.strip() for c in _PASSAGE_COLS.split(','))} FROM debates d "
+            "JOIN passages p ON p.debate = d.id WHERE d.debate_id=? AND p.ordinal BETWEEN ? AND ? "
+            "ORDER BY p.ordinal", (debate_id, first, last))]
+
     def debate_totals(self, debate_ids: Iterable[str]) -> dict[str, int]:
         """{debate_id: number of passages}, one grouped indexed query per 500 ids; unknown ids left out."""
         ids = list(dict.fromkeys(debate_ids))
