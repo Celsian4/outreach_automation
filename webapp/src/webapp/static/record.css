@@ -20,7 +20,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.5 var(--sans); }
 a { color: var(--link); }
 a:hover { color: #12335f; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -195,6 +195,17 @@ input[type="range"]::-moz-range-thumb { box-sizing: border-box; width: 26px; hei
 .actions a, .linklike { display: inline-flex; align-items: center; min-height: 44px; }
 .linklike { background: none; border: 0; padding: 0; color: var(--link); text-decoration: underline; }
 .linklike:hover { color: #12335f; }
+/* the order of the results: Sort by and then by, each a menu of links to the same search */
+.sort { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sort-panel { min-width: 100%; padding: 6px 0; white-space: nowrap; }
+.sort-panel a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 20px 0 16px; color: var(--ink);
+                font-size: 15px; text-decoration: none; }
+.sort-panel a::before { content: ""; flex: none; width: 6px; height: 11px; margin: -3px 3px 0 3px; transform: rotate(45deg);
+                        border-right: 2px solid transparent; border-bottom: 2px solid transparent; }
+.sort-panel a[aria-current]::before { border-color: var(--navy); }   /* a tick beside the order in use */
+.sort-panel a[aria-current] { font-weight: 600; }
+.sort-panel a:hover, .sort-panel a:focus-visible { background: var(--band); color: var(--ink); }
+.sort-panel a:focus-visible { outline-offset: -3px; }
 .cards { display: flex; flex-direction: column; gap: 16px; }
 .result { border: 2px solid var(--line); border-radius: 10px; padding: 16px 18px; background: #fff; display: flex;
           flex-direction: column; gap: 8px; }
@@ -285,6 +296,13 @@ main.plain .stack label { display: flex; flex-direction: column; gap: 4px; }
 main.plain .stack label.tick { flex-direction: row; align-items: center; gap: 10px; }
 main.plain input:not([type="checkbox"]) { min-height: 44px; max-width: 100%; padding: 8px 12px; background: #fff;
                                           border: 1px solid var(--navy); border-radius: 8px; }
+main.plain select { appearance: none; -webkit-appearance: none; min-height: 44px; max-width: 100%; padding: 8px 40px 8px 12px;
+                    background: #fff; border: 1px solid var(--navy); border-radius: 8px; cursor: pointer;
+                    /* the arrow, drawn here: the page may load no image from outside its own files */
+                    background-image: linear-gradient(45deg, transparent 50%, var(--navy) 50%),
+                                      linear-gradient(135deg, var(--navy) 50%, transparent 50%);
+                    background-position: calc(100% - 21px) 50%, calc(100% - 15px) 50%; background-size: 6px 6px;
+                    background-repeat: no-repeat; }
 main.plain button { align-self: flex-start; min-height: 44px; padding: 0 18px; background: var(--navy); color: #fff; border: 0;
                     border-radius: 8px; font-weight: 600; }
 main.plain table { width: 100%; border-collapse: collapse; }

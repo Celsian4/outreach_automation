@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -8,7 +9,8 @@ import pytest
 from crecsearch import search as search_mod
 from crecsearch.embed import quantize
 from crecsearch.index import Index
-from crecsearch.search import Filters, SearchResult, SearchSettings, open_page, rank, search
+from crecsearch.search import (Filters, RankedDebate, SearchResult, SearchSettings, in_order, open_page, rank,
+                               search)
 from crecsearch.testing import factories as f
 from crecsearch.testing.fakes import FakeEmbedder
 
@@ -554,5 +556,137 @@ def test_a_phrase_lights_up_whole_and_its_words_alone_do_not(tmp_path, emb):
         assert [text[a:b] for a, b in p.highlight] == ["Free Silver", "coinage"]
         assert [text[a:b] for a, b in p.phrases] == ["Free Silver"]
         assert search(ix, emb, "coinage", filters=ALL, settings=SETTINGS).debates[0].passages[0].phrases == []
+    finally:
+        ix.close()
+
+
+# ---- the kept list in another order ---------------------------------------------------------
+
+_SIX = {  # debate: (day, chamber, source)
+    "A-d0": (date(1900, 5, 1), "senate", "CREC"),
+    "B-d0": (date(1890, 1, 1), "house", "CREC"),
+    "C-d0": (date(1870, 3, 3), "senate", "GLOBE"),
+    "D-d0": (date(1870, 3, 3), "house", "GLOBE"),
+    "E-d0": (date(1900, 5, 1), "house", "CREC"),
+    "F-d0": (date(1895, 7, 4), "extensions", "CREC"),
+}
+
+
+def _six(tmp_path, emb):
+    """Six one-passage debates on the wool tariff: three days, three chambers, two sources."""
+    units = [(f.unit(name[0], source=source, day=day, chamber=chamber, edition="bound"),
+              [[f"wool tariff {'wool ' * i}{filler('s', i, 2 + i)}"]])
+             for i, (name, (day, chamber, source)) in enumerate(_SIX.items())]
+    ix = build(tmp_path / "h", units, emb)
+    ranking = rank(ix, emb, "wool tariff", filters=ALL, settings=SETTINGS)
+    assert sorted(d.debate_id for d in ranking.debates) == sorted(_SIX)
+    return ix, ranking
+
+
+def _order(ranking) -> list[str]:
+    return [d.debate_id for d in ranking.debates]
+
+
+def _best_first(ranking, key) -> list[str]:
+    """The ranking's debates by `key`, the ones level on it left best match first."""
+    return sorted(_order(ranking), key=key)   # sorted() keeps the order of equals
+
+
+def test_oldest_and_newest_first_leave_a_day_s_debates_best_match_first(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        oldest, newest = in_order(ix, r, ["oldest"]), in_order(ix, r, ["newest"])
+        assert _order(oldest) == _best_first(r, lambda d: _SIX[d][0])
+        assert _order(newest) == _best_first(r, lambda d: -_SIX[d][0].toordinal())
+        assert [_SIX[d][0].year for d in _order(oldest)] == [1870, 1870, 1890, 1895, 1900, 1900]
+        assert [_SIX[d][0].year for d in _order(newest)] == [1900, 1900, 1895, 1890, 1870, 1870]
+        best = _order(r)   # the two of one day keep the order they were ranked in, either way round
+        for order in (_order(oldest), _order(newest)):
+            assert (order.index("C-d0") < order.index("D-d0")) == (best.index("C-d0") < best.index("D-d0"))
+            assert (order.index("A-d0") < order.index("E-d0")) == (best.index("A-d0") < best.index("E-d0"))
+    finally:
+        ix.close()
+
+
+def test_a_list_in_another_order_is_the_same_list_and_opens_the_same(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        oldest = in_order(ix, r, ["oldest"])
+        assert set(oldest.debates) == set(r.debates) and len(oldest.debates) == 6
+        assert replace(oldest, debates=r.debates) == r   # nothing else about the search changes
+        as_ranked = {h.debate.debate_id: h for h in open_page(ix, r, 0, 6)[0]}
+        opened = open_page(ix, oldest, 0, 4)[0] + open_page(ix, oldest, 4, 4)[0]
+        assert [h.debate.debate_id for h in opened] == _order(oldest)
+        assert all(h == as_ranked[h.debate.debate_id] for h in opened)
+    finally:
+        ix.close()
+
+
+def test_chambers_and_sources_come_in_the_order_asked_for_then_by_name(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        by_chamber = in_order(ix, r, ["chamber"], chambers=("senate", "house"))
+        assert [_SIX[d][1] for d in _order(by_chamber)] == ["senate"] * 2 + ["house"] * 3 + ["extensions"]
+        assert _order(by_chamber) == _best_first(r, lambda d: ("senate", "house", "extensions").index(_SIX[d][1]))
+        unnamed = in_order(ix, r, ["chamber"])   # no order given: by name
+        assert [_SIX[d][1] for d in _order(unnamed)] == ["extensions"] + ["house"] * 3 + ["senate"] * 2
+        by_source = in_order(ix, r, ["source"], sources=("GLOBE", "CREC"))
+        assert [_SIX[d][2] for d in _order(by_source)] == ["GLOBE"] * 2 + ["CREC"] * 4
+        assert _order(by_source) == _best_first(r, lambda d: _SIX[d][2] != "GLOBE")
+    finally:
+        ix.close()
+
+
+def test_a_second_level_orders_the_debates_level_on_the_first(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        chambers = ("senate", "house", "extensions")
+        chamber_then_oldest = in_order(ix, r, ["chamber", "oldest"], chambers=chambers)
+        assert _order(chamber_then_oldest) == ["C-d0", "A-d0", "D-d0", "B-d0", "E-d0", "F-d0"]
+        oldest_then_chamber = in_order(ix, r, ["oldest", "chamber"], chambers=chambers)
+        assert _order(oldest_then_chamber) == ["C-d0", "D-d0", "B-d0", "F-d0", "A-d0", "E-d0"]
+        source_then_newest = in_order(ix, r, ["source", "newest"], sources=("CREC", "GLOBE"))
+        assert _order(source_then_newest)[:2] in (["A-d0", "E-d0"], ["E-d0", "A-d0"])
+        assert _order(source_then_newest)[2:4] == ["F-d0", "B-d0"]
+        assert set(_order(source_then_newest)[4:]) == {"C-d0", "D-d0"}
+    finally:
+        ix.close()
+
+
+@pytest.mark.parametrize("by", [[], ["relevance"], ["no-such-order"], [""], ["relevance", "nonsense"]])
+def test_no_order_asked_for_leaves_the_list_best_match_first(tmp_path, emb, by):
+    ix, r = _six(tmp_path, emb)
+    try:
+        assert in_order(ix, r, by) is r
+    finally:
+        ix.close()
+
+
+def test_names_that_are_no_order_are_passed_over(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        assert in_order(ix, r, ["relevance", "oldest", "?"]) == in_order(ix, r, ["oldest"])
+    finally:
+        ix.close()
+
+
+def test_a_debate_gone_since_the_ranking_goes_last(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        gone = RankedDebate(debate_id="GONE-d0", score=2.0, matched=1, total=1, hits=((1.0, 10 ** 6),))
+        with_gone = replace(r, debates=(gone, *r.debates))
+        for by in (["oldest"], ["newest"], ["chamber"], ["source", "oldest"]):
+            ordered = in_order(ix, with_gone, by)
+            assert _order(ordered)[-1] == "GONE-d0" and _order(ordered)[:-1] == _order(in_order(ix, r, by))
+        assert len(open_page(ix, in_order(ix, with_gone, ["oldest"]), 0, 10)[0]) == 6
+    finally:
+        ix.close()
+
+
+def test_an_empty_list_has_no_order_to_change(tmp_path, emb):
+    ix, r = _six(tmp_path, emb)
+    try:
+        none = rank(ix, emb, "", filters=ALL, settings=SETTINGS)
+        assert in_order(ix, none, ["oldest"]).debates == ()
     finally:
         ix.close()

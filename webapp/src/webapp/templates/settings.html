@@ -17,7 +17,12 @@
   <label class="tick"><input type="checkbox" name="{{ f.name }}" value="1"{% if f.value == "1" %} checked{% endif %}> {{ f.label }}</label>
   {% else %}
   <label>{{ f.label }}
-    {% if f.kind == "number" %}
+    {% if f.kind == "choice" %}
+    <select name="{{ f.name }}">
+      {% for value, text in f.choices %}<option value="{{ value }}"{% if f.value == value %} selected{% endif %}>{{ text }}</option>
+      {% endfor %}
+    </select>
+    {% elif f.kind == "number" %}
     <input name="{{ f.name }}" type="number" min="{{ f.min }}" max="{{ f.max }}" step="1" value="{{ f.value }}" required>
     {% else %}
     <input name="{{ f.name }}" value="{{ f.value }}">

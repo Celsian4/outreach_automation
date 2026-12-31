@@ -701,6 +701,23 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 - Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
 - `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
 
+## Sorting the results (2026-12-30; Carter: "I want to be able to sort by multiple things; such as relevance, date, etc." and "Chamber and source are good as well.")
+- S1: Ruling: "multiple things" is read both ways: a Sort by menu (best match, oldest first, newest first, chamber, source) and a second "then by" menu for the results that tie on the first (chamber, then oldest first) — told to Carter before building — cost if wrong: one small menu Carter did not need.
+- S2: Ruling: sorting puts in order the best matches the search kept (`search_keep`, 500), without searching again; the results line says so ("1 to 25 of the 500 best matches, oldest first") — a search finds at most about a thousand debates, and the weakest of them would lead a list by date — cost if wrong: a debate ranked below the kept ones is in no order of the list.
+- S3: Ruling: results that tie on every order asked for stay best match first; two debates of one day are not put in page order — cost if wrong: a day's debates read out of their order in the volume.
+- S4: Ruling: chambers come as the form lists them (Senate, House, Extensions of Remarks, then the rest by name), kinds of statute as the form's menu does, sources as the Search in menu does (debates first, then by first year covered); none can be reversed — cost if wrong: none, an order is one more entry in `crecsearch.search.SORTS`.
+- S5: Ruling: on a tab that is not of debates the chamber entry reads "Kind of statute" — the same stored field, as on the form — cost if wrong: none.
+- S6: Ruling: a second order that cannot apply is passed over without a message: anything after best match, a date after a date, an order after itself — cost if wrong: none.
+- S7: Ruling: the order is in the address (`sort`, `then`), so the tabs, the next results, Copy all citations and Export to Excel follow it, and a new search from the form stays in it; the order a page starts in is two settings (`search_sort`, `search_sort_then`) — cost if wrong: a new search opens by date where Carter expected best match (one click, and the line says the order).
+- S8: Ruling: a change of order is not another past search, and a past search opens in the settings' order — cost if wrong: Carter sets the order again after opening a past search.
+- S9: Ruling: Compare settings stays best match first — it compares rankings — cost if wrong: none.
+- Not built: `crecsearch search` in the terminal has no sort option (`in_order` is there for it).
+- Sort review (2026-12-30, a separate reviewer on 1523e57..e6b1741): ready to merge, nothing Critical or Important. Fixed: the Settings label says its second order is also used when another order is picked on the page; a test pins the next results and the spreadsheet when the order comes from Settings alone.
+- Sort review: Ruling: a pair of settings that cannot apply (oldest, then newest) is saved and passed over, not refused — the second still serves when another first order is picked — cost if wrong: none.
+- Sort review: minor (deferred): choosing an order reloads the page at its top, as a change of tab does; at phone width that is a scroll back down to the results.
+- Sort review: minor (deferred): the facts a list is sorted by are read again for each page of it (2 to 4 ms for 500 debates); worth keeping only if `search_keep` grows a lot.
+- Sort review: S7 (a new search stays in the order on the page) is the one ruling to confirm with Carter.
+
 ## Saving passages to projects (2026-12-31)
 
 Carter asked for a "project" file to save passages to and go back to later. Code: `webapp/projects.py`.
