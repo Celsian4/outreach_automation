@@ -263,6 +263,23 @@ def test_search_settings_editable_and_validated(rec, data_dir):
                                               search_match_threshold_pct="100")).status_code == 303
 
 
+def test_neighbors_together_is_a_setting_and_a_changed_one_searches_again(rec, monkeypatch):
+    asked = []
+    real = ws.search_mod.rank
+    monkeypatch.setattr(ws.search_mod, "rank", lambda *a, settings, **kw: asked.append(settings) or real(*a, settings=settings, **kw))
+    assert "neighboring passages also scored together" in rec.get("/settings").text
+    results(rec, q="wool tariff")
+    results(rec, q="wool tariff")                                  # the kept list answers
+    assert {(s.run_length, s.run_weight_pct) for s in asked} == {(1, 50)}
+    for values in ({"search_run_length": "3"}, {"search_run_length": "3", "search_run_weight_pct": "80"}):
+        asked.clear()
+        set_settings(rec, **values)
+        results(rec, q="wool tariff")
+        assert {(s.run_length, s.run_weight_pct) for s in asked} == {(3, int(values.get("search_run_weight_pct", 50)))}
+    for bad in ({"search_run_length": "0"}, {"search_run_length": "11"}, {"search_run_weight_pct": "101"}):
+        assert post(rec, "/settings", **full_form(**bad)).status_code == 400, bad
+
+
 def test_search_settings_change_results(rec):
     both = "wool tariff nothing relevant"
     assert results(rec, q=both).text.count(CARD) == 2

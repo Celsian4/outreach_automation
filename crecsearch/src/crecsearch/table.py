@@ -130,6 +130,15 @@ class PassageTable:
         debates = self._debate_of[rowids]
         return rowids[debates > 0], debates[debates > 0]
 
+    def debate_rows(self, rowids: np.ndarray) -> np.ndarray:
+        """A number for the debate of each passage, the same for two passages of one debate; 0 for a
+        rowid the table does not hold."""
+        rowids = np.asarray(rowids, dtype=np.int64)
+        out = np.zeros(len(rowids), dtype=self._debate_of.dtype)
+        known = (rowids >= 0) & (rowids < len(self._debate_of))
+        out[known] = self._debate_of[rowids[known]]
+        return out
+
     def facts(self, rowids: Iterable[int]) -> dict[int, tuple[str, str]]:
         """{passage rowid: (debate_id, chamber)}; unknown rowids are left out (as `Index.passage_facts`)."""
         rowids, debates = self._held(rowids)

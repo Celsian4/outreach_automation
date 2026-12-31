@@ -1,7 +1,7 @@
 """Compare settings: one search ranked under two sets of search settings, side by side.
 
-The four settings that decide a ranking (the match cutoff, the weight on meaning, the weight on
-the best passage, the passages considered) are read for a side A and a side B from the address.
+The settings that decide a ranking (the match cutoff, the weight on meaning, the weight on the
+best passage, the passages considered, the neighboring passages scored together and their weight) are read for a side A and a side B from the address.
 Each list is ranked for this page only (never kept, never added to the past searches), and one
 side can be saved as the site's settings."""
 from __future__ import annotations
@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse
 
 from crecsearch import search as search_mod
 from crecsearch.index import IndexMissing
-from crecsearch.search import SearchSettings, Timings
+from crecsearch.search import MAX_RUN_LENGTH, SearchSettings, Timings
 
 from . import db
 from .search import (RecordSearch, _Helpers, _Problem, address, long_date, steps_line, tab_label, tab_slug)
@@ -24,10 +24,15 @@ FIELDS = (
     ("mix", "search_meaning_pct", "weight on meaning", 0, 100),
     ("focus", "search_focus_pct", "weight on the best passage", 0, 100),
     ("cand", "search_candidates", "passages considered", 1, 10_000),
+    ("run", "search_run_length", "number of neighboring passages", 1, MAX_RUN_LENGTH),
+    ("runw", "search_run_weight_pct", "weight on neighboring passages", 0, 100),
 )
 LABELS = {"cut": "Match cutoff, percent of the best score", "mix": "Weight on meaning, percent (the rest is exact words)",
           "focus": "Weight on the best passage, percent (the rest is how much of the debate matches)",
-          "cand": "Passages considered"}
+          "cand": "Passages considered",
+          "run": "Neighboring passages also scored together (1: each passage on its own)",
+          "runw": "Weight on neighbors together, percent of the weight on meaning"}
+LIMITS = {name: (low, high) for name, _setting, _label, low, high in FIELDS}
 SIDES = ("a", "b")
 B_CUTOFF = "90"   # what side B's cutoff starts at when its box is left blank
 CARRIED = ("source", "from", "to", "chamber", "kind", "idx", "per")   # the search's own choices, kept as they are
@@ -37,7 +42,7 @@ NOT_SAVED = "Nothing was saved"
 
 
 def read_sides(params, s: dict[str, str]) -> tuple[dict[str, dict[str, str]], _Problem | None]:
-    """Each side's four boxes as text ({"a": {"cut": "60", ...}, "b": ...}); a blank box is the
+    """Each side's boxes as text ({"a": {"cut": "60", ...}, "b": ...}); a blank box is the
     site's own setting (and 90 for side B's cutoff). The first box that is not a whole number in
     range is the problem."""
     shown: dict[str, dict[str, str]] = {}
@@ -85,6 +90,7 @@ def view(search: RecordSearch, params) -> tuple[dict, int]:
     shown, problem = read_sides(params, s)
     status, missing, facts = 200, None, None
     out = {"q": "", "sides": [], "same": None, "tabs": [], "problem": None, "labels": LABELS,
+           "limits": LIMITS,
            "carried": [(k, v) for k, v in params.multi_items() if k in CARRIED], "tab": params.get("tab", "")}
     try:
         ix, stamp = search.open()
@@ -119,7 +125,8 @@ def view(search: RecordSearch, params) -> tuple[dict, int]:
         for side in SIDES:
             v = {name: int(shown[side][name]) for name, *_rest in FIELDS}
             jobs.append((side, SearchSettings(meaning_pct=v["mix"], candidates=v["cand"], results=ask.per,
-                                              focus_pct=v["focus"], threshold_pct=v["cut"]),
+                                              focus_pct=v["focus"], threshold_pct=v["cut"], run_length=v["run"],
+                                              run_weight_pct=v["runw"]),
                          search.filters(ask, group)))
         try:
             ranked = search.rank_each(ix, ask.q, jobs, keep=keep, embed_on_each=True, present=facts.chambers)
