@@ -45,6 +45,11 @@ DEFAULTS = {
     "search_pane_pct": "0",           # how wide the page opens beside the results, in percent (0 = the standard width)
     "search_passages": "1",
     "search_excerpt_chars": "300",
+    # a result's passages that follow each other in the debate are shown as one text with one citation;
+    # of such a text: "between" (everything from its first match to its last) or "matches" (an
+    # excerpt around each match)
+    "search_join_passages": "1",
+    "search_join_excerpt": "between",
     "search_page_wait_s": "120",
     "search_corrector_name": "Carter",  # who a correction is by on a site without accounts
     # the order results start in: "relevance" (best match), "oldest", "newest", "chamber" or "source";

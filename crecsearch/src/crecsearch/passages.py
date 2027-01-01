@@ -356,16 +356,25 @@ def make_passages(paras: list[Para], cfg: "Config") -> list[tuple[str, str, str]
     half of `passage_words`. Paragraphs are separated by a blank line in the text."""
     target, lo, hi = (cfg.int("passage_words"), cfg.int("passage_min_words"),
                       cfg.int("passage_max_words"))
-    overlap = cfg.int("overlap_paragraphs")
     pieces: list[_Piece] = []
     for p in paras:
         if p.page is None:
             raise ValueError("a paragraph has no page")
         if p.text.strip():
             pieces.extend(_chunks(_Piece(p.text, p.page, p.breaks, False), target, hi))
-    out: list[tuple[str, str, str]] = []
-    total = sum(p.words for p in pieces)
-    start = done = lead = 0  # done: words in pieces[:start]; lead: overlap pieces at start
+    return [(_join(chosen), chosen[0].page, chosen[-1].page_end)
+            for chosen in _cut(pieces, target, lo, hi, cfg.int("overlap_paragraphs"))]
+
+
+def _cut(pieces: list[_Piece], target: int, lo: int, hi: int, overlap: int, *, lead: int = 0,
+         more_words: int = 0):
+    """The passages `make_passages` makes of `pieces`, one after the other, each as the pieces it
+    is made of. `lead`: how many of the first pieces are the overlap with a passage before them
+    (to go on from the middle of a debate); `more_words`: words that follow `pieces` unseen.
+    `crecsearch.joined` cuts a stretch of a debate again with this, to see how its passages met."""
+    pieces = list(pieces)
+    total = sum(p.words for p in pieces) + more_words
+    start = done = 0  # done: words in pieces[:start]; lead: overlap pieces at start
     while start < len(pieces):
         j, words = start, 0
         best = None  # the last cut at a sentence end with at least `lo` words, past the overlap
@@ -395,8 +404,7 @@ def make_passages(paras: list[Para], cfg: "Config") -> list[tuple[str, str, str]
         rest = total - done - words
         if 0 < rest < lo and words + rest <= hi:
             j = len(pieces)
-        chosen = pieces[start:j]
-        out.append((_join(chosen), chosen[0].page, chosen[-1].page_end))
+        yield pieces[start:j]
         if j >= len(pieces):
             break
         k = min(overlap, j - start - 1)
@@ -404,4 +412,3 @@ def make_passages(paras: list[Para], cfg: "Config") -> list[tuple[str, str, str]
             k -= 1
         done += words - sum(p.words for p in pieces[j - k:j])
         start, lead = j - k, k
-    return out

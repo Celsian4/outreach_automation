@@ -40,6 +40,9 @@ PER_PAGE = 50
 NOT_ALLOWED = "Your account isn't set up to correct text. Ask whoever runs this site."
 SAVED = "Saved. Searches now use the corrected text."
 SAVED_WITH = "Saved, here and in {n} neighboring passage{s} that repeat{v} the same paragraph. Searches now use the corrected text."
+SAVED_JOINED = "Saved in {n} passages. Searches now use the corrected text."
+NOT_WHOLE = (" A change at a place where two passages meet could not be kept: the index doesn't record whether "
+             "a new paragraph starts there.")
 WAITING = "Not in the search index yet."
 LEFT = "Not used: the index now holds a different reading of this passage."
 GONE = "Not used: this passage isn't in the index now."
@@ -96,6 +99,12 @@ class Corrections:
         found = self.store.effective(passages)
         return [replace(p, text=found[p.passage_id].text) for p in passages]
 
+    def first_read(self, passages: Sequence[Passage]) -> dict[str, str]:
+        """{passage id: its text as first read from the scan} for those of `passages` corrected
+        since: how passages meet is worked out from these (`crecsearch.joined.join`)."""
+        found = self.store.effective(passages)
+        return {pid: now.original for pid, now in found.items() if now.original is not None}
+
     def label(self, now: record.Effective) -> str | None:
         if now.who is None:
             return None
@@ -151,7 +160,10 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch, watch: 
         mine.watch()
 
     @app.post("/record/correct")
-    def correct(request: Request, csrf: str = Form(""), p: str = Form(""), base: str = Form(""), text: str = Form("")):
+    def correct(request: Request, csrf: str = Form(""), p: str = Form(""), to: str = Form(""), base: str = Form(""),
+                text: str = Form("")):
+        """`to`: the last of the passages in a row that `text` is the joined text of (the page
+        pane's `to`); without it, `text` is the one passage `p`."""
         require_csrf(request, csrf)
         if not mine.allowed(request):
             return JSONResponse({"message": NOT_ALLOWED}, 403)
@@ -160,8 +172,11 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch, watch: 
         except IndexMissing:
             raise HTTPException(404) from None
         try:
-            saved = record.correct(mine.store, ix, p, base, text, who=mine.name(request), at=mine.now())
-        except KeyError:
+            if to and to != p:
+                saved = record.correct_joined(mine.store, ix, p, to, base, text, who=mine.name(request), at=mine.now())
+            else:
+                saved = record.correct(mine.store, ix, p, base, text, who=mine.name(request), at=mine.now())
+        except (KeyError, ValueError):
             raise HTTPException(404) from None
         except record.Refused as exc:
             return JSONResponse({"message": str(exc)}, 409)
@@ -169,8 +184,11 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch, watch: 
             ix.close()
         out = mine.apply()
         others = len(saved.passages) - 1
-        message = SAVED if not others else SAVED_WITH.format(n=others, s="" if others == 1 else "s",
-                                                             v="s" if others == 1 else "")
+        if to and to != p:
+            message = (SAVED_JOINED.format(n=others + 1) if others else SAVED) + ("" if saved.whole else NOT_WHOLE)
+        else:
+            message = SAVED if not others else SAVED_WITH.format(n=others, s="" if others == 1 else "s",
+                                                                 v="s" if others == 1 else "")
         return JSONResponse({"message": message if out.done else out.reason, "applied": out.done,
                              "passages": list(saved.passages)})
 

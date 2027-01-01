@@ -95,11 +95,12 @@ SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "search_run_weigh
                "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
                "search_page_wait_s": 5, "search_page_sharp_px": 1100, "search_pane_pct": 0}
 PANE_PCT_LEAST = 20  # a narrower page can't be used (0 is the standard width)
-SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
+SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws", "search_join_passages")  # tick boxes, stored "0" or "1"
 SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")
 # one of a few named choices, as (stored value, what the page calls it); everything else is a whole number
 SETTING_CHOICES = {"search_sort": tuple(record_search.SORT_LABELS.items()),
-                   "search_sort_then": tuple(record_search.SORT_LABELS.items())}
+                   "search_sort_then": tuple(record_search.SORT_LABELS.items()),
+                   "search_join_excerpt": tuple(record_search.JOIN_EXCERPTS.items())}
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
@@ -158,6 +159,8 @@ SETTING_LABELS = {
                        "share (0 = the standard width, or 20 to 80; dragging the line between them changes it in your own browser)",
     "search_passages": "Record search: passages shown for each result",
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
+    "search_join_passages": "Record search: show passages that follow each other as one text with one citation",
+    "search_join_excerpt": "Record search: of passages shown as one text, show",
     "search_corrector_name": "Record search: name on corrections made on a site without accounts",
     "search_sort": "Record search: sort results by",
     "search_sort_then": "Record search: then sort by (for results that tie on the first; also used when you "
@@ -501,7 +504,7 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
             continue
         if name in SETTING_CHOICES:
             if text not in dict(SETTING_CHOICES[name]):
-                errors.append(f"{label}: choose one of the orders listed.")
+                errors.append(f"{label}: choose one of {'the orders' if name.startswith('search_sort') else 'those'} listed.")
             else:
                 values[name] = text
             continue

@@ -224,7 +224,7 @@ progress.focus-bar { appearance: none; -webkit-appearance: none; flex: none; wid
 .scanned { color: var(--warn); }
 p.scanned { margin: 0; font-size: 14px; }
 blockquote { margin: 4px 0; padding-left: 12px; border-left: 3px solid var(--line); font: 17px/1.5 var(--serif);
-             overflow-wrap: anywhere; }
+             overflow-wrap: anywhere; white-space: pre-line; }   /* pre-line: a blank line between paragraphs shows */
 mark { background: var(--mark); color: inherit; }
 .cite { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 15px; }
 .citation { font-weight: 600; }

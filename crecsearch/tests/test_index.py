@@ -785,6 +785,18 @@ def test_passage_rowids_uses_an_index(ix):
     assert plans and all("SCAN p" not in p and "SCAN passages" not in p for p in plans)
 
 
+def test_stretch_is_a_debates_passages_from_one_place_to_another(ix):
+    u, dps = f.unit_with(f.unit("U1"), ["a", "b", "c", "d"], ["e"])
+    ix.add(u, dps, f.vectors_for(dps))
+    assert [p.passage_id for p in ix.stretch("U1-d0", 1, 2)] == ["U1-d0-p1", "U1-d0-p2"]
+    assert [p.text for p in ix.stretch("U1-d0", 3, 9)] == ["d"]
+    assert [p.text for p in ix.stretch("U1-d0", -1, 0)] == ["a"]
+    assert ix.stretch("U1-d0", 2, 1) == [] and ix.stretch("nope", 0, 5) == []
+    plans = _plans(ix.conn, lambda: ix.stretch("U1-d0", 1, 2))
+    assert plans and all("SCAN p" not in p and "SCAN passages" not in p for p in plans)
+    assert any("passages_debate" in p for p in plans)
+
+
 def test_fts_equal_scores_order_by_rowid(ix):
     add(ix, f.unit("U1"), ["same wool text"] * 5)
     hits = ix.fts(["wool"], ALL, 10)

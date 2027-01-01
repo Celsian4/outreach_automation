@@ -633,7 +633,7 @@
 
     /* The passage in the page itself (the whole debate shows all of it; a result an excerpt). */
     function refresh(card, answer) {
-      if (!card) return;
+      if (!card || card.hasAttribute("data-joined")) return;       // see refreshJoined
       var button = all(".see-page", card).filter(function (b) { return b.getAttribute("data-passage") === answer.passage; })[0];
       var cite = button && button.closest(".cite"), said = cite && cite.previousElementSibling;
       if (!cite) return;
@@ -657,10 +657,33 @@
       });
     }
 
+    /* A project's texts that are made of several passages: only the site can put them together. */
+    function refreshJoined() {
+      var joined = all(".result[data-joined]");
+      if (!joined.length) return;
+      window.fetch(window.location.pathname + window.location.search, {credentials: "same-origin"})
+        .then(function (response) {
+          if (!response.ok) throw new Error("status " + response.status);
+          return response.text();
+        })
+        .then(function (html) {
+          var page = new DOMParser().parseFromString(html, "text/html");
+          joined.forEach(function (card) {
+            var now = page.getElementById(card.id);
+            if (!now) return;
+            ["blockquote", ".corrected"].forEach(function (part) {
+              card.querySelector(part).replaceWith(document.importNode(now.querySelector(part), true));
+            });
+          });
+        })
+        .catch(function () { /* right again when the page is opened next */ });
+    }
+
     function send(button) {
       var mine = state, draft = state.draft, form = new URLSearchParams();
       if (draft.saving) return;
       form.set("p", mine.passage);
+      if (mine.to) form.set("to", mine.to);                        // passages in a row, corrected as one text
       form.set("base", draft.base);
       form.set("csrf", draft.csrf);
       form.set("text", draft.value);
@@ -692,6 +715,7 @@
           mine.said = got.said.message;
           mine.fresh = true;
           refreshOthers(got.said.passages.slice(1));
+          refreshJoined();
           load(mine.page);
         })
         .catch(function () { failed("This couldn't be saved. Copy your text, reload the page and try again."); });
@@ -891,6 +915,7 @@
 
     function ask(page, quick, passage, words) {
       var address = "/record/pane?p=" + encodeURIComponent(passage || state.passage) +
+                    (!passage && state.to ? "&to=" + encodeURIComponent(state.to) : "") +
                     "&q=" + encodeURIComponent((passage ? words : state.q) || pane.getAttribute("data-q") || "") +
                     (page === null ? "" : "&page=" + page) + (quick ? "&quick=1" : "");
       return window.fetch(address, {credentials: "same-origin"}).then(function (response) {
@@ -933,6 +958,7 @@
       all(".result.showing").forEach(function (other) { other.classList.remove("showing"); });
       if (card) card.classList.add("showing");
       state = {button: button, card: card, passage: button.getAttribute("data-passage"),
+               to: button.getAttribute("data-last") || "",          // the last of passages shown as one text
                citation: button.getAttribute("data-citation"), from: button.getAttribute("data-from") || "",
                q: button.getAttribute("data-q"),                    // a project's passages each have their own words
                heading: title ? title.textContent.replace(/^\d+\.\s+/, "") : ""};

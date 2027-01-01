@@ -4,18 +4,22 @@ They are kept in a file of their own (`projects.db`) in the site's data folder, 
 index. An item is a copy of the passage as it read when it was saved, with its citation, heading,
 date and links, so it outlives an index rebuild. The page shows the copy with any corrections
 made to that text since, and says so when the index no longer has the passage or reads it
-differently. Everyone has their own projects; nobody else sees them.
+differently. An item can be several passages in a row, joined into one text with one citation; it
+keeps a copy of each, since corrections are made passage by passage. Everyone has their own projects; nobody else sees them.
 
 Removing an item only marks it, so it can be put back; it is deleted for good after a month.
 """
 from __future__ import annotations
 
+import json
+import logging
 import os
 import re
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import asdict, astuple, dataclass, replace
 from datetime import date, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Iterable, Sequence
 from urllib.parse import urlencode
@@ -24,8 +28,10 @@ from fastapi import Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException
 
+from crecsearch import joined
 from crecsearch import search as search_mod
-from crecsearch.corrections import fingerprint
+from crecsearch.corrections import Effective, fingerprint
+from crecsearch.corrections import row as stretch
 from crecsearch.groups import RECORD_GROUP, source_info
 from crecsearch.index import IndexMissing
 from crecsearch.model import Passage
@@ -33,6 +39,8 @@ from crecsearch.model import Passage
 from .history import _when
 from .search import (MAX_QUERY, RecordSearch, _Helpers, chamber_label, congress_label, count_text, long_date,
                      spreadsheet)
+
+log = logging.getLogger(__name__)
 
 FILE_NAME = "projects.db"
 MAX_NAME = 100
@@ -63,7 +71,8 @@ CREATE TABLE IF NOT EXISTS items(
     ordinal INTEGER NOT NULL, text TEXT NOT NULL, citation TEXT NOT NULL, heading TEXT NOT NULL, day TEXT NOT NULL,
     chamber TEXT NOT NULL, congress INTEGER NOT NULL, session INTEGER NOT NULL,
     scanned INTEGER NOT NULL, pdf_url TEXT NOT NULL, details_url TEXT NOT NULL,
-    query TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', saved_at REAL NOT NULL, removed_at REAL);
+    query TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', saved_at REAL NOT NULL, removed_at REAL,
+    joined TEXT NOT NULL DEFAULT '');   -- the passages a joined text is made of, as JSON; '' for one passage
 CREATE INDEX IF NOT EXISTS items_project ON items(project, id);
 CREATE INDEX IF NOT EXISTS items_passage ON items(passage_id);
 """
@@ -106,20 +115,50 @@ class Item:
     query: str                    # the words searched for when it was saved ("" for none)
     note: str
     saved_at: float
+    joined: str = ""              # what a joined text is made of, as JSON ("" for one passage)
     project_name: str = ""
 
+    @cached_property
+    def _made_of(self) -> dict:
+        return json.loads(self.joined) if self.joined else {}
+
+    @cached_property
+    def parts(self) -> tuple[Passage, ...]:
+        """The passages this is a copy of, each as it read when it was saved."""
+        if self.joined:
+            return tuple(Passage(**part) for part in self._made_of["parts"])
+        return (self._alone,)
+
     @property
-    def passage(self) -> Passage:
-        """The saved copy as a passage, for what is worked out from a passage's text."""
+    def ids(self) -> tuple[str, ...]:
+        return tuple(p.passage_id for p in self.parts)
+
+    @property
+    def before(self) -> str:
+        """The text of the passage before the first, `last` whether the debate ended with the last
+        one, `cutting` how the index cut them: what joining them again needs to know."""
+        return self._made_of["before"]
+
+    @property
+    def last(self) -> bool:
+        return self._made_of["last"]
+
+    @property
+    def cutting(self) -> tuple[int, ...]:
+        return tuple(self._made_of["cutting"])
+
+    @property
+    def _alone(self) -> Passage:
         return Passage(source=self.source, passage_id=self.passage_id, debate_id=self.debate_id, ordinal=self.ordinal,
                        text=self.text, page_start="", page_end="", citation=self.citation, pdf_url=self.pdf_url,
                        scanned=self.scanned)
 
 
 _ITEM_COLS = ("id", "project", "passage_id", "debate_id", "source", "ordinal", "text", "citation", "heading", "day",
-              "chamber", "congress", "session", "scanned", "pdf_url", "details_url", "query", "note", "saved_at")
+              "chamber", "congress", "session", "scanned", "pdf_url", "details_url", "query", "note", "saved_at",
+              "joined")
 _COPIED = ("passage_id", "debate_id", "source", "ordinal", "text", "citation", "heading", "day", "chamber", "congress",
-           "session", "scanned", "pdf_url", "details_url")
+           "session", "scanned", "pdf_url", "details_url", "joined")
 
 
 def tidy_name(name: str) -> str:
@@ -153,6 +192,11 @@ class Store:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(_SCHEMA)
+        if "joined" not in {row["name"] for row in conn.execute("PRAGMA table_info(items)")}:
+            try:  # a file made before joined texts could be saved
+                conn.execute("ALTER TABLE items ADD COLUMN joined TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:  # another connection added it just now
+                pass
         return conn
 
     @staticmethod
@@ -320,12 +364,12 @@ class Projects:
         now = self.site.now()
         return now.timestamp() if isinstance(now, datetime) else float(now)
 
-    def as_corrected(self, passages: Sequence[Passage]) -> list[str]:
+    def effective(self, passages: Sequence[Passage]) -> list[Effective]:
         """What each of these texts says with the corrections made to it (one passage may be here
         more than once, in more than one reading)."""
         if self.search.corrections is None:
-            return [p.text for p in passages]
-        out: list[str] = [""] * len(passages)
+            return [Effective(p.text) for p in passages]
+        out = [Effective(p.text) for p in passages]
         left = list(range(len(passages)))
         while left:
             turn: dict[str, int] = {}             # each passage once per round
@@ -333,47 +377,85 @@ class Projects:
                 turn.setdefault(passages[i].passage_id, i)
             found = self.search.corrections.store.effective([passages[i] for i in turn.values()])
             for pid, i in turn.items():
-                out[i] = found[pid].text
+                out[i] = found[pid]
             done = set(turn.values())
             left = [i for i in left if i not in done]
         return out
 
-    def same(self, items: Sequence[Item], passages: Sequence[Passage]) -> list[Item]:
-        """Those of `items` that are a copy of one of `passages` as it reads now."""
-        now = dict(zip((p.passage_id for p in passages), self.as_corrected(passages)))
-        texts = self.as_corrected([i.passage for i in items])
-        return [item for item, text in zip(items, texts) if now.get(item.passage_id) in (text, item.text)]
+    def parts_now(self, items: Sequence[Item]) -> list[list[Effective]]:
+        """For each item, what the copies it is made of say with the corrections made since."""
+        flat = iter(self.effective([p for item in items for p in item.parts]))
+        return [[next(flat) for _p in item.parts] for item in items]
 
-    def saved(self, user: str, passages: Sequence[Passage]) -> dict[str, str]:
-        """{passage id: what its button says} for those of `passages` in one of `user`'s projects."""
-        names: dict[str, dict[int, str]] = {}   # by project: one may hold two readings that now say the same
-        for item in self.same(self.store.holding(user, [p.passage_id for p in passages]), passages):
-            names.setdefault(item.passage_id, {})[item.project] = item.project_name
-        return {pid: f"Saved in {next(iter(found.values()))}" if len(found) == 1 else f"Saved in {len(found)} projects"
-                for pid, found in names.items()}
+    def text_now(self, item: Item, parts: Sequence[Effective]) -> str:
+        """An item's text with the corrections made since it was saved."""
+        if all(now.text == p.text for now, p in zip(parts, item.parts)):
+            return item.text
+        if len(parts) == 1:
+            return parts[0].text
+        try:
+            return joined.join([replace(p, text=now.text) for p, now in zip(item.parts, parts)], before=item.before,
+                               last=item.last, cutting=joined.Cutting(*item.cutting),
+                               originals={p.passage_id: now.original for p, now in zip(item.parts, parts)}).text
+        except ValueError:                        # joined by rules of another day: the copy is still right
+            log.exception("projects: item %s could not be joined again", item.id)
+            return item.text
 
-    def copy(self, passage_id: str) -> tuple[Passage, dict]:
-        """(the passage as it reads now, what an item keeps of it); 404 when there is none."""
+    def same(self, items: Sequence[Item], groups: Iterable[Sequence[Passage]]) -> list[Item]:
+        """Those of `items` that are a copy of one of `groups` as it reads now. A group is the
+        passages joined into one text, or a passage alone."""
+        groups = [tuple(group) for group in groups]
+        asked = {tuple(p.passage_id for p in group) for group in groups}
+        items = [item for item in items if item.ids in asked]
+        if not items:
+            return []
+        flat = list({p.passage_id: p for group in groups for p in group}.values())
+        now = {p.passage_id: e.text for p, e in zip(flat, self.effective(flat))}
+        return [item for item, parts in zip(items, self.parts_now(items))
+                if all(now[p.passage_id] in (e.text, p.text) for p, e in zip(item.parts, parts))]
+
+    def saved(self, user: str, groups: Iterable[Sequence[Passage]]) -> dict[tuple[str, ...], str]:
+        """{passage ids: what its button says} for those of `groups` in one of `user`'s projects."""
+        groups = [tuple(group) for group in groups]
+        names: dict[tuple[str, ...], dict[int, str]] = {}   # by project: one may hold two readings that now say the same
+        for item in self.same(self.store.holding(user, [group[0].passage_id for group in groups]), groups):
+            names.setdefault(item.ids, {})[item.project] = item.project_name
+        return {ids: f"Saved in {next(iter(found.values()))}" if len(found) == 1 else f"Saved in {len(found)} projects"
+                for ids, found in names.items()}
+
+    def copy(self, first: str, to: str = "") -> tuple[Passage, tuple[Passage, ...], dict]:
+        """(what is saved as one passage as it reads now, the passages it is made of, what an item
+        keeps of it), for the passage `first` or, with `to`, for all from it to that one in their
+        debate, joined; 404 when there is none."""
         try:
             ix, _stamp = self.search.open()
         except IndexMissing:
             raise HTTPException(404) from None
         try:
-            passage = ix.passage(passage_id) if passage_id else None
-            if passage is None:
-                raise HTTPException(404)
-            debate, unit, _passages = ix.debate(passage.debate_id)
+            row = stretch(ix, first, to or first)
+            debate, unit, _whole = ix.debate(row.passages[0].debate_id)
         except (KeyError, sqlite3.DatabaseError):
             raise HTTPException(404) from None
         finally:
             ix.close()
-        passage = replace(passage, text=self.as_corrected([passage])[0])
-        return passage, {
+        near = [p for p in (row.before, *row.passages) if p is not None]
+        now = {p.passage_id: e for p, e in zip(near, self.effective(near))}
+        members = tuple(replace(p, text=now[p.passage_id].text) for p in row.passages)
+        passage, extra = members[0], ""
+        if len(members) > 1:
+            try:
+                passage = row.joined(now).as_passage()
+            except ValueError:                    # no one citation covers them
+                raise HTTPException(404) from None
+            before = row.before and (now[row.before.passage_id].original or row.before.text)
+            extra = json.dumps({"parts": [asdict(p) for p in members], "before": before or "",
+                                "last": row.after is None, "cutting": astuple(row.cutting)})
+        return passage, members, {
             "passage_id": passage.passage_id, "debate_id": debate.debate_id, "source": debate.source, "ordinal": passage.ordinal,
             "text": passage.text, "citation": passage.citation, "heading": debate.heading,
             "day": debate.date.isoformat(), "chamber": debate.chamber, "congress": unit.congress,
-            "session": unit.session, "scanned": int(unit.scanned or passage.scanned), "pdf_url": passage.pdf_url,
-            "details_url": unit.details_url}
+            "session": unit.session, "scanned": int(unit.scanned or any(p.scanned for p in members)),
+            "pdf_url": passage.pdf_url, "details_url": unit.details_url, "joined": extra}
 
     def view(self, items: Sequence[Item]) -> list[dict]:
         """A project's items as the page and the spreadsheet show them."""
@@ -382,19 +464,22 @@ class Projects:
         try:
             ix, _stamp = self.search.open()
             try:
-                stored = {i.passage_id: p for i in items if (p := ix.passage(i.passage_id)) is not None}
+                stored = {pid: p for i in items for pid in i.ids if (p := ix.passage(pid)) is not None}
             except sqlite3.DatabaseError:
                 there = False
             finally:
                 ix.close()
         except IndexMissing:
             there = False
-        same = {item.id for item in self.same(items, list(stored.values()))}
+        whole = [i for i in items if all(pid in stored for pid in i.ids)]
+        same = {item.id for item in self.same(whole, [[stored[pid] for pid in i.ids] for i in whole])}
         labels = self.search.corrected_labels(list(stored.values()))
         entries = []
-        for item, text in zip(items, self.as_corrected([i.passage for i in items])):
+        for item, parts in zip(items, self.parts_now(items)):
+            text = self.text_now(item, parts)
             info = source_info(self.search.registry, item.source)
-            passage = stored.get(item.passage_id)
+            passage = next((stored[pid] for pid in item.ids if pid in stored), None)
+            said = dict.fromkeys(labels[pid] for pid in item.ids if pid in labels)
             spans = search_mod.highlights([text], search_mod.highlight_terms(item.query))[0]
             stamp, when = _when(item.saved_at)
             day = date.fromisoformat(item.day)
@@ -402,9 +487,10 @@ class Projects:
                 "item": item, "text": text, "spans": spans, "passage": passage, "source": info.label,
                 "kind": chamber_label(item.chamber, info.chamber_labels), "day": long_date(day),
                 "congress": congress_label(item.congress, item.session), "stamp": stamp, "when": when,
-                "corrected": labels.get(item.passage_id) if item.id in same else None,
+                "corrected": ". ".join(said) if item.id in same else None,
                 "whole": "Whole debate" if info.group == RECORD_GROUP else "Whole statute",
-                "state": None if not there or item.id in same else GONE if passage is None else DIFFERS})
+                "state": None if not there or item.id in same else DIFFERS if all(pid in stored for pid in item.ids)
+                else GONE})
         return entries
 
 
@@ -428,48 +514,51 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
                                 + (f"#item-{item}" if item is not None else ""), status_code=303)
 
     # ---- saving a passage --------------------------------------------------------------------
-    def save_page(request: Request, passage: Passage, q: str, part: str, *, message: str | None = None,
+    def save_page(request: Request, passage: Passage, members: tuple[Passage, ...], q: str, part: str, *, message: str | None = None,
                   problem: str | None = None, name: str = "", status: int = 200):
         user = request.state.user
-        held = {i.project for i in mine.same(store.holding(user, [passage.passage_id]), [passage])}
+        held = {i.project for i in mine.same(store.holding(user, [passage.passage_id]), [members])}
+        ids = tuple(p.passage_id for p in members)
         return render(request, "_record_save.html" if part == "1" else "record_save.html", {
-            "passage": passage, "q": q, "message": message, "problem": problem, "name": name, "max_name": MAX_NAME,
+            "passage": passage, "to": ids[-1] if len(ids) > 1 else "", "q": q, "message": message, "problem": problem, "name": name, "max_name": MAX_NAME,
             "rows": [{"project": p, "held": p.id in held, "count": count_text(p.count)} for p in store.projects(user)],
-            "label": mine.saved(user, [passage]).get(passage.passage_id, SAVE_LABEL)}, status)
+            "label": mine.saved(user, [members]).get(ids, SAVE_LABEL)}, status)
 
     @app.get("/record/save")
-    def save_form(request: Request, p: str = "", q: str = "", part: str = ""):
-        return save_page(request, mine.copy(p)[0], q[:MAX_QUERY], part)
+    def save_form(request: Request, p: str = "", to: str = "", q: str = "", part: str = ""):
+        """The box to save a passage from, or with `to` all of them from `p` to that one as one text."""
+        passage, members, _copy = mine.copy(p, to)
+        return save_page(request, passage, members, q[:MAX_QUERY], part)
 
     @app.post("/record/save")
     def save(request: Request, csrf: str = Form(""), p: str = Form(""), q: str = Form(""), project: str = Form(""),
-             name: str = Form(""), part: str = Form("")):
+             name: str = Form(""), to: str = Form(""), part: str = Form("")):
         """Save the passage to `project`, or to the one called `name`, made when there is none."""
         require_csrf(request, csrf)
         user, q = request.state.user, q[:MAX_QUERY]
-        passage, copy = mine.copy(p)
+        passage, members, copy = mine.copy(p, to)
         if project:
             number = _number(project)
         else:
             try:
                 number = store.create(user, name, mine.now(), existing=True)
             except Refused as exc:
-                return save_page(request, passage, q, part, problem=str(exc), name=name, status=400)
+                return save_page(request, passage, members, q, part, problem=str(exc), name=name, status=400)
         known = [i for gone in (False, True) for i in store.holding(user, [p], removed=gone)]
-        found(store.add, user, number, copy, q, mine.now(), [i.id for i in mine.same(known, [passage])])
-        return save_page(request, passage, q, part, message=f"Saved to {store.project(user, number).name}.")
+        found(store.add, user, number, copy, q, mine.now(), [i.id for i in mine.same(known, [members])])
+        return save_page(request, passage, members, q, part, message=f"Saved to {store.project(user, number).name}.")
 
     @app.post("/record/unsave")
     def unsave(request: Request, csrf: str = Form(""), p: str = Form(""), q: str = Form(""), project: str = Form(""),
-               part: str = Form("")):
+               to: str = Form(""), part: str = Form("")):
         require_csrf(request, csrf)
         user, number = request.state.user, _number(project)
-        passage = mine.copy(p)[0]
+        passage, members, _copy = mine.copy(p, to)
         name = found(store.project, user, number).name
-        for each in mine.same(store.holding(user, [passage.passage_id]), [passage]):
+        for each in mine.same(store.holding(user, [passage.passage_id]), [members]):
             if each.project == number:
                 found(store.remove, user, number, each.id, mine.now())
-        return save_page(request, passage, q[:MAX_QUERY], part, message=f"Removed from {name}.")
+        return save_page(request, passage, members, q[:MAX_QUERY], part, message=f"Removed from {name}.")
 
     # ---- the list of projects ----------------------------------------------------------------
     def list_page(request: Request, *, problem: str | None = None, name: str = "", status: int = 200):

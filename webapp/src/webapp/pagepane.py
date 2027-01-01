@@ -1,7 +1,9 @@
 """See it on the page: the page a passage is printed on, beside the results.
 
 `GET /record/pane` answers what the pane shows for one passage, as JSON; `GET /record/page.png`
-is the picture. What a passage gets depends on what its stored link names:
+is the picture. With `to`, the id of a later passage of the same debate, it answers for the
+passages from the one to the other joined into one text (`crecsearch.joined`), on the first
+one's page. What a passage gets depends on what its stored link names:
 
 - a scanned passage with a GovInfo PDF link (the bound Record): the PDF page as a picture, with
   the passage's lines and the searcher's words placed on it from the PDF's own word positions;
@@ -29,6 +31,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
+from crecsearch import corrections as record
 from crecsearch import search as search_mod
 from crecsearch.corrections import fingerprint
 from crecsearch.index import IndexMissing
@@ -104,6 +107,20 @@ class PagePane:
         if found is None:
             raise HTTPException(404)
         return found
+
+    def row(self, passage_id: str, to: str) -> record.Row:
+        """The passages from this one to the one with the id `to`, later in the same debate; 404
+        when they are not that (or there is no index)."""
+        try:
+            ix, _stamp = self.search.open()
+        except IndexMissing:
+            raise HTTPException(404) from None
+        try:
+            return record.row(ix, passage_id, to)
+        except (KeyError, sqlite3.DatabaseError):
+            raise HTTPException(404) from None
+        finally:
+            ix.close()
 
     def answer(self, passage: Passage, q: str, page: str, quick: bool = False, original: str | None = None) -> dict:
         """What the pane shows. `quick`: don't download anything; when the page isn't kept yet,
@@ -196,7 +213,9 @@ def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetc
     pane = PagePane(search, data_dir, download, fetch)
 
     @app.get("/record/pane")
-    def record_pane(request: Request, p: str = "", q: str = "", page: str = "", quick: str = ""):
+    def record_pane(request: Request, p: str = "", to: str = "", q: str = "", page: str = "", quick: str = ""):
+        if to and to != p:
+            return JSONResponse(joined_pane(request, pane.row(p, to), q, page, quick == "1"))
         passage = pane.passage(p)
         if corrections is None:
             return JSONResponse(pane.answer(passage, q, page, quick == "1"))
@@ -207,6 +226,23 @@ def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetc
         if passage.scanned and corrections.allowed(request):
             out["correct"] = {"text": now.text, "base": fingerprint(now.text), "csrf": csrf(request)}
         return JSONResponse(out)
+
+    def joined_pane(request: Request, found: record.Row, q: str, page: str, quick: bool) -> dict:
+        """The pane for passages in a row: their one text and citation, on the first one's page."""
+        try:
+            if corrections is None:
+                return pane.answer(found.joined().as_passage(), q, page, quick)
+            now = corrections.store.effective([p for p in (found.before, *found.passages) if p is not None])
+            one = found.joined(now)
+        except ValueError:      # no one citation covers them
+            raise HTTPException(404) from None
+        out = pane.answer(one.as_passage(), q, page, quick, found.as_read(now))
+        said = dict.fromkeys(filter(None, (corrections.label(now[p.passage_id]) for p in found.passages)))
+        out["corrected"] = "; ".join(said) or None
+        out["correct"] = None
+        if all(p.scanned for p in found.passages) and corrections.allowed(request):
+            out["correct"] = {"text": one.text, "base": fingerprint(one.text), "csrf": csrf(request)}
+        return out
 
     @app.get("/record/page.png")
     def record_page(request: Request, p: str = "", page: str = "", w: str = ""):
