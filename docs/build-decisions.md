@@ -745,6 +745,21 @@ Carter asked for a "project" file to save passages to and go back to later. Code
 - Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
 - Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).
 
+## The line between the results and the page
+
+Asked for on 2026-12-31: drag the line between the results and the page to zoom into the page once a passage is open.
+
+- D1: Ruling: dragging the line widens the page pane and the page picture grows with it; there is no separate zoom control, and the page never runs wider than its pane — it is what was asked for — cost if wrong: a zoom button is an addition, nothing here is undone.
+- D2: Ruling: the picture is redrawn sharper as it grows, in fixed steps (1,100, 1,650, 2,200 pixels ...) up to the setting search_page_sharp_px (default 2,200; 1,100 to 4,400); any other width is a 404 — fixed steps keep the browser's copies useful and bound what one request can make the site draw — cost if wrong: larger pictures take longer to draw. A picture is never swapped for a coarser one. Internet Archive pages (the Globe) come in one size: larger, not sharper.
+- D3: Ruling: the width is remembered in the browser, as a share of the room the two columns have, not in the site's database — it depends on the screen in use — cost if wrong: each browser is set once.
+- D4: Ruling: the width a page opens at before the line is moved is the setting search_pane_pct (0 = the standard width, or 20 to 80 percent of the room the results and the page share); a double click on the line, or Enter, goes back to it.
+- D5: Ruling: both columns keep at least 320 pixels, and once the line is moved the page may run to the window's right edge instead of stopping at the 1,360-pixel layout.
+- D6: Ruling: in a window narrower than 1,100 pixels the page opens under its result as before, and there is no line.
+- The page of a project has the line too, with the same remembered width.
+- D7: Ruling: while the width changes, and when the page is opened or closed, the passage stays where it was in the pane and its result where it was in the window.
+- The script has no unit tests in this repository; it was checked in headless Chromium on made-up pages (drag, arrow keys, double click, reload, narrow and wide windows).
+- Divider review (separate agent, 2026-12-31): opening a page at a remembered width scrolled its result out of view, Escape did nothing after a drag, a drag cut short never ended, a sharper picture that failed was not asked for again, widths of 1 to 4 percent were accepted and ignored, the line did not say its width in words: all reproduced and fixed. Not checked: Safari, the real index.
+
 ## Passages in a row as one text (2026-12-31)
 
 Carter asked that a result's passages be shown as "a singular piece of text" with "a singular citation", paragraphs kept. Design: `docs/superpowers/specs/2026-12-31-joined-passages-design.md`. Code: `crecsearch/joined.py`, `citations.span`, `edits.py`, `corrections.Row`/`split`/`save_joined`; `webapp/search.py` (`shown_runs`, `joined_excerpt`, `cards_view`), `pagepane.py`, `corrections.py`. Not yet confirmed by Carter.

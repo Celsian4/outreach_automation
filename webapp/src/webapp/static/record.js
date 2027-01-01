@@ -392,6 +392,199 @@
     var asked = 0;                                                // only the latest answer is drawn
     pane.setAttribute("tabindex", "-1");
 
+    /* How wide the page is beside the results. The line between them (#pane-edge) is dragged, or
+       moved with the arrow keys, to change it; a double click (or Enter) puts it back. The width
+       is kept as a share of the room the two have, so it suits a window of another size, and is
+       remembered in this browser. Until it is moved, the page opens at the width the Settings
+       page names (data-wide, in percent; 0 is the stylesheet's own width). The stylesheet keeps
+       both columns wide enough to use, whatever share is asked for. */
+    var edge = document.getElementById("pane-edge");
+    var WIDE_KEY = "record.pane.wide", KEY_STEP = 40;
+    var usual = parseInt(pane.getAttribute("data-wide"), 10) / 100;
+    var wide = remembered();
+
+    function share(value) {                                       // a usable share, or null
+      return isFinite(value) && value >= 0.05 && value <= 0.95 ? value : null;
+    }
+
+    function remembered() {
+      var kept = null;
+      try { kept = window.localStorage.getItem(WIDE_KEY); } catch (e) { /* no storage: the usual width */ }
+      return share(parseFloat(kept)) || share(usual);
+    }
+
+    function remember() {
+      try {
+        if (wide === null || wide === share(usual)) window.localStorage.removeItem(WIDE_KEY);
+        else window.localStorage.setItem(WIDE_KEY, wide.toFixed(4));
+      } catch (e) { /* remembered until the page is left */ }
+    }
+
+    function beside() {                                           // is the page beside the results just now?
+      return Boolean(edge) && !pane.hidden && pane.parentNode === home && !narrow.matches;
+    }
+
+    function room() {                                             // the room the results and the page share
+      var box = home.getBoundingClientRect(), look = window.getComputedStyle(home);
+      var right = box.right - parseFloat(look.paddingRight);
+      return {right: right, width: right - box.left - parseFloat(look.paddingLeft)};
+    }
+
+    function fit() {
+      if (!edge) return;
+      edge.hidden = !beside();
+      var sized = beside() && wide !== null;
+      home.classList.toggle("sized", sized);
+      if (sized) home.style.setProperty("--pane-wide", (wide * 100).toFixed(2) + "%");
+      else home.style.removeProperty("--pane-wide");
+      if (!beside()) return;
+      var percent = Math.round(100 * pane.getBoundingClientRect().width / room().width);
+      edge.setAttribute("aria-valuenow", String(percent));
+      edge.setAttribute("aria-valuetext", "Page " + percent + " percent of the width");
+    }
+
+    /* A new width moves things: the page gets taller, and the results wrap differently. Keep the
+       passage where it was in the pane (or, scrolled away from it, whatever was a third of the
+       way down), and its result where it was in the window. */
+    function reading() {
+      var card = state && state.card, at = card ? card.getBoundingClientRect() : null;
+      var spot = {card: at && at.bottom > 0 && at.top < window.innerHeight ? card : null, top: at ? at.top : 0, sheet: null};
+      var sheet = pane.querySelector(".sheet");
+      if (!sheet || pane.classList.contains("editing")) return spot;
+      var box = sheet.getBoundingClientRect(), frame = pane.getBoundingClientRect(), line = sheet.querySelector(".band");
+      if (!box.height) return spot;
+      var y = line ? line.getBoundingClientRect().top : -1;
+      if (y < pane.querySelector(".pane-top").getBoundingClientRect().bottom || y > frame.bottom) y = frame.top + frame.height / 3;
+      spot.sheet = sheet;
+      spot.part = (y - box.top) / box.height;
+      spot.down = y - frame.top;
+      return spot;
+    }
+
+    function keepReading(spot) {
+      if (spot.card) window.scrollBy(0, spot.card.getBoundingClientRect().top - spot.top);
+      if (!spot.sheet || !spot.sheet.isConnected) return;
+      var box = spot.sheet.getBoundingClientRect();
+      pane.scrollTop += box.top + spot.part * box.height - pane.getBoundingClientRect().top - spot.down;
+    }
+
+    function widen(to, spot) {                                    // `to`: the page's width in pixels
+      home.classList.add("sized");                                // the room is measured as it will be
+      wide = Math.min(0.95, Math.max(0.05, to / room().width));
+      fit();
+      keepReading(spot);
+    }
+
+    function settle() {                                           // what the stylesheet allowed is what is kept
+      if (wide !== null && beside()) wide = share(pane.getBoundingClientRect().width / room().width) || wide;
+      fit();
+      remember();
+      sharpen();
+    }
+
+    /* The page's picture comes in a few widths (answer.widths, the first the standard one): the
+       one that fills the page as it is shown now, on this screen. */
+    function across(answer, shown) {
+      var widths = answer.widths || [], need = shown * Math.min(window.devicePixelRatio || 1, 2), best = 0;
+      for (var i = 0; i < widths.length; i += 1) {
+        best = widths[i];
+        if (best >= need) break;
+      }
+      return best;
+    }
+
+    function pictureAt(answer, width) {
+      return width && width !== answer.widths[0] ? answer.image + "&w=" + width : answer.image;
+    }
+
+    function sharpen() {                                          // a wider page gets a sharper picture
+      var image = pane.querySelector(".sheet img"), answer = state && state.answer;
+      if (!image || !answer || pane.hidden) return;
+      var want = across(answer, image.clientWidth), had = image.getAttribute("data-across");
+      if (want <= Number(had)) return;                            // never back to a coarser one
+      image.setAttribute("data-across", String(want));
+      var next = new window.Image();
+      next.addEventListener("load", function () {                 // swapped once it is here: no blank page
+        if (image.isConnected && Number(image.getAttribute("data-across")) === want) image.src = next.src;
+      });
+      next.addEventListener("error", function () {                // asked for again at the next change
+        if (image.getAttribute("data-across") === String(want)) image.setAttribute("data-across", had);
+      });
+      next.src = pictureAt(answer, want);
+    }
+
+    if (edge) {
+      edge.title = "Drag to change the width of the page. Double-click to put it back.";
+      var drag = null;
+      edge.addEventListener("pointerdown", function (event) {
+        if (event.button !== 0 || event.ctrlKey || !beside()) return;   // ctrl-click is a Mac's right click
+        event.preventDefault();                                   // no text is selected by the drag
+        edge.focus({preventScroll: true});
+        edge.setPointerCapture(event.pointerId);
+        drag = {id: event.pointerId, from: event.clientX, moved: false, spot: reading(), frame: 0, x: event.clientX};
+      });
+      edge.addEventListener("pointermove", function (event) {
+        if (!drag || event.pointerId !== drag.id) return;
+        if (!(event.buttons & 1)) { drop(event); return; }        // let go somewhere this page couldn't see
+        if (!drag.moved && Math.abs(event.clientX - drag.from) < 3) return;   // a click is not a drag
+        if (!drag.moved) {
+          drag.moved = true;
+          edge.classList.add("dragging");
+          document.documentElement.classList.add("pane-dragging");
+        }
+        drag.x = event.clientX;
+        if (drag.frame) return;
+        drag.frame = window.requestAnimationFrame(function () {
+          if (!drag) return;
+          drag.frame = 0;
+          home.classList.add("sized");                            // measured as it will be
+          widen(room().right - drag.x - edge.offsetWidth / 2, drag.spot);
+        });
+      });
+      var drop = function (event) {
+        if (!drag || event.pointerId !== drag.id) return;
+        var moved = drag.moved;
+        if (drag.frame) window.cancelAnimationFrame(drag.frame);
+        if (moved) {
+          home.classList.add("sized");                            // measured as it will be
+          widen(room().right - drag.x - edge.offsetWidth / 2, drag.spot);
+        }
+        drag = null;
+        edge.classList.remove("dragging");
+        document.documentElement.classList.remove("pane-dragging");
+        if (moved) settle();
+      };
+      edge.addEventListener("pointerup", drop);
+      edge.addEventListener("pointercancel", drop);
+      edge.addEventListener("lostpointercapture", drop);
+      var putBack = function () {
+        var spot = reading();
+        wide = share(usual);
+        fit();
+        keepReading(spot);
+        remember();
+        sharpen();
+      };
+      edge.addEventListener("dblclick", putBack);
+      edge.addEventListener("keydown", function (event) {
+        if (!beside() || event.altKey || event.ctrlKey || event.metaKey) return;
+        var now = pane.getBoundingClientRect().width;
+        var to = {ArrowLeft: now + KEY_STEP, ArrowRight: now - KEY_STEP, Home: room().width, End: 0}[event.key];
+        if (event.key === "Enter") putBack();
+        else if (to === undefined) return;
+        else {
+          widen(to, reading());
+          settle();
+        }
+        event.preventDefault();
+      });
+      var refit = 0;
+      window.addEventListener("resize", function () {
+        window.clearTimeout(refit);
+        refit = window.setTimeout(function () { fit(); sharpen(); }, 150);
+      });
+    }
+
     /* A correction typed and not saved: ask before it is lost. */
     function dirty() {
       return Boolean(state && state.draft && state.draft.value !== state.draft.original);
@@ -407,7 +600,10 @@
 
     function close() {
       if (!mayLeave()) return;
+      var spot = beside() ? reading() : null;
       pane.hidden = true;
+      fit();
+      if (spot) keepReading({card: spot.card, top: spot.top});
       asked += 1;
       if (!state) return;
       if (state.card) state.card.classList.remove("showing");
@@ -644,9 +840,11 @@
         over.setAttribute("aria-hidden", "true");
         answer.bands.forEach(function (b) { over.appendChild(box("band", b)); });
         answer.marks.forEach(function (b) { over.appendChild(box("word", b)); });
+        var placed = false;                                       // a sharper picture of the same page loads later
         image.addEventListener("load", function () {
           var first = answer.bands[0];
-          if (!first || pane.hidden) return;
+          if (placed || !first || pane.hidden) return;
+          placed = true;
           // bring the passage's first line a third of the way down: inside the pane when the
           // pane scrolls (a wide window), else by scrolling the page
           var line = image.getBoundingClientRect().top + first[1] * image.clientHeight;
@@ -669,7 +867,9 @@
           Object.keys(tabs).forEach(function (name) { tabs[name].hidden = true; });
           look("text");
         });
-        image.src = answer.image;
+        var fills = across(answer, pane.clientWidth);              // as sharp as the pane is wide
+        image.setAttribute("data-across", String(fills));
+        image.src = pictureAt(answer, fills);
         sheet.appendChild(image);
         sheet.appendChild(over);
         var box_ = el("div", "sheet-box");
@@ -764,13 +964,16 @@
                heading: title ? title.textContent.replace(/^\d+\.\s+/, "") : ""};
       if (narrow.matches && card) card.insertAdjacentElement("afterend", pane);   // right under its result
       else if (pane.parentNode !== home) home.appendChild(pane);
+      var spot = reading();
       pane.hidden = false;
+      fit();
+      if (beside()) keepReading({card: spot.card, top: spot.top});   // the results have just wrapped anew
       load(null);
       pane.focus({preventScroll: true});
       if (narrow.matches) pane.scrollIntoView({block: "nearest"});
     });
     document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && state && pane.contains(document.activeElement)) close();
+      if (event.key === "Escape" && state && (pane.contains(document.activeElement) || (edge && document.activeElement === edge))) close();
     });
   }
 

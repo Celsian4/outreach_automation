@@ -37,7 +37,7 @@ from crecsearch.corrections import fingerprint
 from crecsearch.index import IndexMissing
 from crecsearch.locate import page_count, page_words, place
 from crecsearch.model import Passage
-from crecsearch.pagecache import PageLink, PdfCache, can_render, page_link
+from crecsearch.pagecache import PAGE_WIDTH, PageLink, PdfCache, can_render, page_link
 
 from webapp.search import MAX_QUERY, RecordSearch, marked
 
@@ -67,6 +67,14 @@ def _whole(value: str) -> int | None:
     return int(value) if value.isascii() and value.isdigit() and len(value) <= 6 else None
 
 
+def picture_widths(sharpest: int) -> list[int]:
+    """The widths, in pixels, a drawn page can be asked for: the standard picture, then half as
+    wide again at a time, up to `sharpest`. A pane dragged wider asks for the next one up, so the
+    page gets sharper and not only larger; a few fixed sizes keep the browser's kept copies useful
+    and bound what one request can make the site draw."""
+    return list(range(PAGE_WIDTH, max(PAGE_WIDTH, sharpest) + 1, PAGE_WIDTH // 2))
+
+
 class PagePane:
     def __init__(self, search: RecordSearch, data_dir: Path, download=None, fetch=None):
         self.search = search
@@ -78,6 +86,9 @@ class PagePane:
         self.cache.limit = int(settings["search_page_cache_mb"]) * 1024 * 1024
         self.cache.wait = int(settings["search_page_wait_s"])
         return self.cache
+
+    def widths(self) -> list[int]:
+        return picture_widths(int(self.search.settings()["search_page_sharp_px"]))
 
     def passage(self, passage_id: str) -> Passage:
         """The passage with this id; 404 when there is none (or no index)."""
@@ -121,7 +132,8 @@ class PagePane:
         link = passage.pdf_url if passage.pdf_url.startswith("https://") else None
         out = {"kind": "text", "citation": passage.citation, "pdf_url": link, "text": str(marked(passage.text, spans)),
                "page": None, "pages": None, "image": None, "bands": [], "marks": [], "note": None,
-               "starts_before": False, "continues": False, "scanned": bool(passage.scanned), "pending": None}
+               "starts_before": False, "continues": False, "scanned": bool(passage.scanned), "pending": None,
+               "widths": []}
         where = _link(passage)
         if where is None:
             return out
@@ -158,7 +170,7 @@ class PagePane:
             log.info("PDF for %s not read: %s", passage.passage_id, exc)
             self._forget(where.url)
             return {**out, "note": NO_IMAGE}
-        out.update(kind="scan", page=shown, pages=pages, image=picture)
+        out.update(kind="scan", page=shown, pages=pages, image=picture, widths=self.widths())
         if placed is None:
             return {**out, "note": UNPLACED}
         notes = [text for flag, text in ((placed.starts_before, STARTS_BEFORE), (placed.continues, CONTINUES)) if flag]
@@ -172,17 +184,21 @@ class PagePane:
         except (OSError, ValueError):
             pass
 
-    def picture(self, passage: Passage, page: str) -> tuple[bytes, str]:
-        """The page picture and its type; 404 when this passage has none for that page."""
+    def picture(self, passage: Passage, page: str, w: str = "") -> tuple[bytes, str]:
+        """The page picture and its type; 404 when this passage has none for that page. `w`: one of
+        the widths the pane's answer offered, for a page the site draws; anything else is 404."""
         where, shown = _link(passage), _whole(page)
         if where is None or shown is None:
+            raise HTTPException(404)
+        drawn = where.kind != "leaf" and can_render()
+        if w and not (drawn and _whole(w) in self.widths()):
             raise HTTPException(404)
         try:
             if where.kind == "leaf":
                 return self._cache().leaf_image(where.ident, shown), "image/jpeg"
-            if not can_render():
+            if not drawn:
                 raise HTTPException(404)
-            return self._cache().page_png(where.url, shown), "image/png"
+            return self._cache().page_png(where.url, shown, width=_whole(w) or PAGE_WIDTH), "image/png"
         except HTTPException:
             raise
         except Exception as exc:
@@ -229,8 +245,8 @@ def add_routes(app, *, search: RecordSearch, data_dir: Path, download=None, fetc
         return out
 
     @app.get("/record/page.png")
-    def record_page(request: Request, p: str = "", page: str = ""):
-        data, kind = pane.picture(pane.passage(p), page)
+    def record_page(request: Request, p: str = "", page: str = "", w: str = ""):
+        data, kind = pane.picture(pane.passage(p), page, w)
         return Response(data, media_type=kind, headers={"Cache-Control": PICTURE_CACHE})
 
     return pane

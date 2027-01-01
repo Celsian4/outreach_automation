@@ -599,7 +599,8 @@ def add_routes(app, *, site, render, require_csrf, search: RecordSearch) -> Proj
         return render(request, "record_project.html", {
             "project": project, "entries": entries, "count": count_text(len(entries)), "problem": problem, "fingerprint": fingerprint,
             "name": project.name if name is None else name, "draft": draft, "max_name": MAX_NAME, "max_note": MAX_NOTE,
-            "orders": ORDERS, "order": order, "removed": gone, "helpers": _Helpers}, status)
+            "orders": ORDERS, "order": order, "removed": gone, "helpers": _Helpers,
+            "pane_wide": search.settings()["search_pane_pct"]}, status)
 
     @app.get("/record/projects/{number}")
     def project_open(request: Request, number: str):
