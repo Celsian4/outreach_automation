@@ -13,7 +13,7 @@ needs_renderer = pytest.mark.skipif(not can_render(), reason="needs pypdfium2 an
 UNPLACED = "Couldn't place this passage on the page."
 NO_IMAGE = "The page image couldn't be loaded, so here is the text."
 KEYS = {"kind", "citation", "pdf_url", "text", "page", "pages", "image", "bands", "marks", "note",
-        "starts_before", "continues", "scanned", "pending", "corrected", "correct"}
+        "starts_before", "continues", "scanned", "pending", "corrected", "correct", "widths"}
 
 
 @pytest.fixture
@@ -329,3 +329,65 @@ def test_page_downloads_of_the_site_itself_keep_to_the_wait(data_dir, clock, rec
     ask("globe-passage", quick="1")                                # reads the setting; downloads nothing
     assert seen == []
     assert ask.app.state.pane.cache.download(PANE_PDF) == b"%PDF-1.4 x" and seen == [(PANE_PDF, 15)]
+
+
+# ---- a wider pane gets a sharper picture ------------------------------------------------------
+def _across(client, address):
+    """How many pixels across the picture at `address` is, to the nearest ten: the renderer rounds
+    a page up to whole pixels, so 1,650 asked can be 1,651 drawn. None when the site has none."""
+    import io
+
+    from PIL import Image
+
+    r = client.get(address)
+    if r.status_code != 200:
+        assert r.status_code == 404, r.text
+        return None
+    assert r.headers["content-type"] == "image/png" and r.headers["cache-control"] == "private, max-age=86400"
+    return round(Image.open(io.BytesIO(r.content)).width, -1)
+
+
+@needs_renderer
+def test_a_page_can_be_asked_for_sharper_in_the_widths_the_pane_was_told(pane, downloads):
+    j = pane("rec-passage")
+    assert j["widths"] == [1100, 1650, 2200]                       # the standard picture, then up to the setting
+    assert _across(pane.client, j["image"]) == 1100                # asked plainly: as before
+    assert [_across(pane.client, f"{j['image']}&w={w}") for w in j["widths"]] == [1100, 1650, 2200]
+    assert downloads == [PANE_PDF]                                 # the same kept PDF, drawn larger
+
+
+@needs_renderer
+def test_a_width_that_was_not_offered_is_404(pane):
+    j = pane("rec-passage")
+    for w in ("1099", "1651", "2750", "4400", "99999999", "-1100", "0", "x", "1100.0", " 1650"):
+        assert _across(pane.client, f"{j['image']}&w={w}") is None, w
+
+
+@needs_renderer
+def test_the_sharpest_picture_is_a_setting(pane, data_dir):
+    conn = db.connect(db.db_path(data_dir))
+    db.set_setting(conn, "search_page_sharp_px", "3000")           # between two steps: the step below
+    conn.close()
+    j = pane("rec-passage")
+    assert j["widths"] == [1100, 1650, 2200, 2750]
+    assert _across(pane.client, j["image"] + "&w=2750") == 2750
+    assert _across(pane.client, j["image"] + "&w=3300") is None
+    conn = db.connect(db.db_path(data_dir))
+    db.set_setting(conn, "search_page_sharp_px", "1100")           # no sharper than the standard picture
+    conn.close()
+    assert pane("rec-passage")["widths"] == [1100]
+    assert _across(pane.client, j["image"] + "&w=1650") is None
+
+
+def test_pictures_the_site_does_not_draw_come_in_one_size(pane):
+    globe = pane("globe-passage")
+    assert globe["kind"] == "image" and globe["widths"] == []      # the Internet Archive's own picture
+    assert pane.client.get(globe["image"]).status_code == 200
+    assert pane.client.get(globe["image"] + "&w=1650").status_code == 404
+    assert pane("stat-passage")["widths"] == []                    # text only
+
+
+def test_no_widths_are_offered_before_the_page_is_there(pane, monkeypatch):
+    monkeypatch.setattr(pagepane, "can_render", lambda: True)
+    waiting = pane("rec-passage", quick="1")
+    assert waiting["pending"] == "GovInfo" and waiting["widths"] == []

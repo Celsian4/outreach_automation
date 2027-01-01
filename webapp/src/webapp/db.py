@@ -27,6 +27,8 @@ DEFAULTS = {
     "search_results": "25",
     "search_focus_pct": "50",
     "search_match_threshold_pct": "60",
+    "search_run_length": "1",          # neighbouring passages also scored together (1: off)
+    "search_run_weight_pct": "50",
     "search_year_from": "0",
     "search_slow_ms": "3000",
     "update_hour": "3",
@@ -39,10 +41,16 @@ DEFAULTS = {
     "search_history_keep": "200",
     "search_kept_lists": "20",
     "search_page_cache_mb": "2000",
+    "search_page_sharp_px": "2200",   # most pixels across a page picture (a widened page is drawn sharper, up to this)
+    "search_pane_pct": "0",           # how wide the page opens beside the results, in percent (0 = the standard width)
     "search_passages": "1",
     "search_excerpt_chars": "300",
     "search_page_wait_s": "120",
     "search_corrector_name": "Carter",  # who a correction is by on a site without accounts
+    # the order results start in: "relevance" (best match), "oldest", "newest", "chamber" or "source";
+    # the second sets the order of results level on the first
+    "search_sort": "relevance",
+    "search_sort_then": "relevance",
 }
 
 _SCHEMA = """

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-__all__ = ["PDFIUM", "PageLink", "PdfCache", "RendererMissing", "can_render", "page_link"]
+__all__ = ["PAGE_WIDTH", "PDFIUM", "PageLink", "PdfCache", "RendererMissing", "can_render", "page_link"]
 
 # PDFium is not thread-safe (two threads inside it end the process), and the website answers
 # several requests at once: everything that opens a PDF with pypdfium2 holds this lock from
@@ -27,6 +27,7 @@ PDFIUM = threading.RLock()
 ALLOWED_HOSTS = {"www.govinfo.gov"}  # public links only: no API key is ever sent
 IMAGE_HOSTS = {"archive.org"}        # Internet Archive leaf images (the Globe)
 DEFAULT_CACHE_MB = 2000
+PAGE_WIDTH = 1100                    # pixels across a drawn page, unless more is asked for
 
 
 _ITEM = r"[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -222,11 +223,11 @@ class PdfCache:
             raise FileNotFoundError(f"{unit_id}.pdf is not in {self.local}")
         return path
 
-    def local_png(self, unit_id: str, page: int, *, width: int = 1100) -> bytes:
+    def local_png(self, unit_id: str, page: int, *, width: int = PAGE_WIDTH) -> bytes:
         """Page `page` (from 0) of the local `<unit_id>.pdf` as a PNG."""
         return self._render(str(self.local_path(unit_id)), page, width)
 
-    def page_png(self, url: str, page: int, *, width: int = 1100) -> bytes:
+    def page_png(self, url: str, page: int, *, width: int = PAGE_WIDTH) -> bytes:
         """PDF page `page` (from 0) as a PNG about `width` pixels wide."""
         return self._render(self.get(url), page, width)
 

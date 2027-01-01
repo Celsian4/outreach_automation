@@ -149,6 +149,14 @@ def rec_globe_paddle(data_dir, clock, record_home):
 
 
 @pytest.fixture
+def rec_sort(data_dir, clock, record_home):
+    """Debates and statutes that differ in day, chamber and source (`webapp.testing.SORT_FACTS`)."""
+    from webapp import testing as t
+
+    return _site(data_dir, clock, record_home, t.sort_units())
+
+
+@pytest.fixture
 def site_for(data_dir, clock, tmp_path):
     """site_for(units): a signed-in client on an index of its own (for a test that needs two)."""
     made = []

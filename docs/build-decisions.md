@@ -701,6 +701,63 @@ Design: docs/superpowers/specs/2026-12-29-ocr-corrections-design.md.
 - Ruling: a passage of a Globe source (`globe`, `globe-...`) is filed and filtered under its debate's year; the Record and the Statutes keep their unit's (volume's) year, which their citations carry — a Globe unit is a whole session or reel, so a search of 1862 missed the session that opened in December 1861 — cost if wrong: a passage whose debate's date was misread is filed under that wrong year.
 - `scripts/refile_years.py` moves what was stored before, passages and vectors, without embedding; `redate_globe.py` does the same after correcting dates.
 
+## Neighboring passages together (2026-12-30)
+
+Carter, 2026-12-30: try searching the joined embedding of several passages in a row, from the vectors already in the index, as a setting.
+
+- Runs Ruling R1: off by default (`search_run_length` 1), and then a search is exactly what it was; the setting is on Settings, on both sides of Compare settings, and in Terminal (`--neighbors`) — why: it is a trial, and Carter hasn't compared the two yet.
+- Runs Ruling R2: a run's score is the cosine of the average vector, not the average of the scores — an average of scores can never beat the run's best passage, so it could not find a topic split over two passages.
+- Runs Ruling R3: runs make a ranking of their own, fused by rank beside the passages' own (`search_run_weight_pct` of the meaning weight, 50) — why: averaged vectors score higher than single ones whatever they say, so the two scores can't be compared directly; and a single strong passage keeps its own place.
+- Runs Ruling R4: every run has the length chosen; a debate with fewer passages is one run, all of it — else a one-passage debate would lose the runs' share of the weight.
+- Runs Ruling R5: how much of a debate "matched" is still counted passage by passage — the match cutoff means the same with the setting on or off.
+- Runs Ruling R6: with words in quotes, a run needs one passage that has them all, and only such passages gain from it; its neighbors may lack the words.
+
+## Sorting the results (2026-12-30; Carter: "I want to be able to sort by multiple things; such as relevance, date, etc." and "Chamber and source are good as well.")
+- S1: Ruling: "multiple things" is read both ways: a Sort by menu (best match, oldest first, newest first, chamber, source) and a second "then by" menu for the results that tie on the first (chamber, then oldest first) — told to Carter before building — cost if wrong: one small menu Carter did not need.
+- S2: Ruling: sorting puts in order the best matches the search kept (`search_keep`, 500), without searching again; the results line says so ("1 to 25 of the 500 best matches, oldest first") — a search finds at most about a thousand debates, and the weakest of them would lead a list by date — cost if wrong: a debate ranked below the kept ones is in no order of the list.
+- S3: Ruling: results that tie on every order asked for stay best match first; two debates of one day are not put in page order — cost if wrong: a day's debates read out of their order in the volume.
+- S4: Ruling: chambers come as the form lists them (Senate, House, Extensions of Remarks, then the rest by name), kinds of statute as the form's menu does, sources as the Search in menu does (debates first, then by first year covered); none can be reversed — cost if wrong: none, an order is one more entry in `crecsearch.search.SORTS`.
+- S5: Ruling: on a tab that is not of debates the chamber entry reads "Kind of statute" — the same stored field, as on the form — cost if wrong: none.
+- S6: Ruling: a second order that cannot apply is passed over without a message: anything after best match, a date after a date, an order after itself — cost if wrong: none.
+- S7: Ruling: the order is in the address (`sort`, `then`), so the tabs, the next results, Copy all citations and Export to Excel follow it, and a new search from the form stays in it; the order a page starts in is two settings (`search_sort`, `search_sort_then`) — cost if wrong: a new search opens by date where Carter expected best match (one click, and the line says the order).
+- S8: Ruling: a change of order is not another past search, and a past search opens in the settings' order — cost if wrong: Carter sets the order again after opening a past search.
+- S9: Ruling: Compare settings stays best match first — it compares rankings — cost if wrong: none.
+- Not built: `crecsearch search` in the terminal has no sort option (`in_order` is there for it).
+- Sort review (2026-12-30, a separate reviewer on 1523e57..e6b1741): ready to merge, nothing Critical or Important. Fixed: the Settings label says its second order is also used when another order is picked on the page; a test pins the next results and the spreadsheet when the order comes from Settings alone.
+- Sort review: Ruling: a pair of settings that cannot apply (oldest, then newest) is saved and passed over, not refused — the second still serves when another first order is picked — cost if wrong: none.
+- Sort review: minor (deferred): choosing an order reloads the page at its top, as a change of tab does; at phone width that is a scroll back down to the results.
+- Sort review: minor (deferred): the facts a list is sorted by are read again for each page of it (2 to 4 ms for 500 debates); worth keeping only if `search_keep` grows a lot.
+- Sort review: S7 (a new search stays in the order on the page) is the one ruling to confirm with Carter.
+
+## Saving passages to projects (2026-12-31)
+
+Carter asked for a "project" file to save passages to and go back to later. Code: `webapp/projects.py`.
+
+- Projects Ruling: a "project" is a named collection inside the search site, not a document on disk; Export to Excel gives a file of it. Cost if wrong: another export format is added beside the Excel one.
+- Projects Ruling: projects are in a file of their own, `projects.db` in the site's data folder, as corrections are: they are work that can't be made again. Include it in any backup.
+- Projects Ruling: a saved item is a full copy (text, citation, heading, date, links), so it outlives an index rebuild. The page shows the copy with the corrections made to that reading since; when the index no longer has the passage, or reads it differently under the same id, the page says so and keeps the copy.
+- Projects Ruling: each account sees only its own projects; another's answers Not found. Sharing one with the team is left for when the site is hosted.
+- Projects Ruling: the whole passage is saved, not a selected part of it; the note is the place to say which part matters.
+- Projects Ruling: removing an item can be undone and keeps its note for 30 days; deleting a project is final and says so.
+- Projects Ruling: a new project named like an existing one, in the save box, saves to the existing one; on the Projects page it is refused.
+- Projects Known limit: the page isn't cut into parts, so a project with many hundreds of passages is one long page. The Compare settings page has no save button.
+- Projects Review (separate agent, 2026-12-31): nothing Critical; nine small findings, all fixed, among them a note overwritten from a second window (a note is now saved only over the note the page was opened with).
+
+## The line between the results and the page
+
+Asked for on 2026-12-31: drag the line between the results and the page to zoom into the page once a passage is open.
+
+- D1: Ruling: dragging the line widens the page pane and the page picture grows with it; there is no separate zoom control, and the page never runs wider than its pane — it is what was asked for — cost if wrong: a zoom button is an addition, nothing here is undone.
+- D2: Ruling: the picture is redrawn sharper as it grows, in fixed steps (1,100, 1,650, 2,200 pixels ...) up to the setting search_page_sharp_px (default 2,200; 1,100 to 4,400); any other width is a 404 — fixed steps keep the browser's copies useful and bound what one request can make the site draw — cost if wrong: larger pictures take longer to draw. A picture is never swapped for a coarser one. Internet Archive pages (the Globe) come in one size: larger, not sharper.
+- D3: Ruling: the width is remembered in the browser, as a share of the room the two columns have, not in the site's database — it depends on the screen in use — cost if wrong: each browser is set once.
+- D4: Ruling: the width a page opens at before the line is moved is the setting search_pane_pct (0 = the standard width, or 20 to 80 percent of the room the results and the page share); a double click on the line, or Enter, goes back to it.
+- D5: Ruling: both columns keep at least 320 pixels, and once the line is moved the page may run to the window's right edge instead of stopping at the 1,360-pixel layout.
+- D6: Ruling: in a window narrower than 1,100 pixels the page opens under its result as before, and there is no line.
+- The page of a project has the line too, with the same remembered width.
+- D7: Ruling: while the width changes, and when the page is opened or closed, the passage stays where it was in the pane and its result where it was in the window.
+- The script has no unit tests in this repository; it was checked in headless Chromium on made-up pages (drag, arrow keys, double click, reload, narrow and wide windows).
+- Divider review (separate agent, 2026-12-31): opening a page at a remembered width scrolled its result out of view, Escape did nothing after a drag, a drag cut short never ended, a sharper picture that failed was not asked for again, widths of 1 to 4 percent were accepted and ignored, the line did not say its width in words: all reproduced and fixed. Not checked: Safari, the real index.
+
 ## Browse sources (2026-12-30)
 
 Design: docs/superpowers/specs/2026-12-30-browse-sources-design.md. Carter asked for the tab; these are the builder's choices.

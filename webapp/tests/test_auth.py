@@ -36,14 +36,17 @@ def test_settings_defaults_and_override(conn):
                            "audit_days": "14", "search_meaning_pct": "70",
                            "search_candidates": "500", "search_results": "25",
                            "search_focus_pct": "50", "search_match_threshold_pct": "60",
+                           "search_run_length": "1", "search_run_weight_pct": "50",
                            "search_year_from": "0", "search_slow_ms": "3000",
                            "update_hour": "3", "search_year_to": "0", "search_keep": "500",
                            "search_default_sources": "", "search_hide_index_pages": "1",
                            "search_private_laws": "0", "search_history_keep": "200",
                            "search_kept_lists": "20", "search_page_cache_mb": "2000",
+                           "search_page_sharp_px": "2200", "search_pane_pct": "0",
                            "search_passages": "1", "search_excerpt_chars": "300",
                            "search_page_wait_s": "120",
-                           "search_corrector_name": "Carter"}
+                           "search_corrector_name": "Carter",
+                           "search_sort": "relevance", "search_sort_then": "relevance"}
     assert db.get_setting(conn, "session_hours") == "12"
     db.set_setting(conn, "session_hours", "8")
     assert db.get_setting(conn, "session_hours") == "8"

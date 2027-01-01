@@ -764,6 +764,18 @@ def test_debate_totals_counts_passages_in_one_indexed_query(ix):
     assert ix.debate_totals(many) == {"U2-d0": 2}
 
 
+def test_debate_facts_are_what_a_list_is_sorted_by(ix):
+    add(ix, f.unit("U1", source="CREC", day=date(1900, 5, 1), chamber="senate"), ["a"], ["b"])
+    add(ix, f.unit("U2", source="globe", day=date(1866, 3, 9), chamber="house"), ["c"])
+    assert ix.debate_facts(["U2-d0", "U1-d1", "nope", "U2-d0"]) == {
+        "U2-d0": (date(1866, 3, 9), "house", "globe"), "U1-d1": (date(1900, 5, 1), "senate", "CREC")}
+    assert ix.debate_facts([]) == {}
+    plans = _plans(ix.conn, lambda: ix.debate_facts(["U1-d0", "U2-d0"]))
+    assert len(plans) == 1 and "SCAN" not in plans[0]
+    many = [f"X{i}" for i in range(1200)] + ["U2-d0"]   # more than one query's worth of ids
+    assert ix.debate_facts(many) == {"U2-d0": (date(1866, 3, 9), "house", "globe")}
+
+
 def test_passage_rowids_uses_an_index(ix):
     u, dps = f.unit_with(f.unit("U1"), ["a", "b", "c"])
     ix.add(u, dps, f.vectors_for(dps))

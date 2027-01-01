@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 
+from crecsearch.search import MAX_RUN_LENGTH
 from templatemerge.fonts import FontError, parse_font
 from templatemerge.msgfile import FileAdapter
 from templatemerge.workbook import WorkbookError, write_starter
@@ -34,7 +35,7 @@ from . import auth, db
 from .batches import (BATCHES, FILES, BatchStore, NotFound, UploadRejected, UploadResolver,
                       file_status, save_upload)
 from .runs import AlreadyRunning, RunManager
-from . import browse, compare, corrections, history, pagepane
+from . import browse, compare, corrections, history, pagepane, projects
 from . import search as record_search
 
 HERE = Path(__file__).parent
@@ -71,6 +72,8 @@ SETTING_MAX = {
     "search_results": 200,
     "search_focus_pct": 100,
     "search_match_threshold_pct": 100,
+    "search_run_length": MAX_RUN_LENGTH,
+    "search_run_weight_pct": 100,
     "search_year_from": 2100,
     "search_slow_ms": 600000,
     "update_hour": 23,
@@ -79,18 +82,24 @@ SETTING_MAX = {
     "search_history_keep": 5000,
     "search_kept_lists": 200,
     "search_page_cache_mb": 100000,
+    "search_page_sharp_px": 4400,
+    "search_pane_pct": 80,
     "search_passages": 3,
     "search_excerpt_chars": 2000,
     "search_page_wait_s": 600,
 }
 # Lower bounds where 1 isn't right (0% keyword-only, 0% pure meaning, midnight, no year limit,
 # no past searches kept).
-SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "update_hour": 0,
+SETTING_MIN = {"search_meaning_pct": 0, "search_focus_pct": 0, "search_run_weight_pct": 0, "update_hour": 0,
                "search_year_from": 0, "search_year_to": 0, "search_slow_ms": 100,
                "search_history_keep": 0, "search_page_cache_mb": 50, "search_excerpt_chars": 50,
-               "search_page_wait_s": 5}
+               "search_page_wait_s": 5, "search_page_sharp_px": 1100, "search_pane_pct": 0}
+PANE_PCT_LEAST = 20  # a narrower page can't be used (0 is the standard width)
 SETTING_FLAGS = ("search_hide_index_pages", "search_private_laws")  # tick boxes, stored "0" or "1"
-SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")  # everything else is a whole number
+SETTING_TEXT = ("helo_name", "search_default_sources", "search_corrector_name")
+# one of a few named choices, as (stored value, what the page calls it); everything else is a whole number
+SETTING_CHOICES = {"search_sort": tuple(record_search.SORT_LABELS.items()),
+                   "search_sort_then": tuple(record_search.SORT_LABELS.items())}
 _SOURCE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 RATE_LIMITED_MESSAGE = ("Too many sign-in attempts from your network. "
                         "Wait a few minutes and try again.")
@@ -108,7 +117,7 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
 _DOWNLOAD_PATH = re.compile(r"^/batches/[^/]+/(status|zips/.*)$|^/starter\.xlsx$|^/record/export\.xlsx$"
-                            r"|^/record/page\.png$")
+                            r"|^/record/page\.png$|^/record/projects/[^/]+/export\.xlsx$")
 _UPLOAD_PATH = re.compile(r"^/batches(/[^/]+/files)?$")
 _HOST_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _ERROR_TEXT = {400: "That request couldn't be handled.", 403: FORM_EXPIRED_MESSAGE,
@@ -131,6 +140,8 @@ SETTING_LABELS = {
     "search_results": "Record search: results shown at a time",
     "search_focus_pct": "Record search: percent weight on the best passage (the rest is debate focus)",
     "search_match_threshold_pct": "Record search: a passage matches at this percent of the best score",
+    "search_run_length": "Record search: neighboring passages also scored together (1 = each passage on its own)",
+    "search_run_weight_pct": "Record search: percent of the meaning weight that goes to neighboring passages together",
     "search_year_from": "Record search: first year filled in on the form (0 = no limit)",
     "search_year_to": "Record search: last year filled in on the form (0 = no limit)",
     "search_keep": "Record search: most results kept for one search",
@@ -141,9 +152,16 @@ SETTING_LABELS = {
     "search_kept_lists": "Record search: ranked lists kept in memory",
     "search_page_cache_mb": "Record search: space for page images (MB)",
     "search_page_wait_s": "Record search: longest wait for a page image to download (seconds)",
+    "search_page_sharp_px": "Record search: most pixels across a page picture (a page dragged wider is drawn "
+                            "sharper, up to this; 1,100 is the standard picture)",
+    "search_pane_pct": "Record search: how wide the page opens beside the results, in percent of the width the two "
+                       "share (0 = the standard width, or 20 to 80; dragging the line between them changes it in your own browser)",
     "search_passages": "Record search: passages shown for each result",
     "search_excerpt_chars": "Record search: length of an excerpt (characters)",
     "search_corrector_name": "Record search: name on corrections made on a site without accounts",
+    "search_sort": "Record search: sort results by",
+    "search_sort_then": "Record search: then sort by (for results that tie on the first; also used when you "
+                        "pick another order on the results page)",
     "search_slow_ms": "Record search: note searches slower than this many milliseconds",
     "update_hour": "Hour of day (0-23) the nightly Record update runs, in the site's time zone "
                    "(a change takes effect after running update.sh on the server)",
@@ -481,6 +499,12 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
         if name in SETTING_FLAGS:  # an unticked box sends nothing
             values[name] = "1" if text == "1" else "0"
             continue
+        if name in SETTING_CHOICES:
+            if text not in dict(SETTING_CHOICES[name]):
+                errors.append(f"{label}: choose one of the orders listed.")
+            else:
+                values[name] = text
+            continue
         if name == "search_default_sources":
             wanted = [part.strip() for part in text.split(",") if part.strip()]
             if len(text) > 2000 or not all(_SOURCE_NAME.match(part) for part in wanted):
@@ -505,6 +529,8 @@ def _validate_settings(form, names=None) -> tuple[dict[str, str], list[str]]:
         low, top = SETTING_MIN.get(name, 1), SETTING_MAX[name]
         if not (text.isascii() and text.isdigit()) or not low <= int(text) <= top:
             errors.append(f"{label}: enter a whole number from {low:,} to {top:,}.")
+        elif name == "search_pane_pct" and 0 < int(text) < PANE_PCT_LEAST:
+            errors.append(f"{label}: enter 0, or a whole number from {PANE_PCT_LEAST} to {top}.")
         else:
             values[name] = str(int(text))
     if (not errors and "max_file_mb" in values and "max_batch_mb" in values
@@ -591,6 +617,8 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
     app.state.pane = pagepane.add_routes(app, search=app.state.record, data_dir=site.data_dir,
                                          download=page_download, fetch=page_fetch, corrections=app.state.corrections,
                                          csrf=lambda request: auth.csrf_token(request.state.token, secret=secret))
+    app.state.projects = projects.add_routes(app, site=site, render=render, require_csrf=require_csrf,
+                                             search=app.state.record)
     browse.add_routes(app, render=render, search=app.state.record)
     history.add_routes(app, site=site, render=render, require_csrf=require_csrf)
     compare.add_routes(app, site=site, render=render, require_csrf=require_csrf, search=app.state.record,
@@ -885,7 +913,9 @@ def create_app(data_dir: Path, *, secret: str, adapter_factory=FileAdapter, cloc
 
     def settings_page(request: Request, values: dict, *, errors=(), status_code: int = 200):
         fields = [{"name": n, "label": SETTING_LABELS.get(n, n), "value": values.get(n, ""),
-                   "kind": "flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT else "number",
+                   "kind": ("flag" if n in SETTING_FLAGS else "text" if n in SETTING_TEXT
+                            else "choice" if n in SETTING_CHOICES else "number"),
+                   "choices": SETTING_CHOICES.get(n, ()),
                    "max": SETTING_MAX.get(n), "min": SETTING_MIN.get(n, 1)} for n in shown_settings]
         index_settings = record_search.index_settings(record_dir)
         return render(request, "settings.html",
