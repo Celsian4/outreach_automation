@@ -81,6 +81,17 @@ def test_the_results_and_the_next_ones_say_what_is_saved(rec_many):
     assert rec_many.get("/record/more?q=wool&per=2&start=0").text.count("Saved in Tariff brief") == 1
 
 
+def test_a_project_has_the_line_that_widens_the_page_too(ann, data_dir):
+    save(ann)
+    html = page(ann)
+    assert 0 < html.index('<div id="pane-edge" class="pane-edge" role="separator"') < html.index('<aside id="pane"')
+    assert 'data-wide="0"' in html
+    conn = db.connect(db.db_path(data_dir))
+    db.set_setting(conn, "search_pane_pct", "55")
+    conn.close()
+    assert 'data-wide="55"' in page(ann)
+
+
 def test_the_script_gets_only_the_box(ann):
     part = ann.get(f"/record/save?p={P}&q=wool&part=1").text
     assert "<html" not in part and 'data-label="Save to project"' in part

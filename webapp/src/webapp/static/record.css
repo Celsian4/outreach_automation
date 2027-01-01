@@ -244,6 +244,30 @@ mark { background: var(--mark); color: inherit; }
         overflow: hidden; }
 @media (max-width: 1099px) { .pane { flex-basis: 100%; max-width: none; } }
 @media (min-width: 1100px) { .pane { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; } }
+
+/* The line between the results and the page, where the page sits beside them: dragged, or moved
+   with the arrow keys, to widen the page (record.js). It fills the gap between the two. Once
+   moved, the layout is "sized": the page takes the share of the width the script names and may
+   run to the window's edge; the results keep their left edge and take the rest. */
+.pane-edge { display: none; }
+@media (min-width: 1100px) {
+  .pane-edge { display: block; flex: none; align-self: stretch; position: relative; z-index: 2; width: 28px; margin: 0 -28px;
+               cursor: col-resize; touch-action: none; }
+  .pane-edge::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; margin-left: -0.5px;
+                       background: var(--line); border-radius: 2px; }
+  .pane-edge::after { content: ""; display: block; position: sticky; top: calc(50vh - 22px); width: 6px; height: 44px;
+                      margin: 0 auto; background: var(--line-strong); border-radius: 3px; }
+  .pane-edge:hover::before, .pane-edge:focus-visible::before, .pane-edge.dragging::before { width: 3px; margin-left: -1.5px;
+                                                                                         background: var(--navy); }
+  .pane-edge:hover::after, .pane-edge:focus-visible::after, .pane-edge.dragging::after { background: var(--navy); }
+  .pane-edge:focus-visible { outline: none; }                    /* the grip carries the focus ring */
+  .pane-edge:focus-visible::after { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .results-layout.sized { overflow-anchor: none;                 /* the script keeps the place itself */
+                          max-width: none; flex-wrap: nowrap; padding-left: max(24px, calc(50% - 656px)); }
+  .results-layout.sized .results-main { flex: 1 1 0; min-width: 320px; }
+  .results-layout.sized .pane { flex: 0 0 var(--pane-wide, 440px); min-width: 320px; max-width: calc(100% - 348px); }
+}
+html.pane-dragging, html.pane-dragging * { cursor: col-resize !important; user-select: none; -webkit-user-select: none; }
 .pane-top { position: sticky; top: 0; z-index: 1; background: #fff; }
 .pane-head { background: var(--navy); color: #fff; padding: 10px 16px; display: flex; gap: 12px; align-items: center;
              justify-content: space-between; }

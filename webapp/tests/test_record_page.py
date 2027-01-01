@@ -6,6 +6,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from webapp import db
 from webapp.app import create_app
 from webapp.testing import SECRET, globe_paddle_units, wool_unit
 
@@ -210,6 +211,23 @@ def test_whole_debate_page_has_the_pane_and_a_way_back(rec, debate_id):
     assert '<a class="back" href="/record/results?q=wool">Back to the results</a>' in html and "<mark>" in html
     plain = rec.get(f"/record/debate/{debate_id}").text
     assert '<a class="back" href="/record">Back to the search</a>' in plain
+
+
+EDGE = r'<div id="pane-edge" class="pane-edge" role="separator" aria-orientation="vertical"[^>]*tabindex="0"[^>]*hidden>'
+
+
+def test_the_line_between_the_results_and_the_page_is_there_to_drag(rec, data_dir, debate_id):
+    for address in ("/record", "/record/results?q=wool", f"/record/debate/{debate_id}?q=wool"):
+        html = rec.get(address).text
+        edge, pane = re.search(EDGE, html), re.search(r'<aside id="pane"[^>]*>', html)
+        assert edge and pane and edge.start() < pane.start(), address   # the line comes before the page
+        assert 'aria-label="Width of the page' in edge.group(0)
+        assert 'data-wide="0"' in pane.group(0), address                # the standard width, until it is dragged
+    conn = db.connect(db.db_path(data_dir))
+    db.set_setting(conn, "search_pane_pct", "55")
+    conn.close()
+    for address in ("/record", "/record/results?q=wool", f"/record/debate/{debate_id}?q=wool"):
+        assert re.search(r'<aside id="pane"[^>]*data-wide="55"', rec.get(address).text), address
 
 
 def test_error_pages_of_the_search_site_keep_its_look(rec):
