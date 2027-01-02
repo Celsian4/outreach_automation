@@ -1,0 +1,34 @@
+{% extends "record_base.html" %}
+{% import "_browse.html" as b %}
+{% block title %}{{ year }}, {{ info.label }} - Browse sources{% endblock %}
+{% block page %}
+<main class="browse">
+  {{ b.trail(trail) }}
+  <h1>{{ year }}</h1>
+  {{ b.steps(before, after, "year") }}
+  {{ b.choose(choices, "Show only") }}
+  <p class="muted">{{ line }}.{% if papers %} <a href="{{ papers.href }}">Index and unnumbered pages ({{ papers.count }})</a>{% endif %}</p>
+  {% if months is defined %}
+  <div class="months">
+    {% for month in months %}
+    <table class="month">
+      <caption>{{ month.label }}</caption>
+      <thead><tr>{% for name in ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday") %}<th scope="col" abbr="{{ name }}">{{ name[:2] }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for week in month.weeks %}<tr>{% for cell in week %}<td>{% if cell and cell.count %}<a href="{{ cell.href }}" title="{{ cell.says }}" aria-label="{{ cell.says }}">{{ cell.day }}</a>{% elif cell %}<span>{{ cell.day }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table>
+    {% endfor %}
+  </div>
+  {% else %}
+  <ol class="items">
+    {% for law in laws %}
+    <li><a class="item-name" href="{{ law.href }}">{{ law.title }}</a>
+      <span class="item-meta">{{ law.first.citation }} <span aria-hidden="true">·</span> {{ law.kind }}{% if law.date %}, {{ law.date }}{% endif %}</span>
+      <span class="item-begins">{{ law.begins }}</span>
+      {% if law.parts %}<details class="parts"><summary>{{ law.parts | length }} parts</summary>
+        <ol>{% for part in law.parts %}<li><a href="{{ part.href }}">{{ part.heading }}</a></li>{% endfor %}</ol></details>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  {% if earlier or later %}<p class="actions">{% if earlier %}<a href="{{ earlier }}">Earlier in {{ year }}</a>{% endif %}{% if later %}<a href="{{ later }}">Later in {{ year }}</a>{% endif %}</p>{% endif %}
+  {% endif %}
+</main>
+{% endblock %}

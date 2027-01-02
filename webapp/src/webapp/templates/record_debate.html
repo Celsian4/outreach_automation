@@ -1,9 +1,11 @@
 {% extends "record_base.html" %}
+{% import "_browse.html" as b %}
 {% block title %}{{ debate.heading }} - Record search{% endblock %}
 {% block page %}
 <main class="results-layout">
 <div class="results-main">
-  <p class="back-line">{% if q %}<a class="back" href="/record/results?q={{ helpers.quote(q) }}">Back to the results</a>{% else %}<a class="back" href="/record">Back to the search</a>{% endif %}</p>
+{% if not browsing %}<p class="back-line">{% if q %}<a class="back" href="/record/results?q={{ helpers.quote(q) }}">Back to the results</a>{% else %}<a class="back" href="/record">Back to the search</a>{% endif %}</p>{% endif %}
+  {{ b.trail(place.trail) }}
   <header class="debate-head">
     <h1>{{ debate.heading }}</h1>
     <span class="source">{{ source }}</span>
@@ -22,6 +24,7 @@
       {% set link = helpers.link_label(p.pdf_url) %}{% if link %}<a href="{{ p.pdf_url }}" rel="noopener noreferrer">{{ link }}</a>{% endif %}</p>
   </section>
   {% endfor %}
+  {{ b.steps(place.before, place.after, "in print") }}
 </div>
 {% include "_record_pane.html" %}
 </main>

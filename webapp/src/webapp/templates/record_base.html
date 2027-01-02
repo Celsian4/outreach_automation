@@ -10,7 +10,13 @@
 <body>
 <header class="bar">
   <a class="brand" href="/record">Record search</a>
-  <nav>
+  {% set browsing = request.url.path.startswith("/record/browse") or request.query_params.get("browse") == "1" %}
+  {% set searching = not browsing and (request.url.path in ("/record", "/record/results") or request.url.path.startswith("/record/debate/")) %}
+  <nav class="views" aria-label="Search or browse">
+    <a href="/record"{% if searching %} aria-current="page"{% endif %}>Search</a>
+    <a href="/record/browse"{% if browsing %} aria-current="page"{% endif %}>Browse sources</a>
+  </nav>
+  <nav aria-label="This site">
     <span id="status" class="status" role="status"{% if status %} data-state="{{ status.state }}"{% endif %}>{{ status.text if status else "" }}</span>
     <a href="/record/projects">Projects</a>
     <a href="/record/history">Past searches</a>

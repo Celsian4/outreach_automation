@@ -1,0 +1,12 @@
+{% macro trail(links) %}
+{% if links %}<nav class="trail" aria-label="Where this is">{% for link in links %}<a href="{{ link.href }}">{{ link.label }}</a>{% if not loop.last %}<span aria-hidden="true">/</span>{% endif %}{% endfor %}</nav>{% endif %}
+{% endmacro %}
+{% macro steps(before, after, what) %}
+{% if before or after %}<nav class="steps-row" aria-label="Before and after">
+  {% if before %}<a class="step" href="{{ before.href }}"><span class="step-what">Previous {{ what }}</span> {{ before.label or before.heading }}</a>{% endif %}
+  {% if after %}<a class="step step-after" href="{{ after.href }}"><span class="step-what">Next {{ what }}</span> {{ after.label or after.heading }}</a>{% endif %}
+</nav>{% endif %}
+{% endmacro %}
+{% macro choose(choices, label) %}
+{% if choices %}<nav class="narrow" aria-label="{{ label }}">{% for c in choices %}<a href="{{ c.href }}"{% if c.on %} aria-current="true"{% endif %}>{{ c.label }} <span class="count">{{ c.count }}</span></a>{% endfor %}</nav>{% endif %}
+{% endmacro %}

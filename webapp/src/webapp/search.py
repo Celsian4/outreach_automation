@@ -36,7 +36,7 @@ from crecsearch.index import DB_NAME, Index, IndexMissing
 from crecsearch.search import Filters, Ranking, SearchSettings, Timings
 from crecsearch.sources import DEFAULT_REGISTRY
 
-from . import db, history
+from . import browse, db, history
 from .rankings import KeptRankings
 
 NOT_INDEXED = "The Record index isn't on this server yet. Run crecsearch sync from the Mac."
@@ -1120,6 +1120,7 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         try:
             try:
                 debate, unit, passages = ix.debate(debate_id)
+                place = browse.place(ix, search.registry, debate, unit, q[:MAX_QUERY])
             except KeyError:
                 raise HTTPException(404) from None
             except sqlite3.DatabaseError:
@@ -1132,8 +1133,10 @@ def add_routes(app, *, site, render, record_home: Path, embedder_factory=None, w
         spans = search_mod.highlights([p.text for p in passages], search_mod.highlight_terms(q))
         info = source_info(search.registry, debate.source)
         return render(request, "record_debate.html",
-                      {"debate": debate, "unit": unit, "passages": list(zip(passages, spans)),
-                       "corrected": labels, "saved": search.saved_labels(request, passages), "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
+                      {"debate": debate, "unit": unit, "place": place,
+                       "browsing": request.query_params.get("browse") == "1", "passages": list(zip(passages, spans)),
+                       "corrected": labels, "saved": search.saved_labels(request, passages),
+                       "helpers": _Helpers, "scanned_label": SCANNED_LABEL, "source": info.label, "q": q[:MAX_QUERY],
                        "kind": chamber_label(debate.chamber, info.chamber_labels),
                        "record": info.group == RECORD_GROUP, "pane_wide": search.settings()["search_pane_pct"]})
 

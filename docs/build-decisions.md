@@ -757,3 +757,14 @@ Asked for on 2026-12-31: drag the line between the results and the page to zoom 
 - D7: Ruling: while the width changes, and when the page is opened or closed, the passage stays where it was in the pane and its result where it was in the window.
 - The script has no unit tests in this repository; it was checked in headless Chromium on made-up pages (drag, arrow keys, double click, reload, narrow and wide windows).
 - Divider review (separate agent, 2026-12-31): opening a page at a remembered width scrolled its result out of view, Escape did nothing after a drag, a drag cut short never ended, a sharper picture that failed was not asked for again, widths of 1 to 4 percent were accepted and ignored, the line did not say its width in words: all reproduced and fixed. Not checked: Safari, the real index.
+
+## Browse sources (2026-12-30)
+
+Design: docs/superpowers/specs/2026-12-30-browse-sources-design.md. Carter asked for the tab; these are the builder's choices.
+- Ruling: browse goes source, year, day, debate, not by volume — the newly read Globe is only 116 units for 133,680 debates, so its volumes say nothing useful — cost if wrong: someone holding a volume number can't start from it.
+- Ruling: private laws and index pages are always listed, whatever the search settings — browsing is for seeing all there is — cost if wrong: a year of the Statutes is mostly private laws until narrowed.
+- Ruling: a debate whose chamber wasn't read stays where it was printed, under the chamber before it, and says "chamber not marked" — cost if wrong: it sits under the wrong chamber's heading.
+- Ruling: every debate page, from a search too, shows the trail to its day and what was printed before and after it.
+- Ruling: "Previous" and "Next" stop at the end of a day (of a year, for laws); the day's own page leads to the next day.
+- Known limit: the lists show the index's text, so an item's opening words can be from before a correction that hasn't reached the index yet; the debate page itself is right.
+- Checked on the Mac's real index (2026-12-30, read-only): every kind of page opened in under 0.2 s once the site's start-up count was done; all 182 days of the Globe's 1866 and all 164 of the Record's 1910 opened and added up to their year's totals. A second reader's findings (Appendix order, a law's way back, over-long years) are fixed.
